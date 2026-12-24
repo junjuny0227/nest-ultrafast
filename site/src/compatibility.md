@@ -43,7 +43,8 @@ A few kinds of request need parsing that nest-ultrafast does not implement yet. 
 - request bodies with `Content-Encoding: gzip`, `deflate`, `br` or `zstd`;
 - JSON bodies in a UTF-16 or UTF-32 (or UTF-7) charset;
 - a JSON array body reaching a `ValidationPipe` with `whitelist` that no earlier `ValidationPipe` rejected, and a `ValidationPipe` on a parameter typed with a class from a package other than the JavaScript built-ins;
-- a conditional request for a static file with a date that is neither an HTTP date nor ISO 8601 in UTC but has a digit in it (`send` reads it with V8's `Date.parse`, which accepts many more forms).
+- a conditional request for a static file with a date that is neither an HTTP date nor ISO 8601 in UTC but has a digit in it (`send` reads it with V8's `Date.parse`, which accepts many more forms);
+- a zod or valibot schema reading a property of an object of a built-in class other than `Date`, `Map` and `Set` (a `Buffer`, a `URL`), which reaches a schema only through the application's code (M21, to be released in 0.17.0).
 
 ## Behavior that is not reproduced
 

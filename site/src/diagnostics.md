@@ -488,6 +488,19 @@ error[NU0004]: `t` is read by a function made while its own declaration is compu
   --> src/probe.controller.ts:28:47
 ```
 
+For zod and valibot schemas of Nest's Standard Schema pipe and serializer (M21, to be released in 0.17.0): from the test `crates/nest-ultrafast-cli/tests/standard_schema.rs` (four of its refusals, `help` lines left out). A schema is read at build time from the top-level `const` the `schema` option names, so a builder or a method outside the subset is refused at the call, and a schema that is not such a `const` at the option (`NU0003`); `StandardSchemaValidationPipe` options other than `transform`, `validateCustomDecorators`, `errorHttpStatusCode` and `maxErrorMessagesLength`, and `@SerializeOptions()` options other than `schema`, are `NU0001`:
+
+```txt
+error[NU0010]: `.email()` of a zod schema is not supported yet (supported: .int(), .min(n), .max(n) of z.number(); .min(n), .max(n) of z.string() and z.array(); .optional(), .nullable())
+  --> src/app.module.ts:3:22
+error[NU0010]: `z.config` of zod changes how every schema answers (its messages, its locale): it is not supported
+  --> src/app.module.ts:3:1
+error[NU0010]: `v.minLength(2)` in `v.pipe()` is not supported yet (supported: `v.transform(arrow function)`)
+  --> src/app.module.ts:7:30
+error[NU0003]: `L` must name a top-level `const` initialized with the schema (read at build time): a `let`, a destructured or a nested declaration is not supported
+  --> src/app.module.ts:14:21
+```
+
 **The installed version.** Each supported package, the packages it runs, and Nest core accept the version they were difftested against up to the next major (for a 0.x package, the next minor); a newer version inside that range is difftested daily by the [drift workflow](./verification#the-drift-workflow). Anything older, a next major or a prerelease fails where it is used: a package at its call, Nest core (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`) at `NestFactory.create()`, class-validator and class-transformer at `new ValidationPipe()` (class-transformer also at `ClassSerializerInterceptor`). The ranges: [packages](./packages#version-policy), [Nest core](./compatibility#what-the-behavior-is-compared-against). From test apps with one installed `package.json` changed, each the only error of its app (the `help` lines left out; the `@nestjs/core` and express lines with the ranges of `5a21bc4`, M18):
 
 ```txt

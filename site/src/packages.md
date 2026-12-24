@@ -25,6 +25,8 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 4.4.0 exactly (every 12.x release pins it; since 0.14.0 (M17b), also 4.4.1 and 4.4.2, which an application can force with an override), `luxon` `>=3.7.0 <4.0.0` (ported), and the IANA time zone database of the oracle Node's ICU, 2026e, bundled in the binary (M17, since 0.12.0) |
 | [`cron`](#cron), imported by the application | `4.4.0`, `4.4.1` or `4.4.2` exactly | `luxon` `>=3.7.0 <4.0.0`, the copy cron loads; only the `DateTime`s cron returns (M17b, since 0.14.0) |
 | `@nestjs/throttler` | `>=6.6.0 <7.0.0` | nothing else: its guard, in-memory storage and IP normalization are reproduced for the installed release (M17, since 0.12.0) |
+| [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | nothing else: its schemas are read at build time and validated by the runtime's port (M21, to be released in 0.17.0) |
+| [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | nothing else: as zod (M21, to be released in 0.17.0) |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used. Prisma 6.x and 5.x, which run another engine than Prisma 7, fail with [`NU0010`](./diagnostics#nu0010) naming the installed version.
 
@@ -399,6 +401,36 @@ export class AppModule {}
 **Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): `storage` (Redis and application storages: the binary keeps the in-memory one only), `@InjectThrottlerStorage()`, `@InjectThrottlerOptions()`, the options `skipIf`, `getTracker`, `generateKey`, `ignoreUserAgents` and a function `errorMessage` (override the guard's method instead), values that are not constants in `@Throttle()`, an empty throttler list, `useClass`/`useExisting`, a constructor in a class that extends the guard, and the guard's other members ([`NU0007`](./diagnostics#nu0007)). A hit's expiry differs from 6.6.0 and 6.7.0 only when their timers run late ([known differences](./compatibility#scheduled-jobs-and-rate-limiting)).
 
 `difftest/apps/throttler` (46 cases), `throttler-named` (19) and `throttler-guard` (16) check it in both modes, at 6.8.0 and with 6.6.0, 6.7.0 and 6.7.1 swapped in.
+
+## zod and valibot {#zod-and-valibot}
+
+To be released in 0.17.0 (M21). The schemas of Nest's `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` ([features](./features#standard-schema)), as the official samples `35-zod-validation` and `36-valibot-serializer` write them:
+
+```ts [sample/36-valibot-serializer/src/schemas/user-response.schema.ts]
+export const UserResponseSchema = v.pipe(
+  v.object({
+    id: v.number(),
+    firstName: v.string(),
+    lastName: v.string(),
+    role: v.object({ id: v.number(), name: v.string() }),
+  }),
+  v.transform(input => ({
+    id: input.id,
+    firstName: input.firstName,
+    lastName: input.lastName,
+    fullName: `${input.firstName} ${input.lastName}`,
+    role: input.role.name,
+  })),
+);
+```
+
+- A schema is read when the application is built, from the top-level `const` that `@Body({ schema })`, `@Query()`, `@Param()`, `@SerializeOptions({ schema })` or the interceptor's options name; a shape's value may name another schema `const`.
+- **zod** (classic API, `import { z } from 'zod'`): `z.object()`, `z.string()`, `z.number()`, `z.boolean()`, `z.array()`, `z.enum([...])`, `z.literal()`, `.int()`, `.min(n)`, `.max(n)`, `.optional()`, `.nullable()`; zod's English messages, lengths in code points, unknown keys stripped.
+- **valibot**: `v.object()`, `v.string()`, `v.number()`, `v.pipe(schema, v.transform(arrow))`; valibot's messages and its printing of the received value; an array taken as an object.
+
+**Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): other builders, methods and actions, custom messages, `z.config()` and valibot's global settings, a schema built in code or held in a `let`, keys every object inherits, an async transform, and zod or valibot called by handler code (`.parse()`, `.safeParse()`).
+
+`crates/nest-ultrafast-runtime/tests/zod.rs` and `valibot.rs` compare the ports with the packages on 39,600 and 36,300 generated values (with Nest's messages); `difftest/apps/sample-35-zod-validation` (20 cases), `sample-36-valibot-serializer` (3), `standard-schema-zod` (40) and `standard-schema-valibot` (19) check them in both modes, at @nestjs/common 12.6.3 and at 12.0.0, 12.4.2 and 12.7.6.
 
 ## One module per package, in each half
 

@@ -25,6 +25,8 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 정확히 4.4.0(모든 12.x 릴리스가 고정. 0.14.0(M17b)부터는 애플리케이션이 override로 강제할 수 있는 4.4.1과 4.4.2도), `luxon` `>=3.7.0 <4.0.0`(포팅), 그리고 바이너리에 넣은 오라클 Node의 ICU와 같은 IANA 시간대 데이터베이스 2026e(M17, 0.12.0부터) |
 | [`cron`](#cron), 애플리케이션이 가져오는 것 | 정확히 `4.4.0`, `4.4.1`, `4.4.2` | `luxon` `>=3.7.0 <4.0.0`, cron이 불러오는 복사본. cron이 돌려주는 `DateTime`만(M17b, 0.14.0부터) |
 | `@nestjs/throttler` | `>=6.6.0 <7.0.0` | 그 밖에는 없음: 가드, 메모리 저장소, IP 정규화를 설치된 릴리스대로 재현(M17, 0.12.0부터) |
+| [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | 그 밖에는 없음: 스키마는 빌드 때 읽고 런타임의 이식으로 검증(M21, 0.17.0으로 배포 예정) |
+| [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | 그 밖에는 없음: zod와 같음(M21, 0.17.0으로 배포 예정) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
@@ -399,6 +401,36 @@ export class AppModule {}
 **아직 아님**(쓴 곳에서 [`NU0010`](./diagnostics#nu0010)): `storage`(Redis와 애플리케이션 저장소. 바이너리는 메모리 저장소만 유지), `@InjectThrottlerStorage()`, `@InjectThrottlerOptions()`, 옵션 `skipIf`, `getTracker`, `generateKey`, `ignoreUserAgents`, 함수인 `errorMessage`(대신 가드의 메서드를 재정의), `@Throttle()`의 상수가 아닌 값, 빈 throttler 목록, `useClass`/`useExisting`, 가드를 상속하는 클래스의 생성자, 가드의 다른 멤버([`NU0007`](./diagnostics#nu0007)). 히트의 만료는 6.6.0과 6.7.0의 타이머가 늦게 돌 때만 다릅니다([알려진 차이](./compatibility#scheduled-jobs-and-rate-limiting)).
 
 `difftest/apps/throttler`(케이스 46개), `throttler-named`(19개), `throttler-guard`(16개)가 두 모드에서, 6.8.0과 6.6.0, 6.7.0, 6.7.1로 바꿔 넣은 상태에서 확인합니다.
+
+## zod와 valibot {#zod-and-valibot}
+
+0.17.0으로 배포 예정(M21). Nest의 `StandardSchemaValidationPipe`와 `StandardSchemaSerializerInterceptor`가 쓰는 스키마입니다([기능](./features#standard-schema)). 공식 샘플 `35-zod-validation`과 `36-valibot-serializer`는 이렇게 씁니다:
+
+```ts [sample/36-valibot-serializer/src/schemas/user-response.schema.ts]
+export const UserResponseSchema = v.pipe(
+  v.object({
+    id: v.number(),
+    firstName: v.string(),
+    lastName: v.string(),
+    role: v.object({ id: v.number(), name: v.string() }),
+  }),
+  v.transform(input => ({
+    id: input.id,
+    firstName: input.firstName,
+    lastName: input.lastName,
+    fullName: `${input.firstName} ${input.lastName}`,
+    role: input.role.name,
+  })),
+);
+```
+
+- 스키마는 애플리케이션을 빌드할 때, `@Body({ schema })`, `@Query()`, `@Param()`, `@SerializeOptions({ schema })`나 인터셉터의 옵션이 가리키는 최상위 `const`에서 읽습니다. shape의 값은 다른 스키마 `const`를 가리킬 수 있습니다.
+- **zod**(클래식 API, `import { z } from 'zod'`): `z.object()`, `z.string()`, `z.number()`, `z.boolean()`, `z.array()`, `z.enum([...])`, `z.literal()`, `.int()`, `.min(n)`, `.max(n)`, `.optional()`, `.nullable()`. zod의 영어 메시지, 코드 포인트 단위 길이, 모르는 키 제거.
+- **valibot**: `v.object()`, `v.string()`, `v.number()`, `v.pipe(schema, v.transform(arrow))`. valibot의 메시지와 받은 값을 찍는 방식, 배열을 객체로 받음.
+
+**아직 아님**(쓴 위치의 [`NU0010`](./diagnostics#nu0010)): 다른 빌더, 메서드, 액션, 사용자 메시지, `z.config()`와 valibot의 전역 설정, 코드로 만들거나 `let`에 담은 스키마, 모든 객체가 상속하는 키, async transform, 핸들러 코드가 부르는 zod나 valibot(`.parse()`, `.safeParse()`).
+
+`crates/nest-ultrafast-runtime/tests/zod.rs`와 `valibot.rs`가 생성한 값 39,600개와 36,300개로 이식을 패키지와(Nest의 메시지까지) 비교합니다. `difftest/apps/sample-35-zod-validation`(20 케이스), `sample-36-valibot-serializer`(3), `standard-schema-zod`(40), `standard-schema-valibot`(19)이 두 모드에서 @nestjs/common 12.6.3과 12.0.0, 12.4.2, 12.7.6으로 확인합니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

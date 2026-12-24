@@ -674,6 +674,59 @@ order, each property's decorators bottom up, `IsOptional` skipping `null`/`undef
 the 400 body from `flattenValidationErrors` and `disableErrorMessages`, and
 `classToPlain` of the result when no `transform` is set.
 
+### Standard Schema: zod and valibot (M21)
+
+Nest 12's `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` take
+any library that implements [Standard Schema](https://standardschema.dev): the pipe calls
+`schema['~standard'].validate(value)` on a parameter whose decorator names a `schema`
+(`@Body({ schema })`, `@Query`, `@Param`), the interceptor on the handler's value with the
+`schema` of `@SerializeOptions()` (handler, then class) or its own. The schema is a value
+the library builds at run time, so the work splits in three:
+
+- **The frontend reads each schema at build time** (`frontend/lib/standard-schema.mjs`,
+  `packages/zod.mjs`, `packages/valibot.mjs`) from the initializer of the top-level `const`
+  the option names, as a static tree (IR/LIR `Program.schemas`, referred to by index from
+  `Param.schema` and `Enhancer::StandardSchemaSerializer`). Only the builders and methods
+  each package module knows are read (zod's `z.object/string/number/boolean/array/enum/
+  literal` with `.int()`, `.min(n)`, `.max(n)`, `.optional()`, `.nullable()`; valibot's
+  `v.object/string/number` and `v.pipe(schema, v.transform(arrow))`), and anything else in
+  a schema is a located `NU0010` at the call. A valibot `transform`'s arrow is application
+  code: it is compiled like a top-level function (`compileSchemaTransform`), and the
+  runtime calls it as a `js::Function` (the VM's `invoke`, or the native `function_<id>`).
+- **The runtime validates with the libraries' own semantics** (`standard_schema.rs`, with
+  `packages/zod.rs` and `packages/valibot.rs`): the issue order, every issue reported, zod's
+  `en` messages (`received NaN`, `Too big: expected int to be <=9007199254740991`, lengths
+  in code points), valibot's `_stringify` of the received value, its `Invalid key` for an
+  absent entry, an array taken as an object, a pipe stopping before a transform after an
+  issue, the new objects both build (unknown keys stripped). Nest's part is ported from
+  `@nestjs/common` 12: `stripProtoKeys` (shared with `ValidationPipe`), `formatIssueMessages`
+  (`path.join('.')` with an object segment printed by its `key`, cut at
+  `maxErrorMessagesLength` characters with `Further validation errors were omitted`), the
+  `HttpErrorByCode[errorHttpStatusCode]` exception, the `transform` option, and the
+  interceptor's `Serialization failed: ...` `Error` (a 500 and Nest's log line), arrays item
+  by item, falsy values and non-objects passed through.
+- **Releases.** What changed in 12.x is three switches of the `releases` record:
+  `schemaPathKeys` (common 12.1.0; before, `String(segment)` printed valibot's path items as
+  `[object Object]`), `schemaMessagesCut` (12.5.0; before, no `maxErrorMessagesLength`) and
+  `schemaItemsInTurn` (12.7.0; before, an array's items went through `Promise.all`, so every
+  item's transform ran, and the serializer's messages were not cut). Two other changes need
+  no switch: `getAll` key by key (12.2.0) gives the same schema as `getAllAndOverride` because
+  only `{ schema }` options are accepted, and the streaming-body pass-through (12.4.2) has
+  nothing to pass, since no handler of the subset returns a stream or a `StreamableFile`.
+
+Why a static tree: zod's and valibot's builders are pure and their schemas immutable once
+built, so the tree read from the initializer is the schema Node validates with; the global
+settings that would change every schema's answers (`z.config()`, valibot's
+`setGlobalConfig()` and `set*Message()`) are refused wherever they are. Rejected:
+**compiling zod and valibot as application code** (both are thousands of lines of
+JavaScript that use classes, closures and prototypes the language subset does not have,
+and M16's spike measured ~12% of npm functions compiling); **running them in an embedded
+JavaScript engine** (the engine-js spike was a no-go: +1.2 MB and a second runtime for two
+libraries); **a generic Standard Schema bridge** that calls the library at run time (the
+same engine problem). The cost of the chosen shape is that every builder is a port checked
+against the package: `runtime/tests/zod.rs` and `valibot.rs` generate schemas and values
+and compare the result and Nest's messages with the real packages in Node.
+
 ## Dependency injection
 
 ### The core is a runtime container
@@ -3325,8 +3378,8 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 76 apps match real Nest in engine
-mode (4924/4924 cases at `47e89fe`, the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 80 apps match real Nest in engine
+mode (5006/5006 cases at `949683e`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 4 shutdown scenarios, the 6 checks of Observe's log lines, the 108

@@ -43,7 +43,8 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 - `Content-Encoding: gzip`, `deflate`, `br`, `zstd`인 요청 본문.
 - UTF-16이나 UTF-32(또는 UTF-7) charset의 JSON 본문.
 - 앞선 `ValidationPipe`가 거부하지 않은 JSON 배열 본문이 `whitelist`가 켜진 `ValidationPipe`에 도달하는 경우, 그리고 JavaScript 내장 타입이 아닌 다른 패키지의 클래스로 타입이 지정된 파라미터의 `ValidationPipe`.
-- HTTP 날짜도 UTC ISO 8601도 아니면서 숫자를 포함한 날짜를 담은 정적 파일 조건부 요청(`send`는 훨씬 많은 형식을 받아들이는 V8의 `Date.parse`로 읽습니다).
+- HTTP 날짜도 UTC ISO 8601도 아니면서 숫자를 포함한 날짜를 담은 정적 파일 조건부 요청(`send`는 훨씬 많은 형식을 받아들이는 V8의 `Date.parse`로 읽습니다);
+- `Date`, `Map`, `Set` 외의 내장 클래스 객체(`Buffer`, `URL`)의 속성을 읽는 zod나 valibot 스키마. 이런 객체는 애플리케이션 코드를 거쳐서만 스키마에 닿습니다(M21, 0.17.0으로 배포 예정).
 
 ## 재현하지 않는 동작 {#behavior-that-is-not-reproduced}
 

@@ -490,6 +490,19 @@ error[NU0004]: `t` is read by a function made while its own declaration is compu
   --> src/probe.controller.ts:28:47
 ```
 
+Nest의 Standard Schema 파이프와 직렬화기에 쓰는 zod와 valibot 스키마(M21, 0.17.0으로 배포 예정): 테스트 `crates/nest-ultrafast-cli/tests/standard_schema.rs`에서(거부 넷, `help` 줄은 생략). 스키마는 `schema` 옵션이 가리키는 최상위 `const`에서 빌드 때 읽으므로, 부분 집합 밖의 빌더나 메서드는 그 호출에서, 그런 `const`가 아닌 스키마는 옵션에서(`NU0003`) 거부합니다. `transform`, `validateCustomDecorators`, `errorHttpStatusCode`, `maxErrorMessagesLength` 외의 `StandardSchemaValidationPipe` 옵션과 `schema` 외의 `@SerializeOptions()` 옵션은 `NU0001`입니다:
+
+```txt
+error[NU0010]: `.email()` of a zod schema is not supported yet (supported: .int(), .min(n), .max(n) of z.number(); .min(n), .max(n) of z.string() and z.array(); .optional(), .nullable())
+  --> src/app.module.ts:3:22
+error[NU0010]: `z.config` of zod changes how every schema answers (its messages, its locale): it is not supported
+  --> src/app.module.ts:3:1
+error[NU0010]: `v.minLength(2)` in `v.pipe()` is not supported yet (supported: `v.transform(arrow function)`)
+  --> src/app.module.ts:7:30
+error[NU0003]: `L` must name a top-level `const` initialized with the schema (read at build time): a `let`, a destructured or a nested declaration is not supported
+  --> src/app.module.ts:14:21
+```
+
 **설치된 버전.** 지원하는 각 패키지, 그 패키지가 실행하는 패키지, 그리고 Nest 코어는 차등 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다. 그 범위 안의 새 버전은 [drift 워크플로](./verification#the-drift-workflow)가 매일 차등 테스트합니다. 더 낮은 버전, 다음 메이저, 프리릴리스는 사용하는 곳에서 실패합니다. 패키지는 그 호출에서, Nest 코어(`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`)는 `NestFactory.create()`에서, class-validator와 class-transformer는 `new ValidationPipe()`에서(class-transformer는 `ClassSerializerInterceptor`에서도) 실패합니다. 범위는 [패키지](./packages#version-policy)와 [Nest 코어](./compatibility#what-the-behavior-is-compared-against)에 있습니다. 설치된 `package.json` 하나를 바꾼 테스트 앱들에서 나온 진단이며, 각각 그 앱의 유일한 오류입니다(`help` 줄은 생략, `@nestjs/core`와 express 줄은 M18인 `5a21bc4`의 범위).
 
 ```txt
