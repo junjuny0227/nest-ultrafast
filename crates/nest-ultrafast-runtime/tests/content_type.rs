@@ -30,7 +30,9 @@ fn package() -> PathBuf {
     }
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content-type-1.0.5");
     let dir = root.join("package");
-    if !dir.join("index.js").exists() {
+    // Both files: CI's cache of `target/` restores the directory without some of its files.
+    let complete = || dir.join("index.js").exists() && dir.join("package.json").exists();
+    if !complete() {
         // A fresh directory per process, renamed into place: a parallel run of this test
         // in another process never sees a half-extracted package.
         let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -55,10 +57,13 @@ fn package() -> PathBuf {
             .status()
             .expect("run tar");
         assert!(extracted.success(), "tar xzf {tarball:?} failed");
-        if std::fs::rename(&work, &root).is_err() {
-            // Another process put it in place first.
-            let _ = std::fs::remove_dir_all(&work);
+        if std::fs::rename(&work, &root).is_err() && !complete() {
+            // What is there is no whole package: replace it.
+            let _ = std::fs::remove_dir_all(&root);
+            let _ = std::fs::rename(&work, &root);
         }
+        // Still there when another process put its own in place first.
+        let _ = std::fs::remove_dir_all(&work);
     }
     let manifest: Json =
         serde_json::from_str(&std::fs::read_to_string(dir.join("package.json")).unwrap()).unwrap();
