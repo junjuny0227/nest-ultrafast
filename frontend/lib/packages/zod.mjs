@@ -19,13 +19,15 @@ import ts from 'typescript';
 
 import { Code } from '../diagnostics.mjs';
 import { packageExport, resolveSymbol, stringLiteral } from '../symbols.mjs';
-import { numberLiteral, propertyOrder, shapeKey } from './schemas.mjs';
+import { builderName, callProblem, isNamespace, numberLiteral, propertyOrder, shapeKey } from './schemas.mjs';
 import { unwrap } from './values.mjs';
 
 const SPECIFIER = 'zod';
 const VERSIONS = ['>=4.6.7 <5.0.0'];
 const HELP = `nest-ultrafast supports zod ${VERSIONS[0]} schemas that Nest's StandardSchemaValidationPipe and StandardSchemaSerializerInterceptor validate with: z.object, z.string, z.number, z.boolean, z.array, z.enum, z.literal and .int(), .min(n), .max(n), .optional(), .nullable(), without custom messages, in a top-level \`const\``;
 
+/** Where zod declares the functions below; `coerce.d.ts` and `iso.d.ts` have others of the same names. */
+const SCHEMAS = /^v4\/classic\/schemas\.d\.[cm]?ts$/;
 const BUILDERS = new Set(['object', 'string', 'number', 'boolean', 'array', 'enum', 'literal']);
 const METHODS = {
   string: ['min', 'max', 'optional', 'nullable'],
@@ -35,17 +37,13 @@ const METHODS = {
 /** zod's functions that change how every schema answers. */
 const GLOBAL = new Set(['config']);
 
+const LONE_SURROGATE = 'a string with a lone surrogate is not supported in a schema here';
+
 /** Whether a zod declaration is of zod 4's classic API. */
 function classic(checker, callee) {
   const declaration = resolveSymbol(checker, callee)?.declarations?.[0];
   const file = declaration?.getSourceFile().fileName.split('\\').join('/') ?? '';
   return /\/node_modules\/zod\/v4\/(classic|core)\//.test(file);
-}
-
-/** Whether `node` names a module (`z` of `import { z } from 'zod'`, `import * as z`). */
-function isNamespace(checker, node) {
-  const symbol = resolveSymbol(checker, unwrap(node));
-  return Boolean(symbol && symbol.flags & ts.SymbolFlags.Module);
 }
 
 /**
@@ -59,14 +57,16 @@ function read(context, node) {
   if (ts.isIdentifier(node)) return context.follow(node, SPECIFIER);
   if (!ts.isCallExpression(node)) return fail(node, `\`${firstLine(node)}\` is not a zod schema nest-ultrafast reads: build it with zod's functions here`);
   const callee = unwrap(node.expression);
+  const problem = callProblem(node);
+  if (problem) return fail(problem.node, problem.message);
   const exported = packageExport(checker, callee, [SPECIFIER]);
-  if (!exported) return fail(callee, `\`${firstLine(callee)}()\` is not zod's: a schema is read at build time from zod's functions only`);
+  if (!exported) return fail(callee, `\`${firstLine(callee)}()\` is not known to be a function of zod: a schema is read at build time from zod's functions only`);
   if (!classic(checker, callee)) return fail(callee, `\`${firstLine(callee)}()\` is not of zod 4's classic API (\`import { z } from 'zod'\`): zod 3 and \`zod/mini\` are not supported`);
-  // zod exports `enum` as `_enum`: the name the application wrote.
-  const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : exported.name.replace(/^_enum$/, 'enum');
   const args = [...node.arguments];
   const method = ts.isPropertyAccessExpression(callee) && !isNamespace(checker, callee.expression);
-  if (!method) return builder(context, node, name, args);
+  // zod exports `enum` as `_enum`.
+  if (!method) return builder(context, node, builderName(checker, callee, SPECIFIER, SCHEMAS)?.replace(/^_enum$/, 'enum'), args);
+  const name = callee.name.text;
   const base = read(context, callee.expression);
   if (!base) return null;
   const kind = base.kind === 'optional' || base.kind === 'nullable' ? null : base.kind;
@@ -90,7 +90,7 @@ function read(context, node) {
 function builder(context, node, name, args) {
   const { fail } = context;
   if (!BUILDERS.has(name)) {
-    return fail(node.expression, `\`z.${name}()\` is not supported yet in a schema (supported: ${[...BUILDERS].map((b) => `z.${b}()`).join(', ')})`);
+    return fail(node.expression, `\`${firstLine(node.expression)}()\` is not supported yet in a schema (supported: ${[...BUILDERS].map((b) => `z.${b}()`).join(', ')})`);
   }
   if (name === 'string' || name === 'number' || name === 'boolean') {
     if (args.length > 0) return fail(args[0], `the options of \`z.${name}()\` (custom messages) are not supported yet`);
@@ -105,7 +105,9 @@ function builder(context, node, name, args) {
   if (name === 'enum') {
     const values = ts.isArrayLiteralExpression(arg) ? arg.elements.map((e) => stringLiteral(unwrap(e))) : null;
     if (!values || values.length === 0 || values.some((v) => v === null)) return fail(arg, '`z.enum()` takes an array literal of strings here');
-    return { kind: 'enum', values };
+    if (values.some((v) => !v.isWellFormed())) return fail(arg, LONE_SURROGATE);
+    // zod keeps them as the keys of an object: no duplicates, array indices first.
+    return { kind: 'enum', values: propertyOrder([...new Set(values)].map((value) => [value])).map(([value]) => value) };
   }
   if (name === 'literal') {
     const text = stringLiteral(arg);
@@ -115,6 +117,7 @@ function builder(context, node, name, args) {
     else if (number !== null && Number.isFinite(number)) value = { kind: 'number', value: number };
     else if (arg.kind === ts.SyntaxKind.TrueKeyword || arg.kind === ts.SyntaxKind.FalseKeyword) value = { kind: 'bool', value: arg.kind === ts.SyntaxKind.TrueKeyword };
     else if (arg.kind === ts.SyntaxKind.NullKeyword) value = { kind: 'null' };
+    if (text !== null && !text.isWellFormed()) return fail(arg, LONE_SURROGATE);
     if (!value) return fail(arg, '`z.literal()` takes a string, number, boolean or `null` literal here');
     return { kind: 'literal', value };
   }

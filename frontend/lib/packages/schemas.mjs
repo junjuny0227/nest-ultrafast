@@ -4,7 +4,7 @@
 
 import ts from 'typescript';
 
-import { isFromPackage, resolveSymbol } from '../symbols.mjs';
+import { isFromPackage, packageExport, resolveSymbol } from '../symbols.mjs';
 import { unwrap } from './values.mjs';
 
 /** What every object but `Object.create(null)` inherits (`key in input` finds them). */
@@ -27,8 +27,40 @@ export function shapeKey(property, { arrays = false } = {}) {
   if (key === '__proto__' || OBJECT_NAMES.has(key) || (arrays && ARRAY_NAMES.has(key))) {
     return { problem: `the key \`${key}\` is inherited from a JavaScript prototype, so the schema would read the inherited value: it is not supported` };
   }
-  if (/[\uD800-\uDFFF]/.test(key)) return { problem: 'a key with a lone surrogate is not supported in a schema here' };
+  if (!key.isWellFormed()) return { problem: 'a key with a lone surrogate is not supported in a schema here' };
   return { key };
+}
+
+/** Whether `node` names a module (`z` of `import { z } from 'zod'`, `import * as z`). */
+export function isNamespace(checker, node) {
+  const symbol = resolveSymbol(checker, unwrap(node));
+  return Boolean(symbol && symbol.flags & ts.SymbolFlags.Module);
+}
+
+/**
+ * Why a call in a schema is not one the readers take: only `f(...)`, `ns.f(...)` and
+ * `schema.method(...)` are, so that nothing of the call is passed over. `{ node, message }`,
+ * or null.
+ */
+export function callProblem(node) {
+  const callee = unwrap(node.expression);
+  if (node.questionDotToken || callee.questionDotToken) return { node: callee, message: 'optional chaining (`?.`) is not supported in a schema here' };
+  if (ts.isElementAccessExpression(callee)) return { node: callee, message: `\`${callee.getText().split('\n')[0]}()\`: a function named by \`[...]\` is not supported in a schema here (write \`.name()\`)` };
+  const spread = node.arguments.find(ts.isSpreadElement);
+  if (spread) return { node: spread, message: 'spread arguments are not supported in a schema here' };
+  return null;
+}
+
+/**
+ * The name of the function of the package `specifier` that `callee` calls, declared in a
+ * file `file` matches (its path in the package), or null. A package can declare one name
+ * twice (`z.number()` and `z.coerce.number()`): the file tells them apart.
+ */
+export function builderName(checker, callee, specifier, file) {
+  const declaration = resolveSymbol(checker, callee)?.declarations?.[0];
+  if (!declaration || !ts.isFunctionDeclaration(declaration) || !ts.isSourceFile(declaration.parent)) return null;
+  const path = declaration.getSourceFile().fileName.split('\\').join('/').split(`/node_modules/${specifier}/`);
+  return path.length > 1 && file.test(path.at(-1)) ? packageExport(checker, callee, [specifier]).name : null;
 }
 
 /** Whether `key` is an array index (`0` to `2 ** 32 - 2`, written canonically). */

@@ -493,3 +493,155 @@ export class AppModule {}
         )],
     );
 }
+
+/// One schema `const` per form, each refused where `at` starts in it with `message`.
+fn refused_forms(name: &str, imports: &str, forms: &[(&str, &str, &str)]) {
+    let mut consts = String::new();
+    let mut routes = String::new();
+    let mut expected = Vec::new();
+    for (i, (schema, at, message)) in forms.iter().enumerate() {
+        let line = format!("const S{i} = {schema};\n");
+        let column = line.find(at).unwrap() + 1;
+        expected.push((
+            format!("NU0010 {message}"),
+            format!("{}:{column}", 2 + imports.lines().count() + i),
+        ));
+        consts.push_str(&line);
+        routes.push_str(&format!(
+            "  @Post('{i}')\n  r{i}(@Body({{ schema: S{i} }}) body: unknown) {{\n    return body;\n  }}\n"
+        ));
+    }
+    let expected: Vec<(&str, &str)> = expected
+        .iter()
+        .map(|(message, at)| (message.as_str(), at.as_str()))
+        .collect();
+    refused(
+        name,
+        &format!(
+            "import {{ Body, Controller, Module, Post }} from '@nestjs/common';\n{imports}{consts}@Controller()\nexport class AppController {{\n{routes}}}\n@Module({{ controllers: [AppController] }})\nexport class AppModule {{}}\n"
+        ),
+        name.contains("valibot"),
+        &expected,
+    );
+}
+
+const CHAINING: &str = "optional chaining (`?.`) is not supported in a schema here";
+const SPREAD: &str = "spread arguments are not supported in a schema here";
+
+/// What a schema's calls say beyond a name and its arguments is never passed over: the
+/// namespace a function is in (`z.coerce`), `?.`, `[...]`, spreads.
+#[test]
+fn zod_calls_are_read_exactly() {
+    let other = |name: &str| {
+        format!(
+            "`{name}()` is not supported yet in a schema (supported: z.object(), z.string(), z.number(), z.boolean(), z.array(), z.enum(), z.literal())"
+        )
+    };
+    let coerce = ["string", "number", "boolean", "date"].map(|f| other(&format!("z.coerce.{f}")));
+    let (named, iso, strict) = (
+        other("coerce.number"),
+        other("z.iso.date"),
+        other("z.strictObject"),
+    );
+    refused_forms(
+        "schema-zod-calls",
+        "import { coerce, z } from 'zod';\n",
+        &[
+            ("z.object({ a: z.coerce.string() })", "z.coerce", &coerce[0]),
+            ("z.coerce.number()", "z.coerce", &coerce[1]),
+            ("z.array(z.coerce.boolean())", "z.coerce", &coerce[2]),
+            ("z.coerce.date()", "z.coerce", &coerce[3]),
+            ("z.object({ a: coerce.number() })", "coerce.", &named),
+            ("z.object({ a: z.iso.date() })", "z.iso", &iso),
+            ("z.strictObject({ a: z.string() })", "z.strict", &strict),
+            ("z.object({ a: z?.string() })", "z?.", CHAINING),
+            ("z.string?.()", "z.string", CHAINING),
+            ("z.array(z.string()?.min(2))", "z.string", CHAINING),
+            (
+                "z['object']({ a: z.string() })",
+                "z['object']",
+                "`z['object']()`: a function named by `[...]` is not supported in a schema here (write `.name()`)",
+            ),
+            (
+                "z.array(z.string()['min'](2))",
+                "z.string",
+                "`z.string()['min']()`: a function named by `[...]` is not supported in a schema here (write `.name()`)",
+            ),
+            ("z.string(...[])", "...[]", SPREAD),
+            ("z.string().min(...([2] as const))", "...", SPREAD),
+            (
+                "z.enum(['a'], 'no')",
+                "'no'",
+                "`z.enum()` takes one argument here (custom messages are not supported yet)",
+            ),
+            (
+                "z.enum(['a', '\\ud800'])",
+                "['a'",
+                "a string with a lone surrogate is not supported in a schema here",
+            ),
+            (
+                "z.literal('\\udc00')",
+                "'\\udc00'",
+                "a string with a lone surrogate is not supported in a schema here",
+            ),
+            (
+                "z.object({ '\\ud800': z.string() })",
+                "'\\ud800'",
+                "a key with a lone surrogate is not supported in a schema here",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn valibot_calls_are_read_exactly() {
+    refused_forms(
+        "schema-valibot-calls",
+        "import * as v from 'valibot';\n",
+        &[
+            ("v.object({ a: v?.string() })", "v?.", CHAINING),
+            (
+                "v['object']({ a: v.string() })",
+                "v['object']",
+                "`v['object']()`: a function named by `[...]` is not supported in a schema here (write `.name()`)",
+            ),
+            ("v.pipe(...([v.string()] as const))", "...", SPREAD),
+            (
+                "v.pipe(v.string(), v?.transform((x) => x))",
+                "v?.",
+                CHAINING,
+            ),
+            (
+                "v.pipe(v.string(), v['transform']((x) => x))",
+                "v['transform']",
+                "`v['transform']()`: a function named by `[...]` is not supported in a schema here (write `.name()`)",
+            ),
+            (
+                "v.message(v.string(), 'no')",
+                "v.message",
+                "`v.message()` is not supported yet in a schema (supported: v.object(), v.string(), v.number(), v.pipe() with v.transform())",
+            ),
+        ],
+    );
+}
+
+/// An astral key is no lone surrogate; an enum's values are the keys of an object.
+#[test]
+fn astral_keys_and_enum_order() {
+    let (ok, stderr) = check(
+        "schema-astral-keys",
+        "import { Body, Controller, Module, Post } from '@nestjs/common';\nimport { z } from 'zod';\nconst S = z.object({ '\u{1F600}': z.enum(['b', '10', '2', 'b', '01', 'a']) });\n@Controller()\nexport class AppController {\n  @Post()\n  create(@Body({ schema: S }) body: unknown) {\n    return body;\n  }\n}\n@Module({ controllers: [AppController] })\nexport class AppModule {}\n",
+        false,
+    );
+    assert!(ok, "{stderr}");
+    let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schema-astral-keys");
+    let output = Command::new(env!("CARGO_BIN_EXE_nest-ultrafast"))
+        .args(["build", "--emit", "--app", app.to_str().unwrap()])
+        .output()
+        .expect("run nest-ultrafast");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(r#""values":["2","10","b","01","a"]"#),
+        "{stdout}"
+    );
+}

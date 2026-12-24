@@ -14,7 +14,7 @@ import ts from 'typescript';
 import { Code } from './diagnostics.mjs';
 import { compileSchemaTransform } from './handler.mjs';
 import { PACKAGES } from './packages/index.mjs';
-import { schemaConst } from './packages/schemas.mjs';
+import { isNamespace, schemaConst } from './packages/schemas.mjs';
 import { unwrap } from './packages/values.mjs';
 import { packageExport, resolveSymbol } from './symbols.mjs';
 import { checkVersions, packageDirOf } from './versions.mjs';
@@ -44,12 +44,15 @@ export function schemasOf(program) {
 function rootOf(checker, node) {
   node = unwrap(node);
   while (ts.isCallExpression(node)) {
-    const callee = unwrap(node.expression);
+    let callee = unwrap(node.expression);
     // A method of a schema: its receiver is the schema it starts from.
-    if (ts.isPropertyAccessExpression(callee) && !(resolveSymbol(checker, unwrap(callee.expression))?.flags & ts.SymbolFlags.Module)) {
+    const member = ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee);
+    if (member && !isNamespace(checker, callee.expression)) {
       node = unwrap(callee.expression);
       continue;
     }
+    // `z['object']()` names no symbol of its own: the package's reader refuses it.
+    if (ts.isElementAccessExpression(callee)) callee = unwrap(callee.expression);
     const pkg = SCHEMA_PACKAGES().find((p) => packageExport(checker, callee, [p.specifier]));
     return pkg ? { pkg, callee } : null;
   }

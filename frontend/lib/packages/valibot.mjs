@@ -17,13 +17,15 @@ import ts from 'typescript';
 
 import { Code } from '../diagnostics.mjs';
 import { packageExport } from '../symbols.mjs';
-import { propertyOrder, shapeKey } from './schemas.mjs';
+import { builderName, callProblem, propertyOrder, shapeKey } from './schemas.mjs';
 import { unwrap } from './values.mjs';
 
 const SPECIFIER = 'valibot';
 const VERSIONS = ['>=1.5.0 <2.0.0'];
 const HELP = `nest-ultrafast supports valibot ${VERSIONS[0]} schemas that Nest's StandardSchemaValidationPipe and StandardSchemaSerializerInterceptor validate with: v.object, v.string, v.number and v.pipe(schema, v.transform(arrow function), ...), without custom messages, in a top-level \`const\``;
 
+/** Where valibot declares its functions. */
+const DECLARATIONS = /^dist\/index\.d\.[cm]?ts$/;
 const GLOBAL = new Set(['setGlobalConfig', 'setGlobalMessage', 'setSchemaMessage', 'setSpecificMessage']);
 
 function firstLine(node) {
@@ -40,9 +42,11 @@ function read(context, node) {
   if (ts.isIdentifier(node)) return context.follow(node, SPECIFIER);
   if (!ts.isCallExpression(node)) return fail(node, `\`${firstLine(node)}\` is not a valibot schema nest-ultrafast reads: build it with valibot's functions here`);
   const callee = unwrap(node.expression);
+  const problem = callProblem(node);
+  if (problem) return fail(problem.node, problem.message);
   const exported = packageExport(checker, callee, [SPECIFIER]);
-  if (!exported) return fail(callee, `\`${firstLine(callee)}()\` is not valibot's: a schema is read at build time from valibot's functions only`);
-  const name = exported.name;
+  if (!exported) return fail(callee, `\`${firstLine(callee)}()\` is not known to be a function of valibot: a schema is read at build time from valibot's functions only`);
+  const name = builderName(checker, callee, SPECIFIER, DECLARATIONS);
   const args = [...node.arguments];
   if (name === 'string' || name === 'number') {
     if (args.length > 0) return fail(args[0], `a custom message of \`v.${name}()\` is not supported yet`);
@@ -72,8 +76,10 @@ function read(context, node) {
     const actions = [];
     for (const arg of args.slice(1)) {
       const action = unwrap(arg);
-      const transform = ts.isCallExpression(action) ? packageExport(checker, unwrap(action.expression), [SPECIFIER]) : null;
-      if (transform?.name !== 'transform') {
+      const called = ts.isCallExpression(action) ? callProblem(action) : null;
+      if (called) return fail(called.node, called.message);
+      const transform = ts.isCallExpression(action) ? builderName(checker, unwrap(action.expression), SPECIFIER, DECLARATIONS) : null;
+      if (transform !== 'transform') {
         return fail(arg, `\`${firstLine(arg)}\` in \`v.pipe()\` is not supported yet (supported: \`v.transform(arrow function)\`)`);
       }
       if (action.arguments.length !== 1) return fail(action, '`v.transform()` takes one function');
@@ -83,7 +89,7 @@ function read(context, node) {
     }
     return { kind: 'pipe', schema, actions };
   }
-  return fail(callee, `\`v.${name}()\` is not supported yet in a schema (supported: v.object(), v.string(), v.number(), v.pipe() with v.transform())`);
+  return fail(callee, `\`${firstLine(callee)}()\` is not supported yet in a schema (supported: v.object(), v.string(), v.number(), v.pipe() with v.transform())`);
 }
 
 export default {
