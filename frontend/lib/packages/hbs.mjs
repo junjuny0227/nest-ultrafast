@@ -137,7 +137,7 @@ export function hbsDir(project) {
 /** Why the hbs Express loads cannot be used: a message, or null. */
 export function hbsProblem(project) {
   const dir = hbsDir(project);
-  if (!dir) return '`hbs` is not installed where Express loads view engines from: every `@Render()` route would answer 500';
+  if (!dir) return "the package `hbs` is not installed where Express loads view engines from, and nest-ultrafast renders views only as that package does";
   return checkVersions(hbs, dir);
 }
 
