@@ -100,7 +100,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **V8이 레거시 파서로 읽는 문자열의 `Date.parse`는 거부합니다.** ISO 8601(V8의 ES5 파서, 이식)과 IMF-fixdate 문자열은 정확하고, `2026-1-1`, `2026-01-01 10:00`, `Jan 1 2026`은 로그를 남기는 500입니다.
 - **`any`를 거쳐 닿은, nest-ultrafast가 그 종류의 값에는 실행하지 않는 내장 메서드**(배열의 `keys`, 클래스 인스턴스의 `toString`)는 로그를 남기는 500입니다. 그 메서드가 없는 값은 Node와 같이 V8의 `TypeError`를 받습니다.
 - **`ClassSerializerInterceptor` 아래의 `Map`이나 `Set`**, 값으로 읽은 `Map`, `Set`, `Buffer`, `URL`의 메서드(`const get = map.get`)는 로그를 남기는 500입니다.
-- **바이너리가 담지 못하는 배열과 JSON**: 콜백이 배열을 줄인 `map()`(V8은 구멍을 남김), 1,000단계보다 깊게 중첩된 `flat()`과 `JSON.stringify`, 주입된 인스턴스의 `Object.keys`는 로그를 남기는 500입니다.
+- **바이너리가 담지 못하는 배열과 JSON**: 콜백이 배열을 줄인 `map()`(V8은 구멍을 남김), 주입된 인스턴스의 `Object.keys`는 로그를 남기는 500입니다.
 - **nest-ultrafast가 재현하는 범위 밖의 Node 내장 기능**: md5, sha1, sha224, sha256, sha384, sha512 밖의 해시 알고리즘, 호스트에 IDNA가 필요한 URL과 모든 `file:` URL, `Buffer`·`URL`·`URLSearchParams`의 속성 대입, `URL`이나 `Hash`의 `console.log`, Node 자체 오류(`ERR_INVALID_ARG_TYPE`, 잡거나 `instanceof`로 확인하는 것은 됨)의 텍스트 읽기는 로그를 남기는 500입니다. 무작위 값(`randomBytes`, `randomUUID`)은 본래 다릅니다.
 
 0.7.0(M13)부터:
@@ -144,7 +144,8 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 0.13.0(M18)부터, 12.5.0 아래의 Nest 코어에 대해, 그리고 하나는 모든 릴리스에서:
 
-- **V8의 스택보다 깊게 중첩된 본문.** `ValidationPipe`에서 class-transformer가 본문을 재귀로 복사하므로, JSON 본문이 V8의 스택보다 깊게 중첩되면 Nest는 500으로 응답합니다. Node 22, 24, 26으로 측정하면 1,500~3,750단계 사이의 어딘가부터이며, 본문의 모양과 프로세스가 앞서 실행한 것에 따라 달라집니다. 바이너리는 그 깊이에서 이 500을 재현하지 않습니다(대신 `ValidationPipe`를 거부하면, 어떤 클라이언트도 보내지 않는 본문 때문에 애플리케이션 대부분을 거부하게 됩니다). `@nestjs/common` 12.3.3 전에는 `StandardSchemaValidationPipe`(M21, 0.17.0으로 배포 예정)도 본문을 재귀로 훑으며, 거기서는 약 4,000단계로도 Nest가 500으로 응답했습니다. `ValidationPipe` 앞에서 애플리케이션 코드가 만들 수 있는(JSON으로는 불가능한) 자신을 포함하는 값에는 Nest처럼 응답합니다: 500, 그리고 로그의 `RangeError: Maximum call stack size exceeded`.
+- **V8의 스택보다 깊게 중첩된 값.** 어떤 깊이도 프로세스를 끝내지 않습니다. Node 26처럼 본문을 모든 깊이에서 읽고, 돌려보내고, 해제합니다(Node 22와 24는 약 6,000단계 이상을 돌려보낼 때 500으로 응답합니다). V8에서 재귀하는 것은 바이너리에서도 `RangeError: Maximum call stack size exceeded`를 던져 500이 되지만, 더 깊은 곳에서 던집니다. V8의 한계는 Node 버전, 값의 모양, 프로세스가 앞서 실행한 것에 따라 움직이기 때문입니다. Node 22, 24, 26으로 측정한 값: `ValidationPipe`는 1,500~3,750단계부터(바이너리는 10,000), `ClassSerializerInterceptor`는 1,100~2,900단계부터, 객체의 배열은 더 적은 단계부터(10,000), 배열의 `String()`은 2,600~4,400단계부터(10,000), `flat(Infinity)`는 6,100~8,800단계부터(10,000), replacer나 들여쓰기를 쓰는 `JSON.stringify`는 2,500~6,100단계부터(7,000) 던집니다. 자신을 호출하는 메서드는 측정한 범위에서 Node보다 깊이 들어갑니다. 두 한계 사이에서는 Node가 500으로 응답하는 곳에서 바이너리가 응답합니다. `@nestjs/common` 12.3.3 전에는 `StandardSchemaValidationPipe`(M21, 0.17.0으로 배포 예정)도 본문을 재귀로 훑으며, 거기서는 약 4,000단계로도 Nest가 500으로 응답했습니다. 바이너리는 응답합니다. `ValidationPipe` 앞에서 애플리케이션 코드가 만들 수 있는(JSON으로는 불가능한) 자신을 포함하는 값에는 Nest처럼 응답합니다: 500, 그리고 로그의 `RangeError`.
+- **`ValidationPipe` 앞에서 애플리케이션 코드가 본문에 넣은 `Date`나 `Map`.** `transform: true`이면 Node에서는 `Date`나 `Map`으로 남지만, 바이너리의 복사본은 빈 객체(`{}`)입니다. JSON에는 둘 다 없으므로 받은 그대로의 본문은 영향을 받지 않습니다.
 - **`@nestjs/common` 12.2.0 전, `Logger` 줄의 `e.stack`.** 거기서 Nest의 `ConsoleLogger`는 잡힌 오류의 스택을 스택으로 보지 않으면 컨텍스트나 메시지로, V8의 스택 프레임과 함께 출력하고(두 줄짜리 오류의 `Logger.error('static', e.stack)`), 내장 함수가 던진 `TypeError`의 한 줄짜리 스택을 스택으로 볼지는 V8의 첫 프레임에 달려 있습니다. 바이너리에는 둘 다 없으므로 그런 줄은 로그를 남기는 500으로 응답합니다(``nest-ultrafast does not support `e.stack` of a caught error as the context of a `Logger` line ...``). 애플리케이션이 만든 오류(`new TypeError('x')`)는 Nest가 읽는 대로 읽습니다.
 - **`@nestjs/core` 12.1.1 전, `listen()` 콜백에서 throw하는 애플리케이션 로거.** 거기서는 버퍼의 줄을 서버의 `listen()` 콜백에서 다시 출력하고, 애플리케이션 로거의 throw는 잡히지 않은 예외가 됩니다. 둘 다 상태 코드 1이지만 Node는 오류를 스택과 함께 출력하고 바이너리는 자기 줄을 씁니다.
 - **`@nestjs/common` 12.1.1 전의 `FATAL` 줄**은 Nest에서 `LOG`처럼 stdout으로 갑니다. 바이너리는 위와 같이 모든 로거 줄을 stderr에 씁니다.

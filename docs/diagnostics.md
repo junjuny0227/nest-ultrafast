@@ -3321,10 +3321,9 @@ the source code does not show it:
   no holes, so `map()` whose callback shortens the array it maps (V8 leaves holes in the
   result) answers a 500 and logs
   ``nest-ultrafast does not support `map()` of an array its callback shortened (V8 leaves holes in the result) yet``.
-  `flat()` of arrays nested more than 1,000 deep and `JSON.stringify` of values nested more
-  than 1,000 deep (also through a replacer that nests without end, such as
-  `(k, v) => [v]`, where V8 throws its stack-overflow `RangeError` at a depth that depends
-  on its stack) answer a 500 and log ``... nested more than 1000 deep ...``.
+  `flat()` and `JSON.stringify` with a replacer or an indentation throw V8's
+  stack-overflow `RangeError` for deeply nested values, at a depth of their own (see
+  "Values nested deeper than V8's stack").
   `Object.keys`/`values`/`entries`/`hasOwn` of an object nest-ultrafast holds by reference
   (an injected class instance, the `@Res()` object, a caught error) answer a 500.
   `sort` follows Node 26's V8 (14.6), which sorts fewer than 8 elements in place by binary
@@ -4000,14 +3999,31 @@ the source code does not show it:
   `nest-ultrafast: the cron job '...' has no next execution date that nest-ultrafast
   reproduces ...` and does not schedule the job again.
 
-- **Bodies nested deeper than V8's stack under `ValidationPipe`** (M18). class-transformer
-  copies a body recursively (before `@nestjs/common` 12.3.3 `stripProtoKeys` recurses too),
-  so Nest answers a 500 once a JSON body is nested too deep for V8's stack: measured with
-  Node 22, 24 and 26, from somewhere between 1,500 and 3,750 levels on, by the body's shape
-  and by what the process ran before. The binary does not reproduce that 500 at those depths
-  (decision D3 of M18: refusing `ValidationPipe` would refuse most applications for a body no
-  client sends). A value that contains itself, which application code can make (JSON cannot),
-  is answered as in Nest: a 500, and `RangeError: Maximum call stack size exceeded` in the log.
+- **Values nested deeper than V8's stack** (M18, and the repairs before 0.17.0). No depth
+  ends the process. Reading JSON, `JSON.stringify` without a replacer or an indentation and
+  freeing a value take no stack, as in Node 26, so a deep body is answered at every depth;
+  Node 22 and 24 answer a 500 (`RangeError: Maximum call stack size exceeded`) when
+  `JSON.stringify` writes a value of some 6,000 levels or more. What recurses in V8 throws
+  that `RangeError` in the binary too, but later, because V8's limit moves with the Node
+  version, the shape of the value and what the process ran before:
+
+  | walk | Node 22, 24 and 26 throw from | the binary throws from |
+  | --- | --- | --- |
+  | `ValidationPipe` (class-transformer) | 1,500 to 3,750 levels | 10,000 levels |
+  | `ClassSerializerInterceptor` | 1,100 to 2,900 levels, less for arrays of objects | 10,000 levels |
+  | `String()` of an array | 2,600 to 4,400 levels | 10,000 levels |
+  | `flat(Infinity)` | 6,100 to 8,800 levels | 10,000 levels |
+  | `JSON.stringify` with a replacer or an indentation | 2,500 to 6,100 levels | 7,000 levels |
+  | a method that calls itself | a few thousand levels, up to 15,000 once compiled | the end of its own stack, deeper than Node in what was measured |
+
+  Between the two the binary answers where Node answers a 500 (decision D3 of M18: refusing
+  `ValidationPipe` would refuse most applications for a body no client sends). A value that
+  contains itself, which application code can make (JSON cannot), is answered as in Nest: a
+  500, with the `RangeError` in the log.
+- **A `Date` or a `Map` that application code puts into a body before `ValidationPipe`.**
+  With `transform: true`, class-transformer keeps a `Date` a `Date` and a `Map` a `Map`; the
+  binary's copy of it is an empty object (`{}`). JSON has neither, so a body as it was sent
+  is not affected.
 
 - **`e.stack` in a `Logger` line before `@nestjs/common` 12.2.0 is refused at run time**
   (M18). Below 12.2.0 `ConsoleLogger` prints a caught error's `e.stack` as the context or
