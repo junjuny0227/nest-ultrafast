@@ -11,7 +11,7 @@ fn native(program: &Program) -> Result<String, String> {
 }
 
 const IR: &str = r#"{
-  "irVersion": 33,
+  "irVersion": 34,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -250,7 +250,7 @@ impl CatsController {
 
 /// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.
 fn main() -> ExitCode {
-    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases { prefix_not_found: true, excluded_not_found: true, builtin_error_code: true, uuid_v3_variant: true, uuid_all: true, console_logger_1211: true, logger_args: true, strip_falsy_constructor: true, express_53: true, property_hierarchy: true, flush_on_init_failure: true, listen_flush: true, filter_error_code: true, json_content_type: true, object_body_warning: true, sse_message_copy: true, sse_error_event: true, });
+    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases { prefix_not_found: true, excluded_not_found: true, builtin_error_code: true, uuid_v3_variant: true, uuid_all: true, console_logger_1211: true, logger_args: true, strip_falsy_constructor: true, express_53: true, property_hierarchy: true, flush_on_init_failure: true, listen_flush: true, filter_error_code: true, json_content_type: true, object_body_warning: true, sse_message_copy: true, sse_error_event: true, schema_path_keys: true, schema_messages_cut: true, schema_items_in_turn: true, });
     let graph = Graph {
         classes: vec![
             /* 0 */ ClassDef::new("CatsService", vec![]),
@@ -292,7 +292,7 @@ fn main() -> ExitCode {
     let e1: pipeline::Pipe = pipeline::parse_pipe(|v| pipes::parse_int(v, pipes::Options::new(400, "Bad Request", false)));
     App::new(Port::env_or("PORT", 3000))
         .route(Route::pipeline(Method::Get, "/", 200, Handler { route: Arc::new(RouteInfo { class_name: "AppController", handler_name: "getHello", class_metadata: Metadata::new(vec![]), handler_metadata: Metadata::new(vec![]) }), guards: vec![], interceptors: vec![], params: vec![], arity: 0, call: Box::new({ let c = Arc::clone(&app_controller); move |args: Vec<Value>| c.get_hello() }) }))
-        .route(Route::pipeline(Method::Get, "/cats/:id", 202, Handler { route: Arc::new(RouteInfo { class_name: "CatsController", handler_name: "findOne", class_metadata: Metadata::new(vec![]), handler_metadata: Metadata::new(vec![]) }), guards: vec![], interceptors: vec![], params: vec![ParamSpec { index: 1, extract: Extract::Request(Box::new(|req: &Request| req.header("x-token"))), metadata: ArgumentMetadata { param_type: ParamType::Headers, data: Some("X-Token"), metatype: Metatype::Global("String") }, pipes: vec![] }, ParamSpec { index: 0, extract: Extract::Request(Box::new(|req: &Request| req.param("id"))), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some("id"), metatype: Metatype::Global("Number") }, pipes: vec![e0.clone(), e1.clone()] }], arity: 2, call: Box::new({ let c = Arc::clone(&cats_controller); move |args: Vec<Value>| c.find_one(args[0].clone(), args[1].clone()) }) }).header("X-A", "bottom").header("X-A", "top"))
+        .route(Route::pipeline(Method::Get, "/cats/:id", 202, Handler { route: Arc::new(RouteInfo { class_name: "CatsController", handler_name: "findOne", class_metadata: Metadata::new(vec![]), handler_metadata: Metadata::new(vec![]) }), guards: vec![], interceptors: vec![], params: vec![ParamSpec { index: 1, extract: Extract::Request(Box::new(|req: &Request| req.header("x-token"))), metadata: ArgumentMetadata { param_type: ParamType::Headers, data: Some("X-Token"), metatype: Metatype::Global("String"), schema: None }, pipes: vec![] }, ParamSpec { index: 0, extract: Extract::Request(Box::new(|req: &Request| req.param("id"))), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some("id"), metatype: Metatype::Global("Number"), schema: None }, pipes: vec![e0.clone(), e1.clone()] }], arity: 2, call: Box::new({ let c = Arc::clone(&cats_controller); move |args: Vec<Value>| c.find_one(args[0].clone(), args[1].clone()) }) }).header("X-A", "bottom").header("X-A", "top"))
         .route(Route::pipeline(Method::Post, "/cats", 201, Handler { route: Arc::new(RouteInfo { class_name: "CatsController", handler_name: "teapot", class_metadata: Metadata::new(vec![]), handler_metadata: Metadata::new(vec![]) }), guards: vec![], interceptors: vec![], params: vec![], arity: 0, call: Box::new({ let c = Arc::clone(&cats_controller); move |args: Vec<Value>| c.teapot() }) }))
         .run()
 }
@@ -366,14 +366,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 33", "\"irVersion\": 7")).unwrap_err();
+    let error = parse_ir(&IR.replace("\"irVersion\": 34", "\"irVersion\": 7")).unwrap_err();
     assert!(error.contains("IR version 7"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 33", "\"irVersion\": 33, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 34", "\"irVersion\": 34, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 

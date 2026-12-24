@@ -20,9 +20,10 @@ import { checkEnvFileLoads, checkModuleStatements, compileEntities, moduleScope,
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
+import { schemasOf } from './lib/standard-schema.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 33;
+export const IR_VERSION = 34;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -89,6 +90,7 @@ function main() {
             dtos,
             entities,
             ...moduleScope(),
+            ...(schemasOf(project.program).length > 0 ? { schemas: schemasOf(project.program) } : {}),
           },
         });
         return;

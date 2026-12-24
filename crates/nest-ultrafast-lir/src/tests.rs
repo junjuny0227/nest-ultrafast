@@ -129,6 +129,7 @@ fn program() -> Program {
         entities: vec![],
         instances: vec![],
         packages: vec![],
+        schemas: vec![],
         package_classes: vec![],
         routes: vec![Route {
             method: HttpMethod::Get,
@@ -159,6 +160,7 @@ fn program() -> Program {
                     pipe: ParsePipe::Int,
                     options: ParseOptions::default(),
                 }],
+                schema: None,
             }],
             arity: 1,
         }],

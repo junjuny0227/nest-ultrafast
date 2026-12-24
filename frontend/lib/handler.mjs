@@ -836,6 +836,31 @@ export function compileParamFactory({ program, checker }, fn, data, bag) {
 }
 
 /**
+ * Reads the arrow function of valibot's `v.transform((input) => ...)` (M21): `{ params,
+ * body }`, or null after a diagnostic (`help`: the package's). The function is code of
+ * the application that the runtime calls with the validated value, synchronously.
+ */
+export function compileSchemaTransform({ program, checker }, fn, bag, help) {
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = assignedSymbols(checker, fn.body);
+  return compiler.run(bag, () => {
+    if (!ts.isArrowFunction(fn)) throw new Unsupported(fn, '`v.transform()` takes an arrow function here', help, Code.PACKAGE);
+    if (isAsync(fn)) throw new Unsupported(fn, 'an async function in `v.transform()` is not supported (the transformed value would be its promise)', help, Code.PACKAGE);
+    if (fn.parameters.length > 1) throw new Unsupported(fn.parameters[1], 'the function of `v.transform()` gets one argument: the value', help, Code.PACKAGE);
+    const params = fn.parameters.map((parameter) => {
+      if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
+        throw new Unsupported(parameter, 'the parameter of `v.transform()`\'s function must be a plain name here (no default, rest or destructuring)', help, Code.PACKAGE);
+      }
+      const name = asciiName(parameter.name);
+      compiler.declare(resolveSymbol(checker, parameter.name), name);
+      return name;
+    });
+    const body = ts.isBlock(fn.body) ? compiler.statements(fn.body.statements) : [{ kind: 'return', value: compiler.expression(fn.body) }];
+    return { params, body };
+  });
+}
+
+/**
  * Reads a `useFactory` function (arrow or function expression, sync or async):
  * `{ params, objects, async, body }`, or null after a diagnostic. Nest awaits what it
  * returns. `uses[i]` says what parameter `i` is (`collect.mjs` `factoryProvider()`):

@@ -108,6 +108,7 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
         entities,
         instances: vec![],
         packages: vec![],
+        schemas: vec![],
         package_classes: vec![],
         routes: vec![],
     };

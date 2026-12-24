@@ -38,6 +38,10 @@
 //!   (`TypeOrmModule.forRoot()`/`forRootAsync()` on Postgres, `DataSource.query()`,
 //!   entities, `forFeature()` repositories and their find methods, the find operators
 //!   through [`call`]), over the runtime's Postgres client ([`crate::pg`]).
+//! - [`zod`]: zod 4.6.7 to 4.x's schemas (`z.object`, `z.string`, `z.number`, ...) and
+//!   [`valibot`]: valibot 1.5.0 to 1.x's (`v.object`, `v.pipe`, `v.transform`, ...), as
+//!   Nest's Standard Schema pipe and serializer validate with them
+//!   ([`crate::standard_schema`]).
 //!
 //! Besides middleware, a package's classes are classes of the container: generated code
 //! gives the container a `di::Factory` for each (with its methods by name, for calls
@@ -62,6 +66,8 @@ pub mod schedule;
 pub mod serve_static;
 pub mod throttler;
 pub mod typeorm;
+pub mod valibot;
+pub mod zod;
 
 use crate::{Outcome, Thrown, Value, js::path};
 

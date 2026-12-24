@@ -483,6 +483,23 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
             ),
         );
     }
+    // The zod and valibot schemas of `schema` options (M21).
+    for (index, schema) in program.schemas.iter().enumerate() {
+        line(
+            w,
+            &format!(
+                "    // `{}` ({}:{})",
+                schema.name, schema.source.file, schema.source.line
+            ),
+        );
+        line(
+            w,
+            &format!(
+                "    let schema_{index} = Arc::new({});",
+                schema_code(&schema.tree)
+            ),
+        );
+    }
     // `new X()` enhancers: created when their decorator (or `bootstrap()`) runs.
     for (index, &class) in program.instances.iter().enumerate() {
         let ty = &names.types[class as usize];
@@ -994,7 +1011,7 @@ fn entry_main(
 /// The runtime's `releases::Releases` of the installed Nest ([`lir::Releases`]).
 fn releases_code(r: &lir::Releases) -> String {
     format!(
-        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, filter_error_code: {}, json_content_type: {}, object_body_warning: {}, sse_message_copy: {}, sse_error_event: {}, }}",
+        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, filter_error_code: {}, json_content_type: {}, object_body_warning: {}, sse_message_copy: {}, sse_error_event: {}, schema_path_keys: {}, schema_messages_cut: {}, schema_items_in_turn: {}, }}",
         r.prefix_not_found,
         r.excluded_not_found,
         r.builtin_error_code,
@@ -1012,6 +1029,9 @@ fn releases_code(r: &lir::Releases) -> String {
         r.object_body_warning,
         r.sse_message_copy,
         r.sse_error_event,
+        r.schema_path_keys,
+        r.schema_messages_cut,
+        r.schema_items_in_turn,
     )
 }
 
@@ -1234,6 +1254,155 @@ fn class_code(
     Ok(())
 }
 
+/// `standard_schema::Schema` of a schema tree (M21).
+fn schema_code(tree: &lir::SchemaTree) -> String {
+    fn text(s: &str) -> String {
+        format!("js::JsString::from({s:?})")
+    }
+    fn number(n: f64) -> String {
+        if n.is_finite() {
+            format!("{n:?}_f64")
+        } else if n.is_nan() {
+            "f64::NAN".to_owned()
+        } else if n > 0.0 {
+            "f64::INFINITY".to_owned()
+        } else {
+            "f64::NEG_INFINITY".to_owned()
+        }
+    }
+    fn checks(list: &[lir::ZodCheck]) -> String {
+        let items: Vec<String> = list
+            .iter()
+            .map(|c| match c {
+                lir::ZodCheck::Int => "zod::Check::Int".to_owned(),
+                lir::ZodCheck::Gte { value } => format!("zod::Check::Gte({})", number(*value)),
+                lir::ZodCheck::Lte { value } => format!("zod::Check::Lte({})", number(*value)),
+                lir::ZodCheck::MinLength { value } => {
+                    format!("zod::Check::MinLength({})", number(*value))
+                }
+                lir::ZodCheck::MaxLength { value } => {
+                    format!("zod::Check::MaxLength({})", number(*value))
+                }
+            })
+            .collect();
+        format!("vec![{}]", items.join(", "))
+    }
+    fn zod(schema: &lir::ZodSchema) -> String {
+        match schema {
+            lir::ZodSchema::String { checks: c } => format!("zod::Schema::String({})", checks(c)),
+            lir::ZodSchema::Number { checks: c } => format!("zod::Schema::Number({})", checks(c)),
+            lir::ZodSchema::Boolean => "zod::Schema::Boolean".to_owned(),
+            lir::ZodSchema::Object { shape } => format!(
+                "zod::Schema::Object(vec![{}])",
+                shape
+                    .iter()
+                    .map(|e| format!("({}, {})", text(&e.key), zod(&e.schema)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            lir::ZodSchema::Array { element, checks: c } => {
+                format!(
+                    "zod::Schema::Array(Box::new({}), {})",
+                    zod(element),
+                    checks(c)
+                )
+            }
+            lir::ZodSchema::Enum { values } => format!(
+                "zod::Schema::Enum(vec![{}])",
+                values
+                    .iter()
+                    .map(|v| text(v))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            lir::ZodSchema::Literal { value } => format!(
+                "zod::Schema::Literal({})",
+                match value {
+                    lir::ZodLiteral::String { value } =>
+                        format!("zod::Literal::String({})", text(value)),
+                    lir::ZodLiteral::Number { value } =>
+                        format!("zod::Literal::Number({})", number(*value)),
+                    lir::ZodLiteral::Bool { value } => format!("zod::Literal::Bool({value})"),
+                    lir::ZodLiteral::Null => "zod::Literal::Null".to_owned(),
+                }
+            ),
+            lir::ZodSchema::Optional { inner } => {
+                format!("zod::Schema::Optional(Box::new({}))", zod(inner))
+            }
+            lir::ZodSchema::Nullable { inner } => {
+                format!("zod::Schema::Nullable(Box::new({}))", zod(inner))
+            }
+        }
+    }
+    fn valibot(schema: &lir::ValibotSchema) -> String {
+        match schema {
+            lir::ValibotSchema::String => "valibot::Schema::String".to_owned(),
+            lir::ValibotSchema::Number => "valibot::Schema::Number".to_owned(),
+            lir::ValibotSchema::Object { entries } => format!(
+                "valibot::Schema::Object(vec![{}])",
+                entries
+                    .iter()
+                    .map(|e| format!("({}, {})", text(&e.key), valibot(&e.schema)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            lir::ValibotSchema::Pipe { schema, actions } => format!(
+                "valibot::Schema::Pipe(Box::new({}), vec![{}])",
+                valibot(schema),
+                actions
+                    .iter()
+                    .map(|a| {
+                        let lir::ValibotAction::Transform { function } = a;
+                        format!(
+                            "valibot::Action::Transform(js::Function::new(|args: Vec<Value>| {}(di::arg(&args, 0))))",
+                            body::function_name(*function)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+    match tree {
+        lir::SchemaTree::Zod { root } => format!(
+            "standard_schema::Schema::Zod({{ use nest_ultrafast_runtime::packages::zod; {} }})",
+            zod(root)
+        ),
+        lir::SchemaTree::Valibot { root } => format!(
+            "standard_schema::Schema::Valibot({{ use nest_ultrafast_runtime::packages::valibot; {} }})",
+            valibot(root)
+        ),
+    }
+}
+
+/// The transform functions of the valibot schemas (M21): called from the runtime.
+fn schema_functions(program: &lir::Program) -> Vec<lir::FuncId> {
+    fn walk(schema: &lir::ValibotSchema, out: &mut Vec<lir::FuncId>) {
+        match schema {
+            lir::ValibotSchema::String | lir::ValibotSchema::Number => {}
+            lir::ValibotSchema::Object { entries } => {
+                for e in entries {
+                    walk(&e.schema, out);
+                }
+            }
+            lir::ValibotSchema::Pipe { schema, actions } => {
+                walk(schema, out);
+                for a in actions {
+                    let lir::ValibotAction::Transform { function } = a;
+                    out.push(*function);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for schema in &program.schemas {
+        if let lir::SchemaTree::Valibot { root } = &schema.tree {
+            walk(root, &mut out);
+        }
+    }
+    out
+}
+
 /// The functions without `this` that code calls ([`lir::Op::CallFunction`]): the
 /// application's top-level functions, as `function_<id>`.
 fn helpers_code(
@@ -1244,6 +1413,7 @@ fn helpers_code(
     let mut called = std::collections::BTreeSet::new();
     // The entry file's code, which `main()` calls ([`lir::Bootstrap::entry`]).
     called.extend(program.bootstrap.entry);
+    called.extend(schema_functions(program));
     for function in &program.functions {
         let mut each = |op: &lir::Op| {
             if let lir::Op::CallFunction { function, .. } = op {
@@ -1597,6 +1767,35 @@ impl<'a> Enhancers<'a> {
             lir::Enhancer::ClassSerializer => {
                 return Ok("serializer::class_serializer_interceptor()".to_owned());
             }
+            lir::Enhancer::StandardSchemaPipe { options } => {
+                let max = match options.max_error_messages_length {
+                    Some(n) => format!("{n:?}_f64"),
+                    None => "f64::INFINITY".to_owned(),
+                };
+                return Ok(format!(
+                    "standard_schema::validation_pipe(standard_schema::PipeOptions {{ transform: {}, validate_custom_decorators: {}, status: {}, error: {:?}, max_error_messages_length: {max} }})",
+                    options.transform,
+                    options.validate_custom_decorators,
+                    options.status,
+                    options.error
+                ));
+            }
+            lir::Enhancer::StandardSchemaSerializer {
+                default,
+                handler,
+                class,
+            } => {
+                let schema = |index: &Option<u32>| match index {
+                    Some(i) => format!("Some(Arc::clone(&schema_{i}))"),
+                    None => "None".to_owned(),
+                };
+                return Ok(format!(
+                    "standard_schema::serializer_interceptor(standard_schema::SerializerOptions {{ default: {}, handler: {}, class: {} }})",
+                    schema(default),
+                    schema(handler),
+                    schema(class)
+                ));
+            }
             lir::Enhancer::Package {
                 package,
                 name,
@@ -1742,8 +1941,12 @@ fn route_code<'a>(
             lir::Metatype::Global { name } => format!("Metatype::Global({name:?})"),
             lir::Metatype::Dto { index } => format!("Metatype::Class(Arc::clone(&dto_{index}))"),
         };
+        let schema = match param.schema {
+            Some(i) => format!("Some(Arc::clone(&schema_{i}))"),
+            None => "None".to_owned(),
+        };
         params.push(format!(
-            "ParamSpec {{ index: {}, extract: {extract}, metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype} }}, pipes: {} }}",
+            "ParamSpec {{ index: {}, extract: {extract}, metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype}, schema: {schema} }}, pipes: {} }}",
             param.index,
             enhancers.list(packages::Kind::Pipe, &param.pipes)?
         ));

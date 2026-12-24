@@ -330,7 +330,7 @@ fn transform_primitive(value: Value, metadata: &ArgumentMetadata) -> Outcome {
 /// every object in the value. Before `@nestjs/common` 12.2.0 it deletes `constructor`
 /// only when `value.constructor` is truthy, so an own `constructor` with a falsy value
 /// (`0`, `""`, `false`, `null`) stays ([`crate::releases::Releases::strip_falsy_constructor`]).
-fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
+pub(crate) fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
     let Some(address) = value.address() else {
         return;
     };
@@ -554,6 +554,7 @@ mod tests {
             param_type: ParamType::Body,
             data: None,
             metatype: Metatype::Class(cat()),
+            schema: None,
         };
         let out = (validation_pipe(options))(value, &metadata).unwrap();
         js::run_microtasks();
@@ -691,6 +692,7 @@ mod tests {
                 param_type: ParamType::Body,
                 data: None,
                 metatype: Metatype::Class(Arc::clone(&optional)),
+                schema: None,
             };
             let out = (validation_pipe(Options::default()))(value, &metadata).unwrap();
             js::run_microtasks();

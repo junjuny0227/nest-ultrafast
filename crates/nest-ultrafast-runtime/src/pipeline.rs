@@ -263,6 +263,9 @@ pub struct ArgumentMetadata {
     pub param_type: ParamType,
     pub data: Option<&'static str>,
     pub metatype: Metatype,
+    /// The `schema` option of the decorator (`@Body({ schema })`, M21), which
+    /// `StandardSchemaValidationPipe` validates with.
+    pub schema: Option<Arc<crate::standard_schema::Schema>>,
 }
 
 impl ArgumentMetadata {
@@ -684,6 +687,7 @@ mod tests {
                     param_type: ParamType::Param,
                     data: Some("id"),
                     metatype: Metatype::Global("Number"),
+                    schema: None,
                 },
                 pipes: vec![
                     parse_pipe(|v| pipes::parse_int(v, pipes::Options::DEFAULT)),

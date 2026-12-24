@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":33"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":34"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -125,7 +125,7 @@ fn emit_translates_parameters_pipes_and_handler_logic() {
     assert!(success, "{stderr}");
     for expected in [
         "let e0: pipeline::Pipe = pipeline::parse_pipe(|v| pipes::parse_int(v, pipes::Options::new(400, \"Bad Request\", false)));",
-        "ParamSpec { index: 1, extract: Extract::Request(Box::new(|req: &Request| req.param(\"postId\"))), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: vec![e0.clone()] }",
+        "ParamSpec { index: 1, extract: Extract::Request(Box::new(|req: &Request| req.param(\"postId\"))), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\"), schema: None }, pipes: vec![e0.clone()] }",
         "Route::pipeline(Method::Delete, \"/users/:id\", 204,",
         ".header(\"X-Custom\", \"bottom\").header(\"X-Custom\", \"top\")",
         "return Err(Thrown::builtin(401, \"Unauthorized\", &[]));",
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":33",
+        "\"irVersion\":34",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",

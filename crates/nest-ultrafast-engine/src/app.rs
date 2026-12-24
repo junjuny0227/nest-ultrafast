@@ -11,11 +11,11 @@ use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::{
     App, Host, Method, Port, Request, Route, Thrown, Value, boot, cors,
     di::{self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Graph, ModuleDef},
-    log,
+    js, log,
     pipeline::{
         self, ArgumentMetadata, Handler, Metadata, Metatype, ParamSpec, ParamType, RouteInfo,
     },
-    pipes, response, serializer,
+    pipes, response, serializer, standard_schema,
     validation::{self, Dto, Rule},
 };
 
@@ -81,6 +81,9 @@ pub fn releases(releases: &lir::Releases) -> nest_ultrafast_runtime::releases::R
         object_body_warning: releases.object_body_warning,
         sse_message_copy: releases.sse_message_copy,
         sse_error_event: releases.sse_error_event,
+        schema_path_keys: releases.schema_path_keys,
+        schema_messages_cut: releases.schema_messages_cut,
+        schema_items_in_turn: releases.schema_items_in_turn,
     }
 }
 
@@ -364,10 +367,16 @@ fn routes(
 ) -> Result<App, String> {
     let bootstrap = &program.bootstrap;
     let dtos: Vec<Arc<Dto>> = program.dtos.iter().map(dto).collect();
+    let schemas: Vec<Arc<standard_schema::Schema>> = program
+        .schemas
+        .iter()
+        .map(|schema| Arc::new(schema_of(vm, &schema.tree)))
+        .collect();
     let enhancers = Enhancers {
         vm,
         container,
         instances,
+        schemas: &schemas,
     };
     for route in &program.routes {
         let controller =
@@ -405,6 +414,7 @@ fn routes(
                                 Metatype::Class(Arc::clone(&dtos[*index as usize]))
                             }
                         },
+                        schema: param.schema.map(|i| Arc::clone(&schemas[i as usize])),
                     },
                     pipes: param
                         .pipes
@@ -566,6 +576,91 @@ struct Enhancers<'a> {
     container: &'a Container,
     /// [`lir::Program::instances`]
     instances: &'a [Arc<Instance>],
+    /// [`lir::Program::schemas`]
+    schemas: &'a [Arc<standard_schema::Schema>],
+}
+
+/// The runtime's schema of a schema tree (M21): a valibot transform calls into the VM.
+fn schema_of(vm: &'static Vm, tree: &'static lir::SchemaTree) -> standard_schema::Schema {
+    use nest_ultrafast_runtime::packages::{valibot, zod};
+    fn zod_checks(checks: &[lir::ZodCheck]) -> Vec<zod::Check> {
+        checks
+            .iter()
+            .map(|c| match *c {
+                lir::ZodCheck::Int => zod::Check::Int,
+                lir::ZodCheck::Gte { value } => zod::Check::Gte(value),
+                lir::ZodCheck::Lte { value } => zod::Check::Lte(value),
+                lir::ZodCheck::MinLength { value } => zod::Check::MinLength(value),
+                lir::ZodCheck::MaxLength { value } => zod::Check::MaxLength(value),
+            })
+            .collect()
+    }
+    fn zod_of(schema: &lir::ZodSchema) -> zod::Schema {
+        match schema {
+            lir::ZodSchema::String { checks } => zod::Schema::String(zod_checks(checks)),
+            lir::ZodSchema::Number { checks } => zod::Schema::Number(zod_checks(checks)),
+            lir::ZodSchema::Boolean => zod::Schema::Boolean,
+            lir::ZodSchema::Object { shape } => zod::Schema::Object(
+                shape
+                    .iter()
+                    .map(|e| (js::JsString::from(e.key.as_str()), zod_of(&e.schema)))
+                    .collect(),
+            ),
+            lir::ZodSchema::Array { element, checks } => {
+                zod::Schema::Array(Box::new(zod_of(element)), zod_checks(checks))
+            }
+            lir::ZodSchema::Enum { values } => zod::Schema::Enum(
+                values
+                    .iter()
+                    .map(|v| js::JsString::from(v.as_str()))
+                    .collect(),
+            ),
+            lir::ZodSchema::Literal { value } => zod::Schema::Literal(match value {
+                lir::ZodLiteral::String { value } => {
+                    zod::Literal::String(js::JsString::from(value.as_str()))
+                }
+                lir::ZodLiteral::Number { value } => zod::Literal::Number(*value),
+                lir::ZodLiteral::Bool { value } => zod::Literal::Bool(*value),
+                lir::ZodLiteral::Null => zod::Literal::Null,
+            }),
+            lir::ZodSchema::Optional { inner } => zod::Schema::Optional(Box::new(zod_of(inner))),
+            lir::ZodSchema::Nullable { inner } => zod::Schema::Nullable(Box::new(zod_of(inner))),
+        }
+    }
+    fn valibot_of(vm: &'static Vm, schema: &'static lir::ValibotSchema) -> valibot::Schema {
+        match schema {
+            lir::ValibotSchema::String => valibot::Schema::String,
+            lir::ValibotSchema::Number => valibot::Schema::Number,
+            lir::ValibotSchema::Object { entries } => valibot::Schema::Object(
+                entries
+                    .iter()
+                    .map(|e| {
+                        (
+                            js::JsString::from(e.key.as_str()),
+                            valibot_of(vm, &e.schema),
+                        )
+                    })
+                    .collect(),
+            ),
+            lir::ValibotSchema::Pipe { schema, actions } => valibot::Schema::Pipe(
+                Box::new(valibot_of(vm, schema)),
+                actions
+                    .iter()
+                    .map(|action| {
+                        let lir::ValibotAction::Transform { function } = action;
+                        let function = *function;
+                        valibot::Action::Transform(js::Function::new(move |args| {
+                            vm.invoke(function, Call::default(), args)
+                        }))
+                    })
+                    .collect(),
+            ),
+        }
+    }
+    match tree {
+        lir::SchemaTree::Zod { root } => standard_schema::Schema::Zod(zod_of(root)),
+        lir::SchemaTree::Valibot { root } => standard_schema::Schema::Valibot(valibot_of(vm, root)),
+    }
 }
 
 /// What an enhancer's method is called with.
@@ -703,6 +798,21 @@ impl Enhancers<'_> {
         if let lir::Enhancer::ClassSerializer = enhancer {
             return Ok(serializer::class_serializer_interceptor());
         }
+        if let lir::Enhancer::StandardSchemaSerializer {
+            default,
+            handler,
+            class,
+        } = enhancer
+        {
+            let schema = |index: &Option<u32>| index.map(|i| Arc::clone(&self.schemas[i as usize]));
+            return Ok(standard_schema::serializer_interceptor(
+                standard_schema::SerializerOptions {
+                    default: schema(default),
+                    handler: schema(handler),
+                    class: schema(class),
+                },
+            ));
+        }
         if let Some((this, function, args)) = self.target(enhancer) {
             return Ok(pipeline::interceptor(move |context, next| {
                 enhancer_call(
@@ -784,6 +894,19 @@ impl Enhancers<'_> {
                         .collect(),
                     from_12_7_0: options.from_12_7_0,
                 }));
+            }
+            lir::Enhancer::StandardSchemaPipe { options } => {
+                return Ok(standard_schema::validation_pipe(
+                    standard_schema::PipeOptions {
+                        transform: options.transform,
+                        validate_custom_decorators: options.validate_custom_decorators,
+                        status: options.status,
+                        error: &options.error,
+                        max_error_messages_length: options
+                            .max_error_messages_length
+                            .unwrap_or(f64::INFINITY),
+                    },
+                ));
             }
             lir::Enhancer::ValidationPipe { options } => {
                 return Ok(validation::validation_pipe(validation::Options {
@@ -1052,7 +1175,7 @@ mod tests {
     fn each_release_switch_reaches_the_runtime() {
         let latest = serde_json::to_value(lir::Releases::LATEST).unwrap();
         let names: Vec<&String> = latest.as_object().unwrap().keys().collect();
-        assert_eq!(names.len(), 17, "{names:?}");
+        assert_eq!(names.len(), 20, "{names:?}");
         assert_eq!(
             releases(&lir::Releases::LATEST),
             nest_ultrafast_runtime::releases::Releases::LATEST
@@ -1076,7 +1199,7 @@ mod tests {
         }
         seen.sort();
         seen.dedup();
-        assert_eq!(seen.len(), 17);
+        assert_eq!(seen.len(), 20);
     }
 
     fn source() -> lir::Source {
@@ -1172,6 +1295,7 @@ mod tests {
             entities: vec![],
             instances: vec![],
             packages: vec![],
+            schemas: vec![],
             package_classes: vec![],
             routes: vec![],
         };

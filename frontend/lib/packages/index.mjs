@@ -116,6 +116,14 @@
 //     value: (project, node) => IR | undefined,
 //                  // expressions the package reads as values of its own (typeorm's
 //                  // entity classes in `entities: [...]`)
+//     schema(context, node) => tree | null,
+//                  // a schema `const`'s initializer, read as the static tree of the IR's
+//                  // `schemas` (zod, valibot: ../standard-schema.mjs); `context` has
+//                  // `fail(node, message)`, `follow(identifier, specifier)` for a schema
+//                  // `const` it names and `transform(fn, help)` to compile a function
+//     topLevelCall(name, call) => message | null,
+//                  // a call of the package at the top level of a file: refused with the
+//                  // message, or left as it is
 //     check(project, bag, loaded) => void,
 //                  // a check over the application's files (`loaded(file)`: whether Node
 //                  // loads it), run once per build: @nestjs/schedule refuses the
@@ -168,11 +176,13 @@ import serveStatic from './serve-static.mjs';
 import swagger from './swagger.mjs';
 import throttler from './throttler.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
+import valibot from './valibot.mjs';
+import zod from './zod.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
 // cron before @nestjs/schedule: the cron nested in @nestjs/schedule's own `node_modules`
 // declares `CronJob` too, and its declarations are cron's.
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler, cron, luxon, schedule];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler, cron, luxon, schedule, zod, valibot];
 
 /**
  * Package modules whose readers have not landed yet (none since M17). They are left out
@@ -859,6 +869,12 @@ export function checkTopLevelPackageCalls(project, bag) {
     const { pkg, dir, name } = found;
     // typeorm's `new DataSource(...)` in a file only the TypeORM CLI loads.
     if (pkg.tokenSpecifier && !loaded) return;
+    // zod's and valibot's schemas: read where Nest validates with them.
+    if (pkg.topLevelCall) {
+      const problem = pkg.topLevelCall(name, call);
+      if (problem) bag.at(call, Code.PACKAGE, problem, { help: pkg.help });
+      return;
+    }
     if (ts.isCallExpression(call) && (pkg.topLevel ?? []).includes(name)) {
       supported(bag, call, pkg, dir);
       return;

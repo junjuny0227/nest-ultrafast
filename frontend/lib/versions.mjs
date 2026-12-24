@@ -204,6 +204,19 @@ export const MODELLED_IN = {
   // logged unless it is an `IntrinsicException`; before, `err.message` of any `Error`,
   // `err` itself otherwise, and no log line.
   sseErrorEvent: { specifier: '@nestjs/core', version: '12.2.0' },
+  // V1 (M21) pipes/standard-schema-validation.pipe.js `formatIssueMessages()`: a path
+  // segment that is an object (valibot's path items) is printed by its `key`; before,
+  // `String(segment)`, `[object Object]`.
+  schemaPathKeys: { specifier: '@nestjs/common', version: '12.1.0' },
+  // V2 (M21) the same: the messages are cut at `maxErrorMessagesLength` characters (an
+  // option since then, default 1,000,000) and end with `Further validation errors were
+  // omitted`; before, every issue's message (and the option does not exist: Nest ignores it).
+  schemaMessagesCut: { specifier: '@nestjs/common', version: '12.5.0' },
+  // V3 (M21) serializer/standard-schema-serializer.interceptor.js `serialize()`: an
+  // array's items are validated one at a time up to the first that fails, and the
+  // error's messages are cut like the pipe's default; before, every item at once
+  // (`Promise.all`, so every transform runs) and every message.
+  schemaItemsInTurn: { specifier: '@nestjs/common', version: '12.7.0' },
   // M17b (D2): cron's `time.js`, the two DST changes after 4.4.0, carried per `CronTime`
   // (`cronReleaseOf`, crates/nest-ultrafast-runtime/src/packages/schedule/cron.rs
   // `CronRelease`) since an application's own cron and the one @nestjs/schedule loads
@@ -252,6 +265,9 @@ export const RELEASES = [
   'objectBodyWarning',
   'sseMessageCopy',
   'sseErrorEvent',
+  'schemaPathKeys',
+  'schemaMessagesCut',
+  'schemaItemsInTurn',
 ];
 
 /**

@@ -18,6 +18,8 @@
 //! - [`pipeline`]: guards, interceptors and pipes around a handler, in Nest's order.
 //! - [`validation`]: `ValidationPipe` with class-validator's decorators.
 //! - [`serializer`]: `ClassSerializerInterceptor` with class-transformer's `instanceToPlain`.
+//! - [`standard_schema`]: `StandardSchemaValidationPipe` and
+//!   `StandardSchemaSerializerInterceptor` with zod and valibot schemas.
 //! - [`exception`]: Nest's `HttpException` bodies and the built-in exception filter.
 //! - [`express`]: `res.send` semantics (headers, weak ETag, freshness/304, HEAD).
 //! - [`middleware`]: Express layers that modules mount after the routes;
@@ -55,6 +57,7 @@ mod server;
 pub mod settings;
 mod signal;
 mod sse;
+pub mod standard_schema;
 pub mod validation;
 
 pub use app::{
@@ -82,6 +85,7 @@ pub mod prelude {
             Metatype, ParamSpec, ParamType, Reflect, RouteInfo, Target,
         },
         pipes, scope, serializer,
+        standard_schema::{self, Schema},
         validation::{self, Dto, Rule},
     };
 }

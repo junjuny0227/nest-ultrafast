@@ -1831,6 +1831,7 @@ mod tests {
             entities: vec![],
             instances: vec![],
             packages: vec![],
+            schemas: vec![],
             package_classes: vec![],
             routes: vec![],
         };

@@ -105,6 +105,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         )?);
     }
     let entities = lowering.entities()?;
+    let schemas = lowering.schemas()?;
     let mut globals = Vec::new();
     for (m, module) in program.modules.iter().enumerate() {
         for arg in &module.args {
@@ -183,6 +184,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         values,
         factories,
         entities,
+        schemas,
         instances: lowering
             .instances
             .iter()
@@ -373,6 +375,80 @@ impl<'a> Lowering<'a> {
             self.functions[id as usize] = Some(function);
         }
         Ok(())
+    }
+
+    /// The zod and valibot schemas (M21); a valibot transform's arrow function becomes a
+    /// function without `this`.
+    fn schemas(&mut self) -> Result<Vec<lir::Schema>, String> {
+        let program = self.program;
+        let mut out = Vec::new();
+        for schema in &program.schemas {
+            let tree = match &schema.tree {
+                crate::ir::SchemaTree::Zod { root } => lir::SchemaTree::Zod { root: root.clone() },
+                crate::ir::SchemaTree::Valibot { root } => lir::SchemaTree::Valibot {
+                    root: self.valibot(root, &schema.name, &schema.source)?,
+                },
+            };
+            out.push(lir::Schema {
+                name: schema.name.clone(),
+                source: lir_source(&schema.source),
+                tree,
+            });
+        }
+        Ok(out)
+    }
+
+    fn valibot(
+        &mut self,
+        schema: &crate::ir::ValibotSchema,
+        name: &str,
+        source: &Source,
+    ) -> Result<lir::ValibotSchema, String> {
+        use crate::ir::{ValibotAction, ValibotSchema};
+        Ok(match schema {
+            ValibotSchema::String => lir::ValibotSchema::String,
+            ValibotSchema::Number => lir::ValibotSchema::Number,
+            ValibotSchema::Object { entries } => lir::ValibotSchema::Object {
+                entries: entries
+                    .iter()
+                    .map(|e| {
+                        Ok(lir::ValibotEntry {
+                            key: e.key.clone(),
+                            schema: self.valibot(&e.schema, name, source)?,
+                        })
+                    })
+                    .collect::<Result<_, String>>()?,
+            },
+            ValibotSchema::Pipe { schema, actions } => {
+                let schema = Box::new(self.valibot(schema, name, source)?);
+                let mut lowered = Vec::new();
+                for action in actions {
+                    let ValibotAction::Transform { params, body } = action;
+                    let params: Vec<&str> = params.iter().map(String::as_str).collect();
+                    let function = self.function(
+                        Spec {
+                            name: format!("{name} v.transform()"),
+                            source,
+                            params: &params,
+                            is_async: false,
+                            this: None,
+                            module: None,
+                            url: false,
+                            kinds: &[],
+                            entity: None,
+                        },
+                        Body::Statements(body),
+                    )?;
+                    lowered.push(lir::ValibotAction::Transform {
+                        function: self.add(function),
+                    });
+                }
+                lir::ValibotSchema::Pipe {
+                    schema,
+                    actions: lowered,
+                }
+            }
+        })
     }
 
     fn method(&self, class: &str, name: &str) -> lir::FuncId {
@@ -787,6 +863,31 @@ impl<'a> Lowering<'a> {
                 });
             }
             Enhancer::ClassSerializer => return Ok(lir::Enhancer::ClassSerializer),
+            Enhancer::StandardSchemaPipe { options } => {
+                let status = options.error_http_status_code.unwrap_or(400);
+                let (status, error) = crate::nest::http_error_by_code(status).ok_or_else(|| {
+                    format!("`errorHttpStatusCode` {status} is not a status of `HttpErrorByCode`")
+                })?;
+                return Ok(lir::Enhancer::StandardSchemaPipe {
+                    options: lir::StandardSchemaPipeOptions {
+                        transform: options.transform.unwrap_or(true),
+                        validate_custom_decorators: options
+                            .validate_custom_decorators
+                            .unwrap_or(false),
+                        status,
+                        error: error.to_owned(),
+                        max_error_messages_length: options.max_error_messages_length,
+                    },
+                });
+            }
+            // The route's `@SerializeOptions()` are filled in per route ([`Self::routes`]).
+            Enhancer::StandardSchemaSerializer { schema } => {
+                return Ok(lir::Enhancer::StandardSchemaSerializer {
+                    default: *schema,
+                    handler: None,
+                    class: None,
+                });
+            }
             Enhancer::ParseFilePipe { options } => return parse_file_pipe(options),
             Enhancer::Package {
                 specifier, name, ..
@@ -910,11 +1011,19 @@ impl<'a> Lowering<'a> {
                 &global_guards,
                 &mut controller.guards.iter().chain(&r.guards),
             )?;
-            let interceptors = list(
+            let mut interceptors = list(
                 EnhancerKind::Interceptor,
                 &global_interceptors,
                 &mut controller.interceptors.iter().chain(&r.interceptors),
             )?;
+            // What `StandardSchemaSerializerInterceptor` reads through the Reflector.
+            for interceptor in &mut interceptors {
+                if let lir::Enhancer::StandardSchemaSerializer { handler, class, .. } = interceptor
+                {
+                    *handler = r.serialize_schema;
+                    *class = controller.serialize_schema;
+                }
+            }
             let mut params = Vec::new();
             // `Object.keys(ROUTE_ARGS_METADATA)`: the last parameter first.
             for (index, param) in r.params.iter().enumerate().rev() {
@@ -996,6 +1105,7 @@ impl<'a> Lowering<'a> {
                     data: key,
                     metatype,
                     pipes,
+                    schema: param.schema,
                 });
             }
             out.push(lir::Route {

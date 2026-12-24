@@ -91,6 +91,19 @@ pub struct Releases {
     /// `RouterResponseController` unless it is an HttpException; before, the message of
     /// any `Error` (the value itself otherwise), and no log line.
     pub sse_error_event: bool,
+    /// V1 (M21), `@nestjs/common` 12.1.0: `StandardSchemaValidationPipe` prints a path
+    /// segment that is an object (valibot's path items) by its `key`; before, as
+    /// `String(segment)` (`[object Object]`).
+    pub schema_path_keys: bool,
+    /// V2 (M21), `@nestjs/common` 12.5.0: `StandardSchemaValidationPipe` leaves out the
+    /// issues past `maxErrorMessagesLength` characters of messages (default 1,000,000)
+    /// and ends with `Further validation errors were omitted`; before, every issue.
+    pub schema_messages_cut: bool,
+    /// V3 (M21), `@nestjs/common` 12.7.0: `StandardSchemaSerializerInterceptor`
+    /// serializes an array's items one at a time up to the first that fails, and cuts
+    /// the messages of its error like the pipe's default; before, every item at once
+    /// (`Promise.all`) and every message.
+    pub schema_items_in_turn: bool,
 }
 
 impl Releases {
@@ -113,6 +126,9 @@ impl Releases {
         object_body_warning: true,
         sse_message_copy: true,
         sse_error_event: true,
+        schema_path_keys: true,
+        schema_messages_cut: true,
+        schema_items_in_turn: true,
     };
 }
 

@@ -29,6 +29,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
+import { SCHEMA_HELP, readSchema } from './standard-schema.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
 import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageOf, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -1209,6 +1210,24 @@ class AppReader {
       }
       return true;
     }
+    if (decorator.nest?.name === 'SerializeOptions') {
+      // `@SerializeOptions({ schema })`: what `StandardSchemaSerializerInterceptor` reads
+      // (the handler's, else the class's). Other options are class-transformer's, which
+      // `ClassSerializerInterceptor` would read: not supported.
+      const fail = (node, message) => {
+        this.bag.at(node, Code.DECORATOR, message, { help: SCHEMA_HELP });
+        return true;
+      };
+      const options = decorator.args?.length === 1 ? unwrapExpression(decorator.args[0]) : null;
+      const only = options && ts.isObjectLiteralExpression(options) && options.properties.length === 1 ? options.properties[0] : null;
+      const named = only && (ts.isPropertyAssignment(only) || ts.isShorthandPropertyAssignment(only)) && ts.isIdentifier(only.name) && only.name.text === 'schema' ? only : null;
+      if (!named) return fail(decorator.args?.[0] ?? decorator.node, '`@SerializeOptions()` takes `{ schema }` here (the options of class-transformer and `validateOptions` are not supported yet)');
+      if (target.serializeSchema !== undefined) return fail(decorator.node, 'only one `@SerializeOptions()` is supported here');
+      const host = where === 'class' ? decorator.node.parent : decorator.node.parent.parent;
+      const schema = readSchema(this.project, this.bag, ts.isShorthandPropertyAssignment(named) ? named.name : named.initializer, { code: Code.DECORATOR, host: ts.isClassDeclaration(host) ? host : null });
+      if (schema !== null) target.serializeSchema = schema;
+      return true;
+    }
     const metadata = this.metadataDecorator(decorator, where);
     if (metadata === false) return false;
     if (Array.isArray(metadata)) target.metadata.push(...metadata);
@@ -1353,6 +1372,28 @@ class AppReader {
         const options = this.validationOptions(args, fail);
         return options && { kind: 'validationPipe', options };
       }
+      if (kind === 'pipe' && nest.name === 'StandardSchemaValidationPipe') {
+        const options = this.standardSchemaPipeOptions(args, reference);
+        return options && { kind: 'standardSchemaPipe', options };
+      }
+      if (kind === 'interceptor' && nest.name === 'StandardSchemaSerializerInterceptor') {
+        // `new StandardSchemaSerializerInterceptor(app.get(Reflector), { schema })`, or the
+        // class, which Nest creates with the Reflector and no default options.
+        if (args.length > 2) return fail(args[2], '`StandardSchemaSerializerInterceptor` takes a reflector and options');
+        if (args.length >= 1 && !this.isReflectorLookup(args[0])) {
+          return fail(args[0], '`new StandardSchemaSerializerInterceptor()` takes `app.get(Reflector)` here');
+        }
+        let schema = null;
+        if (args.length === 2) {
+          const options = unwrapExpression(args[1]);
+          const only = ts.isObjectLiteralExpression(options) && options.properties.length === 1 ? options.properties[0] : null;
+          const named = only && (ts.isPropertyAssignment(only) || ts.isShorthandPropertyAssignment(only)) && ts.isIdentifier(only.name) && only.name.text === 'schema' ? only : null;
+          if (!named) return fail(args[1], 'the options of `StandardSchemaSerializerInterceptor` must be `{ schema }` here (`validateOptions` is not supported yet)');
+          schema = readSchema(this.project, bag, ts.isShorthandPropertyAssignment(named) ? named.name : named.initializer, { code });
+          if (schema === null) return null;
+        }
+        return { kind: 'standardSchemaSerializer', schema };
+      }
       if (kind === 'interceptor' && nest.name === 'ClassSerializerInterceptor') {
         // `new ClassSerializerInterceptor(app.get(Reflector))`: the reflector only reads
         // `@SerializeOptions()`, which is not supported; default options only.
@@ -1402,6 +1443,46 @@ class AppReader {
     const problem = checkVersions(spec, packageDirOf(declaration.getSourceFile().fileName, spec.specifier));
     if (problem) this.bag.at(node, Code.PACKAGE, problem, { help: NEST_HELP });
     return !problem;
+  }
+
+  /**
+   * `new StandardSchemaValidationPipe({ ... })` (or the class: the defaults): IR
+   * `StandardSchemaPipeOptions`, or null after a diagnostic. `maxErrorMessagesLength` is
+   * resolved as Nest does (1,000,000 when not given, `null` for `Infinity`); below
+   * @nestjs/common 12.5.0 the option does not exist and the runtime cuts nothing.
+   */
+  standardSchemaPipeOptions(args, reference) {
+    const { bag } = this;
+    const fail = (node, message) => {
+      bag.at(node, Code.DECORATOR, message, { help: SCHEMA_HELP });
+      return null;
+    };
+    const options = { maxErrorMessagesLength: 1_000_000 };
+    if (args.length > 1) return fail(args[1], '`StandardSchemaValidationPipe` takes one options object');
+    if (args.length === 0) return options;
+    const literal = unwrapExpression(args[0]);
+    if (!ts.isObjectLiteralExpression(literal)) return fail(args[0], 'the options of `StandardSchemaValidationPipe` must be an object literal here');
+    for (const property of literal.properties) {
+      const name = property.name && ts.isIdentifier(property.name) ? property.name.text : null;
+      if (!ts.isPropertyAssignment(property) || !name) return fail(property, 'the options of `StandardSchemaValidationPipe` must be `name: literal` properties here');
+      const value = unwrapExpression(property.initializer);
+      if (name === 'transform' || name === 'validateCustomDecorators') {
+        if (value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.FalseKeyword) return fail(value, `\`${name}\` must be \`true\` or \`false\` here`);
+        options[name] = value.kind === ts.SyntaxKind.TrueKeyword;
+      } else if (name === 'errorHttpStatusCode') {
+        const status = constantStatus(this.checker, value);
+        if (status === null || !HTTP_ERROR_BY_CODE.has(status)) return fail(value, '`errorHttpStatusCode` must be a status of `HttpErrorByCode` (a number or an `HttpStatus` member) here');
+        options.errorHttpStatusCode = status;
+      } else if (name === 'maxErrorMessagesLength') {
+        const infinity = ts.isIdentifier(value) && value.text === 'Infinity' && !resolveSymbol(this.checker, value)?.declarations?.some((d) => !d.getSourceFile().isDeclarationFile);
+        const number = infinity ? Infinity : numberLiteral(value);
+        if (number === null || Number.isNaN(number) || number === -Infinity) return fail(value, '`maxErrorMessagesLength` must be a number literal or `Infinity` here');
+        options.maxErrorMessagesLength = number === Infinity ? null : number;
+      } else {
+        return fail(property, `the option \`${name}\` of \`StandardSchemaValidationPipe\` is not supported yet (supported: transform, validateCustomDecorators, errorHttpStatusCode, maxErrorMessagesLength)`);
+      }
+    }
+    return options;
   }
 
   /** `x.get(Reflector)` with `Reflector` of `@nestjs/core`. */
@@ -2241,8 +2322,36 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
   } else if (args.length > 0 && kind === 'Headers') {
     return fail(args[0], '`@Headers()` takes a header name as a string literal');
   }
+  // `@Body({ schema, pipes })`, `@Body('key', { schema, pipes }, ...pipes)`
+  // (`isParameterDecoratorOptions`: an object that is no pipe, with `schema` or `pipes`).
+  let schema = null;
+  const pipeArgs = [];
+  if (args.length > 0 && ts.isObjectLiteralExpression(unwrapExpression(args[0]))) {
+    if (!['Body', 'Query', 'Param'].includes(kind)) return fail(args[0], `the options of \`@${decorator.text}()\` are not supported yet`);
+    const options = unwrapExpression(args.shift());
+    // Options in place of the key: Nest ignores what follows them.
+    if (key === null && args.length > 0) return fail(args[0], `\`@${decorator.text}()\` ignores the arguments after its options: Nest reads only the options' \`pipes\``);
+    let named = false;
+    for (const property of options.properties) {
+      const name = property.name && ts.isIdentifier(property.name) ? property.name.text : null;
+      if (!(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) || (name !== 'schema' && name !== 'pipes')) {
+        return fail(property, `the options of \`@${decorator.text}()\` take \`schema\` and \`pipes\` here`);
+      }
+      named = true;
+      const value = ts.isShorthandPropertyAssignment(property) ? property.name : property.initializer;
+      if (name === 'schema') {
+        schema = readSchema(reader.project, bag, value, { code: Code.HANDLER_PARAMETERS, host: ts.isClassDeclaration(host) ? host : null });
+        if (schema === null) return null;
+      } else {
+        const list = unwrapExpression(value);
+        if (!ts.isArrayLiteralExpression(list)) return fail(value, '`pipes` must be an array literal here');
+        pipeArgs.push(...list.elements);
+      }
+    }
+    if (!named) return fail(options, `\`@${decorator.text}({})\`: an object without \`schema\` or \`pipes\` is taken as a pipe by Nest, which is not supported`);
+  }
   const pipes = [];
-  for (const arg of args) {
+  for (const arg of [...pipeArgs, ...args]) {
     if (kind === 'Headers') return fail(arg, '`@Headers()` takes no pipes');
     const pipe = reader.enhancer('pipe', arg, Code.HANDLER_PARAMETERS);
     if (!pipe) return null;
@@ -2252,7 +2361,7 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
   if (declaration && kind !== 'Headers' && kind !== 'Ip') {
     reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes] });
   }
-  return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype } };
+  return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype, ...(schema === null ? {} : { schema }) } };
 }
 
 /**

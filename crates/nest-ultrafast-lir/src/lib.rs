@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 28;
+pub const LIR_VERSION: u32 = 29;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -66,6 +66,11 @@ pub struct Program {
     pub instances: Vec<u32>,
     /// The supported packages the application uses ([`packages`]).
     pub packages: Vec<Package>,
+    /// The zod and valibot schemas of `@Body({ schema })` and `@SerializeOptions({
+    /// schema })` (M21), read at build time; [`Param::schema`] and
+    /// [`Enhancer::StandardSchemaSerializer`] refer to them by index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schemas: Vec<Schema>,
     /// The packages' classes: [`Graph::classes`]`[classes.len() + i]` is
     /// `package_classes[i]`. The graph's classes after them are only tokens (a class
     /// that the program names but no module lists): the container never creates them.
@@ -332,6 +337,18 @@ pub struct Releases {
     /// value itself otherwise, and no log line).
     #[serde(default = "fixed")]
     pub sse_error_event: bool,
+    /// V1 (M21): `@nestjs/common` 12.1.0: `StandardSchemaValidationPipe` prints an
+    /// object path segment by its `key` (before, `[object Object]`).
+    #[serde(default = "fixed")]
+    pub schema_path_keys: bool,
+    /// V2 (M21): `@nestjs/common` 12.5.0: `StandardSchemaValidationPipe` cuts its
+    /// messages at `maxErrorMessagesLength` characters.
+    #[serde(default = "fixed")]
+    pub schema_messages_cut: bool,
+    /// V3 (M21): `@nestjs/common` 12.7.0: `StandardSchemaSerializerInterceptor`
+    /// serializes an array's items one at a time and cuts its error's messages.
+    #[serde(default = "fixed")]
+    pub schema_items_in_turn: bool,
 }
 
 fn fixed() -> bool {
@@ -358,6 +375,9 @@ impl Releases {
         object_body_warning: true,
         sse_message_copy: true,
         sse_error_event: true,
+        schema_path_keys: true,
+        schema_messages_cut: true,
+        schema_items_in_turn: true,
     };
 
     /// Whether every switch is `true` (then the LIR leaves the record out).
@@ -983,6 +1003,10 @@ pub struct Param {
     pub metatype: Metatype,
     /// Global, controller and handler pipes, then the parameter's own.
     pub pipes: Vec<Enhancer>,
+    /// The decorator's `schema` option ([`Program::schemas`] index), which
+    /// `StandardSchemaValidationPipe` validates with (`metadata.schema`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<u32>,
 }
 
 /// What Nest's route params factory reads for a parameter.
@@ -1050,6 +1074,17 @@ pub enum Enhancer {
     ClassSerializer,
     /// `ParseFilePipe` with its options
     ParseFilePipe { options: ParseFileOptions },
+    /// `StandardSchemaValidationPipe` (M21) with its options
+    StandardSchemaPipe { options: StandardSchemaPipeOptions },
+    /// `StandardSchemaSerializerInterceptor` (M21) on one route: its own default schema
+    /// and the route's `@SerializeOptions({ schema })` of the handler and the class
+    /// ([`Program::schemas`] indices).
+    #[serde(rename_all = "camelCase")]
+    StandardSchemaSerializer {
+        default: Option<u32>,
+        handler: Option<u32>,
+        class: Option<u32>,
+    },
     /// The container's instance of class `class` in module `module` (an injectable of
     /// the module, or the provider of an `APP_*` entry): its method `method`
     /// (`canActivate`, `intercept` or `transform`) gets `args`.
@@ -1104,6 +1139,124 @@ pub enum EnhancerArg {
     /// A pipe's `ArgumentMetadata`, as the object `{ type, data }`.
     Metadata,
     Undefined,
+}
+
+/// `new StandardSchemaValidationPipe({ ... })` with the defaults filled in: the status of
+/// `errorHttpStatusCode` and its `HttpErrorByCode` class's default description, and
+/// `maxErrorMessagesLength` (`None`: `Infinity`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StandardSchemaPipeOptions {
+    pub transform: bool,
+    pub validate_custom_decorators: bool,
+    pub status: u16,
+    pub error: String,
+    pub max_error_messages_length: Option<f64>,
+}
+
+/// A zod or valibot schema read from its top-level initializer (M21).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Schema {
+    /// The `const` it is (for comments).
+    pub name: String,
+    pub source: Source,
+    pub tree: SchemaTree,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "package", rename_all = "camelCase", deny_unknown_fields)]
+pub enum SchemaTree {
+    Zod { root: ZodSchema },
+    Valibot { root: ValibotSchema },
+}
+
+/// A zod 4 schema (`nest_ultrafast_runtime::packages::zod::Schema`). Object keys are in
+/// JavaScript's property order (array indices first).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ZodSchema {
+    String {
+        checks: Vec<ZodCheck>,
+    },
+    Number {
+        checks: Vec<ZodCheck>,
+    },
+    Boolean,
+    Object {
+        shape: Vec<ZodEntry>,
+    },
+    Array {
+        element: Box<ZodSchema>,
+        checks: Vec<ZodCheck>,
+    },
+    Enum {
+        values: Vec<String>,
+    },
+    Literal {
+        value: ZodLiteral,
+    },
+    Optional {
+        inner: Box<ZodSchema>,
+    },
+    Nullable {
+        inner: Box<ZodSchema>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ZodEntry {
+    pub key: String,
+    pub schema: ZodSchema,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ZodCheck {
+    Int,
+    Gte { value: f64 },
+    Lte { value: f64 },
+    MinLength { value: f64 },
+    MaxLength { value: f64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ZodLiteral {
+    String { value: String },
+    Number { value: f64 },
+    Bool { value: bool },
+    Null,
+}
+
+/// A valibot 1 schema (`nest_ultrafast_runtime::packages::valibot::Schema`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ValibotSchema {
+    String,
+    Number,
+    Object {
+        entries: Vec<ValibotEntry>,
+    },
+    Pipe {
+        schema: Box<ValibotSchema>,
+        actions: Vec<ValibotAction>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ValibotEntry {
+    pub key: String,
+    pub schema: ValibotSchema,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ValibotAction {
+    /// `v.transform(fn)`: `fn` is a one-parameter function of the application.
+    Transform { function: FuncId },
 }
 
 /// `new ValidationPipe({ ... })`: what the application gave (`None`: not given).

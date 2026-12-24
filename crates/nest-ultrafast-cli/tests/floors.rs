@@ -234,6 +234,9 @@ const RELEASES: &[(&str, &str)] = &[
     ("objectBodyWarning", "object_body_warning"),
     ("sseMessageCopy", "sse_message_copy"),
     ("sseErrorEvent", "sse_error_event"),
+    ("schemaPathKeys", "schema_path_keys"),
+    ("schemaMessagesCut", "schema_messages_cut"),
+    ("schemaItemsInTurn", "schema_items_in_turn"),
 ];
 
 /// The installed releases reach the runtime as the `releases` record: computed by the
@@ -312,6 +315,9 @@ fn the_installed_releases_reach_the_runtime() {
                 "loggerArgs",
                 "stripFalsyConstructor",
                 "objectBodyWarning",
+                "schemaPathKeys",
+                "schemaMessagesCut",
+                "schemaItemsInTurn",
             ],
         ),
         (
@@ -326,9 +332,16 @@ fn the_installed_releases_reach_the_runtime() {
                 "listenFlush",
                 "sseMessageCopy",
                 "sseErrorEvent",
+                "schemaItemsInTurn",
             ],
         ),
-        ("12.5.0", "12.5.0", "12.5.0", "5.3.0", &[]),
+        (
+            "12.5.0",
+            "12.5.0",
+            "12.5.0",
+            "5.3.0",
+            &["schemaItemsInTurn"],
+        ),
     ];
     // The statement form of main.ts, and the bootstrap as application code (`app` passed
     // to a helper): each computes the record.

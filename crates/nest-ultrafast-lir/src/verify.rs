@@ -36,6 +36,23 @@ pub fn verify(program: &Program) -> Result<(), String> {
         }
     }
     swagger(program)?;
+    for schema in &program.schemas {
+        if let crate::SchemaTree::Valibot { root } = &schema.tree {
+            valibot_functions(root, &mut |id| {
+                function(id, &format!("schema `{}`", schema.name))
+            })?;
+        }
+    }
+    for route in &program.routes {
+        for param in &route.params {
+            if param
+                .schema
+                .is_some_and(|s| s as usize >= program.schemas.len())
+            {
+                return Err("a parameter's schema that does not exist".to_owned());
+            }
+        }
+    }
     for &class in &program.instances {
         if class as usize >= program.classes.len() {
             return Err(format!("`new` of class {class}, which does not exist"));
@@ -207,6 +224,27 @@ fn bootstrap(program: &Program) -> Result<(), String> {
     Ok(())
 }
 
+/// The transform functions of a valibot schema.
+fn valibot_functions(
+    schema: &crate::ValibotSchema,
+    each: &mut dyn FnMut(u32) -> Result<(), String>,
+) -> Result<(), String> {
+    match schema {
+        crate::ValibotSchema::String | crate::ValibotSchema::Number => Ok(()),
+        crate::ValibotSchema::Object { entries } => entries
+            .iter()
+            .try_for_each(|e| valibot_functions(&e.schema, each)),
+        crate::ValibotSchema::Pipe { schema, actions } => {
+            valibot_functions(schema, each)?;
+            for action in actions {
+                let crate::ValibotAction::Transform { function } = action;
+                each(*function)?;
+            }
+            Ok(())
+        }
+    }
+}
+
 fn enhancer(program: &Program, enhancer: &Enhancer) -> Result<(), String> {
     let method = |id: u32, class: u32| -> Result<(), String> {
         match program.functions.get(id as usize) {
@@ -226,7 +264,20 @@ fn enhancer(program: &Program, enhancer: &Enhancer) -> Result<(), String> {
         Enhancer::ParsePipe { .. }
         | Enhancer::ParseFilePipe { .. }
         | Enhancer::ValidationPipe { .. }
+        | Enhancer::StandardSchemaPipe { .. }
         | Enhancer::ClassSerializer => Ok(()),
+        Enhancer::StandardSchemaSerializer {
+            default,
+            handler,
+            class,
+        } => {
+            for index in [default, handler, class].into_iter().flatten() {
+                if *index as usize >= program.schemas.len() {
+                    return Err(format!("schema {index} does not exist"));
+                }
+            }
+            Ok(())
+        }
         Enhancer::Class {
             module: m,
             class,

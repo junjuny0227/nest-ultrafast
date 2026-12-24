@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 33;
+pub const IR_VERSION: u32 = 34;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -31,6 +31,60 @@ pub struct Program {
     /// The top-level functions translated code calls (M10).
     #[serde(default)]
     pub functions: Vec<Helper>,
+    /// The zod and valibot schemas of `schema` options (M21), read from their
+    /// top-level initializers; [`Param::schema`], [`Route::serialize_schema`],
+    /// [`Controller::serialize_schema`] and [`Enhancer::StandardSchemaSerializer`] refer
+    /// to them by index.
+    #[serde(default)]
+    pub schemas: Vec<SchemaDef>,
+}
+
+/// A schema `const` (M21).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SchemaDef {
+    pub name: String,
+    pub source: Source,
+    pub tree: SchemaTree,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "package", rename_all = "camelCase", deny_unknown_fields)]
+pub enum SchemaTree {
+    Zod { root: nest_ultrafast_lir::ZodSchema },
+    Valibot { root: ValibotSchema },
+}
+
+/// A valibot schema; a transform's arrow function is application code.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ValibotSchema {
+    String,
+    Number,
+    Object {
+        entries: Vec<ValibotEntry>,
+    },
+    Pipe {
+        schema: Box<ValibotSchema>,
+        actions: Vec<ValibotAction>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ValibotEntry {
+    pub key: String,
+    pub schema: ValibotSchema,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ValibotAction {
+    /// `v.transform((input) => ...)`: its parameter and body.
+    Transform {
+        params: Vec<String>,
+        body: Vec<Stmt>,
+    },
 }
 
 /// A module-level value: a `const`'s initializer, an `enum`'s object, a static field.
@@ -350,6 +404,11 @@ pub enum Enhancer {
     },
     /// Nest's `ClassSerializerInterceptor` with its default options.
     ClassSerializer,
+    /// Nest's `StandardSchemaValidationPipe` (M21).
+    StandardSchemaPipe { options: StandardSchemaPipeOptions },
+    /// Nest's `StandardSchemaSerializerInterceptor` (M21) with its default schema
+    /// ([`Program::schemas`] index), if given.
+    StandardSchemaSerializer { schema: Option<u32> },
     /// Nest's `ParseFilePipe` (`new ParseFilePipe({ ... })`, `ParseFilePipeBuilder`'s
     /// `build()`, or the class).
     ParseFilePipe { options: ParseFileOptions },
@@ -363,6 +422,18 @@ pub enum Enhancer {
         #[serde(default)]
         options: Option<serde_json::Value>,
     },
+}
+
+/// `new StandardSchemaValidationPipe({ ... })`: the options given (`None`: not given);
+/// `maxErrorMessagesLength` is resolved (1,000,000 when not given, `null` for
+/// `Infinity`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StandardSchemaPipeOptions {
+    pub transform: Option<bool>,
+    pub validate_custom_decorators: Option<bool>,
+    pub error_http_status_code: Option<u16>,
+    pub max_error_messages_length: Option<f64>,
 }
 
 /// `new ValidationPipe({ ... })`: the options given, as boolean literals.
@@ -712,6 +783,9 @@ pub struct Controller {
     pub interceptors: Vec<Enhancer>,
     pub pipes: Vec<Enhancer>,
     /// Metadata on the class, top decorator first.
+    /// `@SerializeOptions({ schema })` of the class (M21): a [`Program::schemas`] index.
+    #[serde(default)]
+    pub serialize_schema: Option<u32>,
     pub metadata: Vec<MetadataEntry>,
     /// The constructor's body (M10), run once the instance has its dependencies and
     /// field initializers; empty when there is none.
@@ -874,6 +948,9 @@ pub struct Route {
     pub interceptors: Vec<Enhancer>,
     pub pipes: Vec<Enhancer>,
     /// Metadata on the handler, top decorator first.
+    /// `@SerializeOptions({ schema })` of the handler (M21): a [`Program::schemas`] index.
+    #[serde(default)]
+    pub serialize_schema: Option<u32>,
     pub metadata: Vec<MetadataEntry>,
     /// `@Res()` (`owned`) or `@Res({ passthrough: true })` (`passthrough`), if any.
     #[serde(default)]
@@ -931,6 +1008,9 @@ pub struct Param {
     pub metatype: Metatype,
     /// The factory of a [`ParamDecorator::Custom`] decorator.
     pub factory: Option<ParamFactory>,
+    /// The decorator's `schema` option (M21): a [`Program::schemas`] index.
+    #[serde(default)]
+    pub schema: Option<u32>,
 }
 
 /// `createParamDecorator((data, ctx) => ...)`: the factory, read for the `data` of one
