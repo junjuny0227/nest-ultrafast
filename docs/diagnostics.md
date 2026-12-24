@@ -4003,16 +4003,18 @@ the source code does not show it:
   ends the process. Reading JSON, `JSON.stringify` without a replacer or an indentation and
   freeing a value take no stack, as in Node 26, so a deep body is answered at every depth;
   Node 22 and 24 answer a 500 (`RangeError: Maximum call stack size exceeded`) when
-  `JSON.stringify` writes a value of some 6,000 levels or more. What recurses in V8 throws
+  `JSON.stringify` writes a value of some 4,000 levels or more on Linux x64, 6,000 on macOS
+  arm64. What recurses in V8 throws
   that `RangeError` in the binary too, but later, because V8's limit moves with the Node
-  version, the shape of the value and what the process ran before:
+  version, the platform, the shape of the value and what the process ran before (measured on
+  macOS arm64; `JSON.stringify`, `String()` and `flat` on Linux x64 too):
 
   | walk | Node 22, 24 and 26 throw from | the binary throws from |
   | --- | --- | --- |
   | `ValidationPipe` (class-transformer) | 1,500 to 3,750 levels | 10,000 levels |
   | `ClassSerializerInterceptor` | 1,100 to 2,900 levels, less for arrays of objects | 10,000 levels |
-  | `String()` of an array | 2,600 to 4,400 levels | 10,000 levels |
-  | `flat(Infinity)` | 6,100 to 8,800 levels | 10,000 levels |
+  | `String()` of an array | 2,600 to 4,600 levels | 10,000 levels |
+  | `flat(Infinity)` | 6,100 to 9,000 levels | 10,000 levels |
   | `JSON.stringify` with a replacer or an indentation | 2,500 to 6,100 levels | 7,000 levels |
   | the arguments of a Prisma query | 1,000 to 4,900 levels | 10,000 levels |
   | the parameters and values of a TypeORM query | 1,000 to 6,000 levels | the end of its own stack, 49,000 levels and more |
