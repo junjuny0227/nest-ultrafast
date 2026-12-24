@@ -164,9 +164,9 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 84 apps match in both modes (5079/5079 each, at
-`f512cf2`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
-`providers` (44/44), `async` (46/46), `pipeline` (67/67), `bootstrap` (56/56),
+always runs. The table is empty: all 84 apps match in both modes (5101/5101 each, at
+`9beb14e`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+`providers` (44/44), `async` (46/46), `pipeline` (89/89), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps of
@@ -207,7 +207,7 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
 (below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 14/14 and 9/9 in both modes
-(at `f512cf2`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+(at `9beb14e`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -374,9 +374,11 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   run of the `log` and `create` cases gave byte-identical `console.log` lines (Nest's
   own logger lines aside), and `tests/js_semantics.rs` compares the formatting with Node
   on generated values.
-- `difftest/apps/pipeline` (M3b): **67/67 matched** (since M18 with 8 cases of a falsy
+- `difftest/apps/pipeline` (M3b): **89/89 matched** (since M18 with 8 cases of a falsy
   `constructor` key, top-level and nested, which `@nestjs/common` before 12.2.0 lets
-  through; appended after the trace case so its answer is unchanged). Guards, interceptors and pipes at
+  through; appended after the trace case so its answer is unchanged; since the repairs before
+  0.17.0 with 22 of a value that contains itself under `ValidationPipe`, made by a pipe, a
+  guard or a parameter decorator, and the requests after it). Guards, interceptors and pipes at
   every level: a global `ValidationPipe`, a global guard instance and interceptor
   instance (`useGlobal*`), an async `APP_GUARD` reading `@Public()` metadata and an
   `APP_INTERCEPTOR` from a `CoreModule`, a controller `RolesGuard` with
