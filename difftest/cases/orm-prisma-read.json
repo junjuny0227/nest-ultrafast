@@ -168,5 +168,12 @@
   "name": "ParseIntPipe refuses before any query",
   "method": "GET",
   "path": "/posts/abc"
- }
+ },
+ {"name": "deep: a Json column of 1,000 arrays", "method": "POST", "path": "/deep/profile", "headers": {"content-type": "application/json"}, "before": "{\"doc\":", "nested": ["[", 1000, "", "]"], "after": "}"},
+ {"name": "deep: read back", "method": "GET", "path": "/deep"},
+ {"name": "deep: a Json column of 16,000 objects: 500", "method": "POST", "path": "/deep/profile", "headers": {"content-type": "application/json"}, "before": "{\"doc\":", "nested": ["{\"a\":", 16000, "1", "}"], "after": "}"},
+ {"name": "deep: and the next request is answered", "method": "GET", "path": "/users/1"},
+ {"name": "deep: a filter of 50 levels", "method": "POST", "path": "/deep/where", "headers": {"content-type": "application/json"}, "before": "{\"where\":", "nested": ["{\"NOT\":", 50, "{\"id\":1}", "}"], "after": "}"},
+ {"name": "deep: a filter of 9,000 levels: 500", "method": "POST", "path": "/deep/where", "headers": {"content-type": "application/json"}, "before": "{\"where\":", "nested": ["{\"NOT\":", 9000, "{\"id\":1}", "}"], "after": "}"},
+ {"name": "deep: and the next request is answered", "method": "GET", "path": "/users/1"}
 ]

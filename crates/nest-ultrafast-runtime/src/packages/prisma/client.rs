@@ -273,6 +273,37 @@ pub fn disconnect(args: Vec<Value>) -> Outcome {
 
 /// `prisma.query(key, model, action, args)`: `prisma.<model>.<action>(args)`.
 pub fn query(args: Vec<Value>) -> Outcome {
+    // The serialized query nests as the arguments do; what walks it, and its `drop`,
+    // recurse without a check.
+    if args.get(3).is_some_and(nests_deeply) {
+        crate::stack::segment(|| run_query(args))
+    } else {
+        run_query(args)
+    }
+}
+
+/// Whether arrays and objects nest more than 200 levels in `value` (or without end).
+fn nests_deeply(value: &Value) -> bool {
+    let mut rest = vec![(value.clone(), 0)];
+    while let Some((value, depth)) = rest.pop() {
+        if depth > 200 {
+            return true;
+        }
+        let mut push = |item: &Value| {
+            if item.is_object() {
+                rest.push((item.clone(), depth + 1));
+            }
+        };
+        match &value {
+            Value::Array(items) => items.borrow().iter().for_each(&mut push),
+            Value::Object(object) => object.borrow().entries().for_each(|(_, item)| push(item)),
+            _ => {}
+        }
+    }
+    false
+}
+
+fn run_query(args: Vec<Value>) -> Outcome {
     let (client, tx) = super::transaction::target(args.first())?;
     let model = string_arg(&args, 1);
     let action = string_arg(&args, 2);

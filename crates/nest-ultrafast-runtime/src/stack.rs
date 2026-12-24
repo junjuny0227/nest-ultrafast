@@ -88,15 +88,21 @@ pub fn room<T>(f: impl FnOnce() -> T) -> T {
     if here() >= limit() + MARGIN || ON_SEGMENT.get() {
         return f();
     }
-    /// Puts the thread's own limit back, after a panic too.
-    struct Back(usize);
+    segment(f)
+}
+
+/// Runs `f` on a segment of its own: for code that recurses without a [`check`], as deep
+/// as [`LEVELS`] at most.
+pub fn segment<T>(f: impl FnOnce() -> T) -> T {
+    /// Puts back what was, after a panic too.
+    struct Back(usize, bool);
     impl Drop for Back {
         fn drop(&mut self) {
             LIMIT.set(self.0);
-            ON_SEGMENT.set(false);
+            ON_SEGMENT.set(self.1);
         }
     }
-    let _back = Back(limit());
+    let _back = Back(limit(), ON_SEGMENT.get());
     ON_SEGMENT.set(true);
     stacker::grow(SEGMENT, || {
         LIMIT.set(here().saturating_sub(SEGMENT - RESERVE));
