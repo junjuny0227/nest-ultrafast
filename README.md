@@ -269,8 +269,8 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 
 Each package and Nest core (`>=12.0.0 <13.0.0`, with express `>=5.2.1 <6.0.0`) accept the
 version they were difftested against up to the next major (0.x: the next minor); mime-types,
-mime-db, file-type, cron and Prisma stay exact. A daily drift workflow difftests the newest and
-the oldest version of every range. Every other package fails the build (`NU0005`, or `NU0010` for
+mime-db, file-type, cron and Prisma stay exact. A daily drift workflow difftests the newest
+version of every range, and the oldest of Nest core, express, swagger, schedule and throttler. Every other package fails the build (`NU0005`, or `NU0010` for
 an unsupported version or option): [Packages](https://junjuny0227.github.io/nest-ultrafast/packages.html),
 [version policy](https://junjuny0227.github.io/nest-ultrafast/packages.html#version-policy).
 
@@ -295,15 +295,15 @@ Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ul
 
 ### Differential test
 
-**83** apps written for it (the default `nest new` app and official samples among them) run
-against NestJS 12.6.3 on Express 5.3.0 and match on **5053/5053** cases (the database
+**84** apps written for it (the default `nest new` app and official samples among them) run
+against NestJS 12.6.3 on Express 5.3.0 and match on **5079/5079** cases (the database
 apps also on every statement and the tables afterwards), **108/108** startup scenarios,
-**16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks, **13/13**
+**16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks, **14/14**
 application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
-`--native`, at `222cbb7` (M22, on `main`; macOS arm64, Node.js 26.15.0); `cargo test
---workspace` runs **630** tests. CI runs all of it on every push, plus an npm install
+`--native`, at `f512cf2` (M22, on `main`; macOS arm64, Node.js 26.15.0); `cargo test
+--workspace` runs **639** tests. CI runs all of it on every push, plus an npm install
 without Rust (Linux, macOS), the Docker example, a fresh `nest new` app daily, and a daily
-drift workflow with its `floor` job at the oldest accepted versions:
+drift workflow with its `floor` job at the oldest Nest core, express, swagger, schedule and throttler:
 [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
 
 ## Roadmap

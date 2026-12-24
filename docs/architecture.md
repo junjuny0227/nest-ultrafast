@@ -748,8 +748,9 @@ template). Each has its place:
 - **Prototypes.** hbs lets templates read inherited members, and Handlebars calls a function
   it finds. A name a built-in prototype has (`{{list.map}}`) is therefore a refusal at run
   time, not an empty string.
-- **Releases.** One switch, `renderCopies` (platform-express 12.5.0): before it,
-  `res.render()` leaves `_locals` on the object the handler returned.
+- **Releases.** Three switches. `renderCopies` (platform-express 12.5.0): before it,
+  `res.render()` leaves `_locals` on the object the handler returned. `toHtmlChecked`
+  (handlebars 4.7.10) and `viewSettingsChecked` (hbs 4.4.0) follow the copies Express loads.
 
 Rejected: **embedding the templates in the binary**. It would need no views directory at run
 time and no parser in the runtime, but Node reads the files as they are when the request
@@ -3412,8 +3413,8 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 83 apps match real Nest in engine
-mode (5053/5053 cases at `222cbb7`, the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 84 apps match real Nest in engine
+mode (5079/5079 cases at `f512cf2`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 4 shutdown scenarios, the 6 checks of Observe's log lines, the 108
