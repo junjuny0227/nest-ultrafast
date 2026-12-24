@@ -203,10 +203,20 @@ engine-js 스파이크가 진행하지 않음으로 끝난 뒤(2026-12-24), 다�
 93. **실제 Nest와 비교**: 바이트와 그 타이밍의 기록으로 비교하는 차등 테스트 앱 세 개(`sse` 21 케이스, `sse-values` 4, 포트 말고는 그대로인 샘플 `sample-28-sse` 6)와 `stdlib-node` 케이스 14개로, `47e89fe` 기준 두 모드에서 앱 76개 4924/4924. `sse`와 `sse-values`는 12.0.1부터 12.7.6까지 여섯 릴리스에서도 두 모드로 일치합니다. `logs.mjs` 실행 하나(12/12)와 `shutdown.mjs` 시나리오 하나(스트림이 열린 채 `SIGTERM`, 4/4). `cargo test --workspace`는 테스트 607개(`node_files.rs`와 `sse.rs`: 거부마다 그 문구와 위치, 그리고 음성 대조군). 엔진은 117,248바이트 커졌습니다(`47e89fe`에서 13,894,896, `a9b194b`의 13,777,648 대비).
 94. **샘플 39개 중 14개가 `check`를 통과**합니다(`47e89fe` 기준, 전에는 13개). 실제 앱 코퍼스를 `47e89fe`에서 다시 측정했습니다. 12개 앱에서 진단이 11,486개에서 11,473개가 됐습니다(`node:path`와 `readFileSync()` 호출 30곳 통과, `fs` 호출 72곳에 이름이 붙음, 닿는 `@Sse` 위치 세 곳은 하위 집합 밖의 Observable을 반환하므로 핸들러에서 거부). 모듈까지 가는 앱은 여전히 21개, 42개 중 0개가 빌드됩니다([수치](./verification#m20-server-sent-events)).
 
+## M21: zod와 valibot의 Standard Schema {#m21}
+
+소유자의 결정(2026-12-24): 다음 마일스톤은 샘플 `35-zod-validation`과 `36-valibot-serializer`(이것), 그다음 `15-mvc`(M22)이며, 함께 0.17.0으로 배포합니다. 범위 보고서는 두 샘플을 Nest의 Standard Schema 지원으로 추적했습니다. 35는 `@Body({ schema })`와 zod 스키마를 쓰는 `StandardSchemaValidationPipe`, 36은 `@SerializeOptions({ schema })`와 valibot `v.pipe(..., v.transform(...))`를 쓰는 `StandardSchemaSerializerInterceptor`입니다. 공개된 `@nestjs/common` 12.0.0부터 12.7.6까지 두 클래스를 diff했고, zod와 valibot의 메시지를 Node에서 측정했습니다. `main`에 있고 0.17.0으로 배포 예정:
+
+95. **파이프와 인터셉터**(IR 34 / LIR 29): 옵션을 포함한 모든 수준의 `StandardSchemaValidationPipe`, `@Body()`, `@Query()`, `@Param()`의 `schema` 옵션, 핸들러와 클래스의 `@SerializeOptions({ schema })`를 읽는 `StandardSchemaSerializerInterceptor`, `maxErrorMessagesLength`에서 잘리는 메시지를 담은 Nest의 400 본문, 직렬화 실패의 500([기능](./features#standard-schema)).
+96. **빌드 때 읽는 zod와 valibot 스키마**: 각각의 닫힌 부분 집합(zod의 `z.object/string/number/boolean/array/enum/literal`과 `.int()`, `.min()`, `.max()`, `.optional()`, `.nullable()`; valibot의 `v.object/string/number`와 애플리케이션 코드로 컴파일하는 `v.transform()` 화살표 함수를 쓰는 `v.pipe()`)을 옵션이 가리키는 최상위 `const`에서 읽고, 패키지의 의미와 메시지를 이식한 코드로 검증합니다. 그 밖의 것은 위치가 있는 진단입니다([진단](./diagnostics#nu0010)). 12.x 릴리스 사이의 차이(common 12.1.0 전 valibot의 경로 조각, 12.5.0부터의 `maxErrorMessagesLength`, 12.7.0부터의 직렬화기 배열 항목)는 설치된 릴리스를 따릅니다.
+97. **패키지, 실제 Nest와 비교**: `runtime/tests/zod.rs`와 `valibot.rs`가 스키마와 값을 생성해 결과와 Nest의 메시지를 Node의 zod 4.6.7, valibot 1.5.0과 비교합니다(값 39,600개와 36,300개, Node 26.15.0, 22.24.0, 24.24.0). 차등 테스트 앱 네 개(`sample-35-zod-validation` 20 케이스와 `sample-36-valibot-serializer` 3, 두 샘플은 포트만 바꾸고 그대로, `standard-schema-zod` 40, `standard-schema-valibot` 19)가 Node 26.15.0, 22.24.0, 24.24.0에서, 그리고 @nestjs/common 12.0.0(core와 platform-express 12.0.1), 12.4.2, 12.7.6에서 두 모드로 일치합니다. `cargo test --workspace`는 테스트 624개(`standard_schema.rs`: 거부마다 그 문구와 위치, 그리고 음성 대조군). 엔진은 254,000바이트 커졌습니다(`949683e`에서 14,148,880, `da78ca8`의 13,894,880 대비).
+98. **샘플 39개 중 16개가 `check`를 통과**합니다(`949683e` 기준, 전에는 14개). `node corpus/run.mjs`는 두 샘플을 두 모드에서 `builds`로 기록합니다(39개 중 12개 빌드, 7개 일치; 고정 포트 3000에서 listen하므로, 그 복사본이 차등 테스트에서 일치). 실제 앱 코퍼스를 `949683e`에서 다시 측정했습니다. 진단은 전과 같은 11,473개이고, nestjs-boilerplate에서 class-transformer 옵션을 준 `@SerializeOptions()` 11곳이 이제 이유와 함께 인수 위치에서 보고됩니다([수치](./verification#m21-standard-schema)).
+
 ## 다음 {#next}
 
-소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(14개가 `check` 통과)를 향합니다.
+소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(16개가 `check` 통과)를 향합니다.
 
+- **M22, 뷰**(샘플 `15-mvc`, 뷰 엔진): 소유자가 정한 순서의 다음이며, M21과 함께 0.17.0으로 배포 예정.
 - **`engine-js` 진행 여부 스파이크 완료: 진행하지 않음**(2026-12-24). cargo 기능 뒤의 QuickJS가 zod와 uuid를 +1.2 MB로 Node와 바이트 단위까지 같게 실행했지만, 허용 목록의 순수 패키지가 없애는 실제 앱 진단은 11,478개 중 56개(0.49%)이고 샘플과 앱은 하나도 움직이지 않습니다. 앱에 남은 것이 패키지 호출이 될 때 다시 볼 만합니다: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - 그다음 소유자가 순서를 정할 후보: **M17c, 결과를 기다리지 않는 promise**(`void p`와 await하지 않고 둔 promise, 처리되지 않은 거부에서 Node가 무너지는 동작까지: M17b 범위 보고서에서 보이는 위치 143곳과 75곳, M17b의 타이머 위치 뒤에서 더 드러남). 샘플 `18-context`와 `28-sse`는 [M19](#m19)와 [M20](#m20)입니다.
 

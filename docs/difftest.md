@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 76 apps match in both modes (4924/4924 each, at
-`47e89fe`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 80 apps match in both modes (5006/5006 each, at
+`949683e`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (67/67), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -193,7 +193,10 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (17/17), and M18's `params-uuid` (9/9; M18 also added cases to `params`, `exceptions`,
 `pipeline` and `providers`, and moved four from `params-custom`), and the three of M17b,
 `timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3), and the three of
-M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6).
+M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6), and the four of
+M21 (on `main`, to be released in 0.17.0), `sample-35-zod-validation` (20/20),
+`sample-36-valibot-serializer` (3/3), `standard-schema-zod` (40/40) and
+`standard-schema-valibot` (19/19).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
@@ -1036,6 +1039,41 @@ The M20 apps (released in 0.16.0), each case an `sse` case (see
 releases (12.0.1 with common 12.0.0, 12.1.2, 12.1.3, 12.2.0, 12.5.0 and 12.7.6, express
 5.2.1 below 12.2.0) in both modes, `sse-values` from 12.1.3 on, through the release
 switches S1 (`sseMessageCopy`) and S2 (`sseErrorEvent`).
+
+- `difftest/apps/sample-35-zod-validation` (its own `package.json`, zod 4.6.7): **20/20
+  matched** (M21). nestjs/nest's `35-zod-validation` unchanged but the port and `node` in
+  tsconfig.json's `types`: `POST /cats` with valid bodies, unknown keys (stripped), every
+  kind of wrong field (`received NaN`, `received Infinity`, a fraction for `.int()`, a
+  string too short, an array for an object), several issues at once, a non-JSON body,
+  `GET /cats`.
+- `difftest/apps/sample-36-valibot-serializer` (its own `package.json`, valibot 1.5.0):
+  **3/3 matched**. nestjs/nest's `36-valibot-serializer` unchanged but the port and `node`
+  in tsconfig.json's `types`: the serialized users through `v.transform()`.
+- `difftest/apps/standard-schema-zod` (zod 4.6.7): **40/40 matched**. The pipe at
+  controller, handler and parameter level (`@Body('key', { schema, pipes })`), `@Query()`
+  and `@Param()` schemas (a repeated query key as an array), `transform: false`,
+  `errorHttpStatusCode: 422`, `maxErrorMessagesLength` cutting after the first of three
+  issues, `Infinity`, every builder and method of the subset (code points of astral
+  characters, `z.enum`, `z.literal`, optional and nullable), a shape naming another
+  schema `const`, and the serializer over objects, arrays, `null` and a refused value
+  (Nest's 500 and log line).
+- `difftest/apps/standard-schema-valibot` (valibot 1.5.0): **19/19 matched**. The global
+  pipe and interceptor, `@SerializeOptions({ schema })` of handler and class, nested
+  transforms, valibot's messages (`Invalid key`, `Invalid type` with the received value
+  as valibot prints it), path keys, and an array taken as an object.
+
+These four also match under Node.js 22.24.0 and 24.24.0, and at `@nestjs/common` 12.0.0
+(core and platform-express 12.0.1, express 5.2.1), 12.4.2 and 12.7.6, in both modes,
+through the release switches V1 (`schemaPathKeys`), V2 (`schemaMessagesCut`) and V3
+(`schemaItemsInTurn`). The edge apps pass `maxErrorMessagesLength` `as object` so that
+they compile against 12.0.0's types, where Nest ignores the option.
+
+**Negative controls (M21).** With zod's `expected int` changed to `expected integer`,
+`runtime/tests/zod.rs` found 382 of 39,600 values differing and `sample-35-zod-validation`
+gave 19/20; with valibot's `Invalid key` changed to `Invalid entry`, `tests/valibot.rs`
+13,495 of 36,300 and `standard-schema-valibot` 14/19; with the pipe handing on the
+unstripped value, `sample-35-zod-validation` 18/20; with V1 ignored, the runtime's unit
+test of the messages failed. The tree was restored after each.
 
 **Negative controls (M20).** With each write sent as its own chunk (no merging of what
 Node corks until the next tick), `sse` gave 14/21 (the synchronous `of()` and `from()`
