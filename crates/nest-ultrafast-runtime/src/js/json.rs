@@ -12,7 +12,7 @@ use super::{JsString, Object, TypeError, Value, number};
 /// value nests, and an answer that echoes it must not end the process.
 pub fn stringify(value: &Value) -> Result<Option<JsString>, TypeError> {
     let mut out = JsString::new();
-    let mut open = Vec::new();
+    let mut open = Nesting::default();
     let mut ancestors = Ancestors::default();
     if !write(value, &mut out, &mut open, &mut ancestors)? {
         return Ok(None);
@@ -29,6 +29,51 @@ pub fn stringify(value: &Value) -> Result<Option<JsString>, TypeError> {
         }
     }
     Ok(Some(out))
+}
+
+/// A stack with an entry for each level a value nests, in blocks: one buffer for a deep
+/// value is several MB, which allocators keep for the process when it is freed (macOS
+/// kept 460 MB of them).
+struct Nesting<T> {
+    /// The blocks below `top`, each full.
+    below: Vec<Vec<T>>,
+    /// Empty only when the stack is.
+    top: Vec<T>,
+}
+
+impl<T> Default for Nesting<T> {
+    fn default() -> Self {
+        Nesting {
+            below: Vec::new(),
+            top: Vec::new(),
+        }
+    }
+}
+
+impl<T> Nesting<T> {
+    const BLOCK: usize = 128;
+
+    fn push(&mut self, entry: T) {
+        if self.top.len() == Self::BLOCK {
+            let block = Vec::with_capacity(Self::BLOCK);
+            self.below.push(std::mem::replace(&mut self.top, block));
+        }
+        self.top.push(entry);
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        let entry = self.top.pop();
+        if self.top.is_empty()
+            && let Some(block) = self.below.pop()
+        {
+            self.top = block;
+        }
+        entry
+    }
+
+    fn last_mut(&mut self) -> Option<&mut T> {
+        self.top.last_mut()
+    }
 }
 
 /// The arrays and objects around the one being written, by address.
@@ -146,7 +191,7 @@ fn write_leaf(value: &Value, out: &mut JsString) -> bool {
 fn write(
     value: &Value,
     out: &mut JsString,
-    open: &mut Vec<Open>,
+    open: &mut Nesting<Open>,
     ancestors: &mut Ancestors,
 ) -> Result<bool, TypeError> {
     let Some(address) = value.address() else {
@@ -185,7 +230,7 @@ fn write(
 fn write_instance(
     value: &Value,
     out: &mut JsString,
-    open: &mut Vec<Open>,
+    open: &mut Nesting<Open>,
     ancestors: &mut Ancestors,
 ) -> Result<Option<bool>, TypeError> {
     // `toJSON()` of a `Date`: `toISOString()`, `null` for an invalid date.
@@ -435,7 +480,7 @@ impl Parser<'_> {
     /// One value, without recursion: a request decides how deep it nests, and V8 reads any
     /// depth.
     fn value(&mut self) -> Result<Value, JsString> {
-        let mut open: Vec<Partial> = Vec::new();
+        let mut open: Nesting<Partial> = Nesting::default();
         loop {
             let Some(c) = self.peek() else {
                 return Err(self.unexpected());

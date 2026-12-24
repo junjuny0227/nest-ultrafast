@@ -14,8 +14,9 @@ use std::cell::Cell;
 
 use crate::exception::Thrown;
 
-/// The stack of the threads that run JavaScript.
-pub const SIZE: usize = 8 << 20;
+/// The stack of the threads that run JavaScript: what a recursion touches of it stays in
+/// use on each.
+pub const SIZE: usize = 4 << 20;
 
 /// What a deep recursion continues on. (The engine takes 9 KiB for a method that calls
 /// itself in a `map()` callback, which Node 26 was seen to take 13,300 levels of.)
