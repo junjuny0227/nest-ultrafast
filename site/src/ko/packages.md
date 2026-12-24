@@ -27,6 +27,7 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/throttler` | `>=6.6.0 <7.0.0` | 그 밖에는 없음: 가드, 메모리 저장소, IP 정규화를 설치된 릴리스대로 재현(M17, 0.12.0부터) |
 | [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | 그 밖에는 없음: 스키마는 빌드 때 읽고 런타임의 이식으로 검증(M21, 0.17.0으로 배포 예정) |
 | [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | 그 밖에는 없음: zod와 같음(M21, 0.17.0으로 배포 예정) |
+| [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`. 그 파서가 빌드 때 뷰를 검사하고, 렌더링은 런타임의 이식이 합니다(M22, 0.17.0으로 배포 예정) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
@@ -431,6 +432,23 @@ export const UserResponseSchema = v.pipe(
 **아직 아님**(쓴 위치의 [`NU0010`](./diagnostics#nu0010)): 다른 빌더, 메서드, 액션, 사용자 메시지, `z.config()`와 valibot의 전역 설정, 코드로 만들거나 `let`에 담은 스키마, 모든 객체가 상속하는 키, async transform, 핸들러 코드가 부르는 zod나 valibot(`.parse()`, `.safeParse()`).
 
 `crates/nest-ultrafast-runtime/tests/zod.rs`와 `valibot.rs`가 생성한 값 39,600개와 36,300개로 이식을 패키지와(Nest의 메시지까지) 비교합니다. `difftest/apps/sample-35-zod-validation`(20 케이스), `sample-36-valibot-serializer`(3), `standard-schema-zod`(40), `standard-schema-valibot`(19)이 두 모드에서 @nestjs/common 12.6.3과 12.0.0, 12.4.2, 12.7.6으로 확인합니다.
+
+## hbs {#hbs}
+
+0.17.0으로 배포 예정(M22). `app.setViewEngine('hbs')`의 뷰 엔진입니다([기능](./features#views)). 공식 샘플 `15-mvc`는 이렇게 씁니다:
+
+```ts [sample/15-mvc/src/main.ts]
+app.useStaticAssets(join(__dirname, '..', 'public'));
+app.setBaseViewsDir(join(__dirname, '..', 'views'));
+app.setViewEngine('hbs');
+```
+
+- 애플리케이션은 hbs를 import하지 않고 Express가 로드합니다. 빌드는 같은 복사본을 찾아 그것과 handlebars의 버전을 확인하고, 라우트가 가리키는 뷰와 `layout.hbs`를 그 handlebars로 파싱합니다.
+- 4.1.1은 이식이 재현하는 프로토타입 접근 옵션으로 렌더링하는 첫 릴리스입니다.
+
+**아직 아님**(템플릿 안의 [`NU0010`](./diagnostics#nu0010)): 파셜, 애플리케이션의 헬퍼, 헬퍼 인자, <code v-pre>{{#with}}</code>, <code v-pre>{{lookup}}</code>, <code v-pre>{{log}}</code>, 블록 파라미터, `@root`, 리터럴과 하위 식, 데코레이터, raw 블록. hbs 자체의 호출(`registerPartials()`, `registerHelper()`)은 쓴 위치에서, 다른 뷰 엔진도 거부합니다([`NU0006`](./diagnostics#nu0006)).
+
+`crates/nest-ultrafast-runtime/tests/hbs.rs`가 생성한 템플릿 7,000개(각각 컨텍스트 여섯 개)와 무작위 템플릿 토큰 문자열 30,000개로 이식을 패키지와 비교하고(렌더링 38,655번), 빌드의 검사를 이식 자신의 거부와 비교합니다. `difftest/apps/sample-15-mvc`(9 케이스), `views`(31), `views-production`(7)이 두 모드에서 hbs 4.4.0과 4.1.1, 4.3.1로 확인합니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

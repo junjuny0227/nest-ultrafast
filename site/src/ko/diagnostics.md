@@ -503,6 +503,19 @@ error[NU0003]: `L` must name a top-level `const` initialized with the schema (re
   --> src/app.module.ts:14:21
 ```
 
+서버 사이드 뷰(M22, 0.17.0으로 배포 예정): 테스트 `crates/nest-ultrafast-cli/tests/views.rs`에서(거부 넷, `help` 줄은 생략). 빌드는 `@Render()` 라우트가 가리키는 뷰와 기본 레이아웃을 애플리케이션 자신의 handlebars로 파싱하고, 부분 집합 밖의 것을 템플릿 안의 위치로 보고합니다. 부트스트랩의 호출은 `NU0006`, 문자열 리터럴이 아닌 이름을 쓰거나 `@Res()`와 함께 쓰거나 뷰 엔진이 없는 `@Render()`는 `NU0001`입니다:
+
+```txt
+error[NU0010]: not supported in a view yet: a partial (`{{> header}}`)
+  --> views/partial.hbs:2:3
+error[NU0010]: not supported in a view yet: a call of the helper `format` with arguments
+  --> views/helper.hbs:1:3
+error[NU0010]: not supported in a view yet: a block of `with` (only `if`, `unless` and `each` are supported)
+  --> views/with.hbs:2:1
+error[NU0006]: `app.setViewEngine()` takes 'hbs' here: the view engine `ejs` is not supported
+  --> src/main.ts:7:21
+```
+
 **설치된 버전.** 지원하는 각 패키지, 그 패키지가 실행하는 패키지, 그리고 Nest 코어는 차등 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다. 그 범위 안의 새 버전은 [drift 워크플로](./verification#the-drift-workflow)가 매일 차등 테스트합니다. 더 낮은 버전, 다음 메이저, 프리릴리스는 사용하는 곳에서 실패합니다. 패키지는 그 호출에서, Nest 코어(`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`)는 `NestFactory.create()`에서, class-validator와 class-transformer는 `new ValidationPipe()`에서(class-transformer는 `ClassSerializerInterceptor`에서도) 실패합니다. 범위는 [패키지](./packages#version-policy)와 [Nest 코어](./compatibility#what-the-behavior-is-compared-against)에 있습니다. 설치된 `package.json` 하나를 바꾼 테스트 앱들에서 나온 진단이며, 각각 그 앱의 유일한 오류입니다(`help` 줄은 생략, `@nestjs/core`와 express 줄은 M18인 `5a21bc4`의 범위).
 
 ```txt

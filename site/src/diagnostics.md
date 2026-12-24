@@ -501,6 +501,19 @@ error[NU0003]: `L` must name a top-level `const` initialized with the schema (re
   --> src/app.module.ts:14:21
 ```
 
+For server-side views (M22, to be released in 0.17.0): from the test `crates/nest-ultrafast-cli/tests/views.rs` (four of its refusals, `help` lines left out). The build parses the views its `@Render()` routes name, and the default layout, with the application's own handlebars, and reports what is outside the subset in the template; the bootstrap's calls are `NU0006`, and `@Render()` with a name that is no string literal, with `@Res()` or without a view engine is `NU0001`:
+
+```txt
+error[NU0010]: not supported in a view yet: a partial (`{{> header}}`)
+  --> views/partial.hbs:2:3
+error[NU0010]: not supported in a view yet: a call of the helper `format` with arguments
+  --> views/helper.hbs:1:3
+error[NU0010]: not supported in a view yet: a block of `with` (only `if`, `unless` and `each` are supported)
+  --> views/with.hbs:2:1
+error[NU0006]: `app.setViewEngine()` takes 'hbs' here: the view engine `ejs` is not supported
+  --> src/main.ts:7:21
+```
+
 **The installed version.** Each supported package, the packages it runs, and Nest core accept the version they were difftested against up to the next major (for a 0.x package, the next minor); a newer version inside that range is difftested daily by the [drift workflow](./verification#the-drift-workflow). Anything older, a next major or a prerelease fails where it is used: a package at its call, Nest core (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`) at `NestFactory.create()`, class-validator and class-transformer at `new ValidationPipe()` (class-transformer also at `ClassSerializerInterceptor`). The ranges: [packages](./packages#version-policy), [Nest core](./compatibility#what-the-behavior-is-compared-against). From test apps with one installed `package.json` changed, each the only error of its app (the `help` lines left out; the `@nestjs/core` and express lines with the ranges of `5a21bc4`, M18):
 
 ```txt

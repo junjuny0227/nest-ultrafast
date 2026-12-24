@@ -44,7 +44,9 @@ A few kinds of request need parsing that nest-ultrafast does not implement yet. 
 - JSON bodies in a UTF-16 or UTF-32 (or UTF-7) charset;
 - a JSON array body reaching a `ValidationPipe` with `whitelist` that no earlier `ValidationPipe` rejected, and a `ValidationPipe` on a parameter typed with a class from a package other than the JavaScript built-ins;
 - a conditional request for a static file with a date that is neither an HTTP date nor ISO 8601 in UTC but has a digit in it (`send` reads it with V8's `Date.parse`, which accepts many more forms);
-- a zod or valibot schema reading a property of an object of a built-in class other than `Date`, `Map` and `Set` (a `Buffer`, a `URL`), which reaches a schema only through the application's code (M21, to be released in 0.17.0).
+- a zod or valibot schema reading a property of an object of a built-in class other than `Date`, `Map` and `Set` (a `Buffer`, a `URL`), which reaches a schema only through the application's code (M21, to be released in 0.17.0);
+- a view changed since the build to a template outside the supported subset (a partial, a helper, a syntax error): the build checks the templates it finds, and the binary reads them again while it runs. The line names the file and the line in it (M22, to be released in 0.17.0);
+- a view that reads what only V8 or Express's own objects give: a function in the data, a method or property a built-in prototype has (<code v-pre>{{list.map}}</code>), an object of a built-in class, Express's `settings`, or <code v-pre>{{#each this}}</code> over all of the data; a `layout` that is no string; an object as `settings`; an array as the whole data below platform-express 12.5.0; and a missing layout in an application with `ServeStaticModule` (M22, to be released in 0.17.0).
 
 ## Behavior that is not reproduced
 

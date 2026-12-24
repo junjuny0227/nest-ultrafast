@@ -727,6 +727,40 @@ same engine problem). The cost of the chosen shape is that every builder is a po
 against the package: `runtime/tests/zod.rs` and `valibot.rs` generate schemas and values
 and compare the result and Nest's messages with the real packages in Node.
 
+### Server-side views (M22)
+
+`@Render('name')` hands the handler's value to `res.render()`, so three programs decide the
+answer: Nest (which value, which release copies it), Express (`lib/view.js`'s lookup, the
+`view cache` setting, `res.send()` of the HTML) and hbs on Handlebars (the layout, the
+template). Each has its place:
+
+- **The build reads the settings and checks the templates.** `app.setBaseViewsDir()` and
+  `app.setViewEngine('hbs')` are bootstrap calls like `app.useStaticAssets()`
+  (`BootCall::Views`, `BootCall::ViewEngine`), `@Render()` a field of the route (IR 35 /
+  LIR 30). `frontend/lib/packages/hbs.mjs` then looks up each view a route names, and
+  `layout.hbs`, and walks the syntax tree of the application's own handlebars: what the port
+  does not render is a located `NU0010` in the `.hbs` file.
+- **The runtime reads the files on every request**, as hbs does, and once under
+  `NODE_ENV=production` (`views.rs` for Express's half, `packages/hbs/` for hbs's).
+  `template.rs` ports Handlebars 4.7's lexer, the productions of the subset and its
+  whitespace control. A template changed since the build to something outside the subset
+  answers a 500 with the file and line in the log, never other HTML.
+- **Prototypes.** hbs lets templates read inherited members, and Handlebars calls a function
+  it finds. A name a built-in prototype has (`{{list.map}}`) is therefore a refusal at run
+  time, not an empty string.
+- **Releases.** One switch, `renderCopies` (platform-express 12.5.0): before it,
+  `res.render()` leaves `_locals` on the object the handler returned.
+
+Rejected: **embedding the templates in the binary**. It would need no views directory at run
+time and no parser in the runtime, but Node reads the files as they are when the request
+comes, so an edited view would silently answer the old HTML; static files are read at run
+time for the same reason. **Compiling templates to LIR at build time** fails for the same
+reason, and would have saved little: the port adds 34,048 bytes to the engine. **Refusing
+every view the build cannot find** was rejected because Nest answers those routes with a 500
+and starts normally. The cost of the chosen shape is two readers of the subset, the build's
+and the runtime's; `runtime/tests/hbs.rs` compares both with each other and with Handlebars
+on the same generated templates.
+
 ## Dependency injection
 
 ### The core is a runtime container

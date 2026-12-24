@@ -27,6 +27,7 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `@nestjs/throttler` | `>=6.6.0 <7.0.0` | nothing else: its guard, in-memory storage and IP normalization are reproduced for the installed release (M17, since 0.12.0) |
 | [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | nothing else: its schemas are read at build time and validated by the runtime's port (M21, to be released in 0.17.0) |
 | [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | nothing else: as zod (M21, to be released in 0.17.0) |
+| [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`, whose parser checks the views at build time; templates are rendered by the runtime's port (M22, to be released in 0.17.0) |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used. Prisma 6.x and 5.x, which run another engine than Prisma 7, fail with [`NU0010`](./diagnostics#nu0010) naming the installed version.
 
@@ -431,6 +432,23 @@ export const UserResponseSchema = v.pipe(
 **Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): other builders, methods and actions, custom messages, `z.config()` and valibot's global settings, a schema built in code or held in a `let`, keys every object inherits, an async transform, and zod or valibot called by handler code (`.parse()`, `.safeParse()`).
 
 `crates/nest-ultrafast-runtime/tests/zod.rs` and `valibot.rs` compare the ports with the packages on 39,600 and 36,300 generated values (with Nest's messages); `difftest/apps/sample-35-zod-validation` (20 cases), `sample-36-valibot-serializer` (3), `standard-schema-zod` (40) and `standard-schema-valibot` (19) check them in both modes, at @nestjs/common 12.6.3 and at 12.0.0, 12.4.2 and 12.7.6.
+
+## hbs {#hbs}
+
+To be released in 0.17.0 (M22). The view engine of `app.setViewEngine('hbs')` ([features](./features#views)), as the official sample `15-mvc` uses it:
+
+```ts [sample/15-mvc/src/main.ts]
+app.useStaticAssets(join(__dirname, '..', 'public'));
+app.setBaseViewsDir(join(__dirname, '..', 'views'));
+app.setViewEngine('hbs');
+```
+
+- The application does not import hbs: Express loads it. The build finds the same copy, checks its version and handlebars', and parses the views the routes name, and `layout.hbs`, with that handlebars.
+- 4.1.1 is the first release that renders with the prototype-access options the port reproduces.
+
+**Not yet** ([`NU0010`](./diagnostics#nu0010) in the template): partials, helpers of the application, helper arguments, <code v-pre>{{#with}}</code>, <code v-pre>{{lookup}}</code>, <code v-pre>{{log}}</code>, block parameters, `@root`, literals and subexpressions, decorators and raw blocks. Calls of hbs itself (`registerPartials()`, `registerHelper()`) are refused where they are written, and so are other view engines ([`NU0006`](./diagnostics#nu0006)).
+
+`crates/nest-ultrafast-runtime/tests/hbs.rs` compares the port with the package on 7,000 generated templates with six contexts each and 30,000 strings of random template tokens (38,655 renderings), and the build's check with the port's own refusals; `difftest/apps/sample-15-mvc` (9 cases), `views` (31) and `views-production` (7) check it in both modes, with hbs 4.4.0 and with 4.1.1 and 4.3.1.
 
 ## One module per package, in each half
 
