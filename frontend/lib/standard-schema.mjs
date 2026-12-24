@@ -14,7 +14,7 @@ import ts from 'typescript';
 import { Code } from './diagnostics.mjs';
 import { compileSchemaTransform } from './handler.mjs';
 import { PACKAGES } from './packages/index.mjs';
-import { isNamespace, schemaConst } from './packages/schemas.mjs';
+import { namespaceOf, schemaConst } from './packages/schemas.mjs';
 import { unwrap } from './packages/values.mjs';
 import { packageExport, resolveSymbol } from './symbols.mjs';
 import { checkVersions, packageDirOf } from './versions.mjs';
@@ -47,7 +47,7 @@ function rootOf(checker, node) {
     let callee = unwrap(node.expression);
     // A method of a schema: its receiver is the schema it starts from.
     const member = ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee);
-    if (member && !isNamespace(checker, callee.expression)) {
+    if (member && !namespaceOf(checker, callee.expression)) {
       node = unwrap(callee.expression);
       continue;
     }

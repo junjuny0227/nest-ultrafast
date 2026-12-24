@@ -19,7 +19,7 @@ import ts from 'typescript';
 
 import { Code } from '../diagnostics.mjs';
 import { packageExport, resolveSymbol, stringLiteral } from '../symbols.mjs';
-import { builderName, callProblem, isNamespace, numberLiteral, propertyOrder, shapeKey } from './schemas.mjs';
+import { builderName, callProblem, namespaceOf, numberLiteral, packageFunction, propertyOrder, shapeKey } from './schemas.mjs';
 import { unwrap } from './values.mjs';
 
 const SPECIFIER = 'zod';
@@ -59,11 +59,12 @@ function read(context, node) {
   const callee = unwrap(node.expression);
   const problem = callProblem(node);
   if (problem) return fail(problem.node, problem.message);
-  const exported = packageExport(checker, callee, [SPECIFIER]);
+  const method = ts.isPropertyAccessExpression(callee) && !namespaceOf(checker, callee.expression);
+  // A method's receiver is read below, as the schema it is.
+  const exported = method ? packageExport(checker, callee, [SPECIFIER]) : packageFunction(checker, callee, SPECIFIER);
   if (!exported) return fail(callee, `\`${firstLine(callee)}()\` is not known to be a function of zod: a schema is read at build time from zod's functions only`);
   if (!classic(checker, callee)) return fail(callee, `\`${firstLine(callee)}()\` is not of zod 4's classic API (\`import { z } from 'zod'\`): zod 3 and \`zod/mini\` are not supported`);
   const args = [...node.arguments];
-  const method = ts.isPropertyAccessExpression(callee) && !isNamespace(checker, callee.expression);
   // zod exports `enum` as `_enum`.
   if (!method) return builder(context, node, builderName(checker, callee, SPECIFIER, SCHEMAS)?.replace(/^_enum$/, 'enum'), args);
   const name = callee.name.text;

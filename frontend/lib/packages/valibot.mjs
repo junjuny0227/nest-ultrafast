@@ -17,7 +17,7 @@ import ts from 'typescript';
 
 import { Code } from '../diagnostics.mjs';
 import { packageExport } from '../symbols.mjs';
-import { builderName, callProblem, propertyOrder, shapeKey } from './schemas.mjs';
+import { builderName, callProblem, packageFunction, propertyOrder, shapeKey } from './schemas.mjs';
 import { unwrap } from './values.mjs';
 
 const SPECIFIER = 'valibot';
@@ -32,6 +32,10 @@ function firstLine(node) {
   return node.getText().split('\n')[0];
 }
 
+function unknown(callee) {
+  return `\`${firstLine(callee)}()\` is not known to be a function of valibot: a schema is read at build time from valibot's functions only`;
+}
+
 /**
  * The schema tree of `node` (IR `ValibotSchema`), or null after reporting.
  * `context.transform(fn)` compiles a transform's arrow function.
@@ -44,8 +48,7 @@ function read(context, node) {
   const callee = unwrap(node.expression);
   const problem = callProblem(node);
   if (problem) return fail(problem.node, problem.message);
-  const exported = packageExport(checker, callee, [SPECIFIER]);
-  if (!exported) return fail(callee, `\`${firstLine(callee)}()\` is not known to be a function of valibot: a schema is read at build time from valibot's functions only`);
+  if (!packageFunction(checker, callee, SPECIFIER)) return fail(callee, unknown(callee));
   const name = builderName(checker, callee, SPECIFIER, DECLARATIONS);
   const args = [...node.arguments];
   if (name === 'string' || name === 'number') {
@@ -79,6 +82,7 @@ function read(context, node) {
       const called = ts.isCallExpression(action) ? callProblem(action) : null;
       if (called) return fail(called.node, called.message);
       const transform = ts.isCallExpression(action) ? builderName(checker, unwrap(action.expression), SPECIFIER, DECLARATIONS) : null;
+      if (transform === 'transform' && !packageFunction(checker, unwrap(action.expression), SPECIFIER)) return fail(action.expression, unknown(action.expression));
       if (transform !== 'transform') {
         return fail(arg, `\`${firstLine(arg)}\` in \`v.pipe()\` is not supported yet (supported: \`v.transform(arrow function)\`)`);
       }

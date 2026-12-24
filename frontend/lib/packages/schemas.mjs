@@ -31,10 +31,38 @@ export function shapeKey(property, { arrays = false } = {}) {
   return { key };
 }
 
-/** Whether `node` names a module (`z` of `import { z } from 'zod'`, `import * as z`). */
-export function isNamespace(checker, node) {
-  const symbol = resolveSymbol(checker, unwrap(node));
-  return Boolean(symbol && symbol.flags & ts.SymbolFlags.Module);
+/** The export `name` of a module, followed to its declaration, or null. */
+function exportOf(checker, module, name) {
+  const symbol = checker.getExportsOfModule(module).find((s) => s.name === name);
+  return symbol ? (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol) : null;
+}
+
+/**
+ * The module `node` names (`z` of `import { z } from 'zod'`, `import * as z`, `ns.z`), or
+ * null. It is followed from the import, never read from a type: `{ string: z.number } as
+ * unknown as typeof z` has the namespace's type and other functions.
+ */
+export function namespaceOf(checker, node) {
+  node = unwrap(node);
+  let symbol = null;
+  if (ts.isIdentifier(node)) symbol = resolveSymbol(checker, node);
+  else if (ts.isPropertyAccessExpression(node)) {
+    const outer = namespaceOf(checker, node.expression);
+    symbol = outer && exportOf(checker, outer, node.name.text);
+  }
+  return symbol && symbol.flags & ts.SymbolFlags.Module ? symbol : null;
+}
+
+/**
+ * The export of the package `specifier` that `callee` is (`f`, or `ns.f` where the module
+ * `ns` itself has it), as `packageExport()` gives it, or null.
+ */
+export function packageFunction(checker, callee, specifier) {
+  if (ts.isPropertyAccessExpression(callee)) {
+    const module = namespaceOf(checker, callee.expression);
+    if (!module || exportOf(checker, module, callee.name.text) !== resolveSymbol(checker, callee)) return null;
+  }
+  return packageExport(checker, callee, [specifier]);
 }
 
 /**

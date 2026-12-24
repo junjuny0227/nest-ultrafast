@@ -625,6 +625,58 @@ fn valibot_calls_are_read_exactly() {
     );
 }
 
+/// A function is read from the namespace the package exports, not from the type of what
+/// it is called on: a cast object has the namespace's type and other functions.
+#[test]
+fn a_cast_namespace_is_refused() {
+    let unknown = |call: &str, package: &str| {
+        format!(
+            "`{call}()` is not known to be a function of {package}: a schema is read at build time from {package}'s functions only"
+        )
+    };
+    let valibot = [
+        "q.string",
+        "q.transform",
+        "ns.v.string",
+        "(z as unknown as typeof v).string",
+    ]
+    .map(|call| unknown(call, "valibot"));
+    refused_forms(
+        "schema-valibot-cast",
+        "import * as v from 'valibot';\nimport { z } from 'zod';\nconst q = { string: v.number, transform: v.check } as unknown as typeof v;\nconst ns = { v: q };\n",
+        &[
+            ("v.object({ a: q.string() })", "q.string", &valibot[0]),
+            (
+                "v.pipe(v.string(), q.transform((x) => x))",
+                "q.transform",
+                &valibot[1],
+            ),
+            ("v.object({ a: ns.v.string() })", "ns.v", &valibot[2]),
+            (
+                "v.object({ a: (z as unknown as typeof v).string() })",
+                "(z as",
+                &valibot[3],
+            ),
+        ],
+    );
+    refused_forms(
+        "schema-zod-cast",
+        "import * as zz from 'zod';\nimport * as mini from 'zod/mini';\nimport { z } from 'zod';\nconst ns = { z: { string: z.number } } as unknown as typeof zz;\n",
+        &[
+            (
+                "z.object({ a: ns.z.string() })",
+                "ns.z",
+                "`ns.z` is not a zod schema nest-ultrafast reads: build it with zod's functions here",
+            ),
+            (
+                "z.object({ a: (mini as unknown as typeof z).string() })",
+                "(mini as",
+                &unknown("(mini as unknown as typeof z).string", "zod"),
+            ),
+        ],
+    );
+}
+
 /// An astral key is no lone surrogate; an enum's values are the keys of an object.
 #[test]
 fn astral_keys_and_enum_order() {
