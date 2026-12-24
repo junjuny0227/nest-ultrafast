@@ -3162,6 +3162,10 @@ are listed here so that the difference is never silent.
 Behavior that nest-ultrafast knowingly does not reproduce, with no diagnostic because
 the source code does not show it:
 
+- **`ValidationPipe` with `transform` and a value that contains itself.** Only a pipe of the
+  application that runs before it and makes the body circular gives it one (JSON cannot).
+  Nest answers 500 (`Maximum call stack size exceeded`); the binary does not answer that
+  request, and can stop answering the later ones.
 - **V8's detail of a circular structure.** `JSON.stringify()` of an object that contains
   itself (a handler that returns one, too) throws the same `TypeError: Converting circular
   structure to JSON` and answers the same 500; the message lacks V8's lines about where the
