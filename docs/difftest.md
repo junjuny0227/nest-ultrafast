@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 83 apps match in both modes (5053/5053 each, at
-`222cbb7`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 84 apps match in both modes (5079/5079 each, at
+`f512cf2`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (67/67), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -195,9 +195,9 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 `timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3), and the three of
 M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6), and the four of
 M21 (on `main`, to be released in 0.17.0), `sample-35-zod-validation` (20/20),
-`sample-36-valibot-serializer` (3/3), `standard-schema-zod` (40/40) and
-`standard-schema-valibot` (19/19), and the three of M22 (also 0.17.0), `sample-15-mvc`
-(9/9), `views` (31/31) and `views-production` (7/7).
+`sample-36-valibot-serializer` (3/3), `standard-schema-zod` (52/52) and
+`standard-schema-valibot` (22/22), and the four of M22 (also 0.17.0), `sample-15-mvc`
+(9/9), `views` (31/31), `views-production` (7/7) and `views-extension` (11/11).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
@@ -206,8 +206,8 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
-(below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 13/13 and 9/9 in both modes
-(at `222cbb7`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+(below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 14/14 and 9/9 in both modes
+(at `f512cf2`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -1050,18 +1050,20 @@ switches S1 (`sseMessageCopy`) and S2 (`sseErrorEvent`).
 - `difftest/apps/sample-36-valibot-serializer` (its own `package.json`, valibot 1.5.0):
   **3/3 matched**. nestjs/nest's `36-valibot-serializer` unchanged but the port and `node`
   in tsconfig.json's `types`: the serialized users through `v.transform()`.
-- `difftest/apps/standard-schema-zod` (zod 4.6.7): **40/40 matched**. The pipe at
+- `difftest/apps/standard-schema-zod` (zod 4.6.7): **52/52 matched**. The pipe at
   controller, handler and parameter level (`@Body('key', { schema, pipes })`), `@Query()`
   and `@Param()` schemas (a repeated query key as an array), `transform: false`,
   `errorHttpStatusCode: 422`, `maxErrorMessagesLength` cutting after the first of three
   issues, `Infinity`, every builder and method of the subset (code points of astral
   characters, `z.enum`, `z.literal`, optional and nullable), a shape naming another
   schema `const`, and the serializer over objects, arrays, `null` and a refused value
-  (Nest's 500 and log line).
-- `difftest/apps/standard-schema-valibot` (valibot 1.5.0): **19/19 matched**. The global
+  (Nest's 500 and log line), objects of built-in classes under a schema (`Date`, `Map`, `Set`,
+  `URL`, `Buffer`), an object that contains itself (each followed by a request that must be
+  answered: `lib.mjs` gives a request 60 s), an astral key and an enum's order.
+- `difftest/apps/standard-schema-valibot` (valibot 1.5.0): **22/22 matched**. The global
   pipe and interceptor, `@SerializeOptions({ schema })` of handler and class, nested
   transforms, valibot's messages (`Invalid key`, `Invalid type` with the received value
-  as valibot prints it), path keys, and an array taken as an object.
+  as valibot prints it), path keys, an array taken as an object, and a `Date` and a `Map`.
 
 These four also match under Node.js 22.24.0 and 24.24.0, and at `@nestjs/common` 12.0.0
 (core and platform-express 12.0.1, express 5.2.1), 12.4.2 and 12.7.6, in both modes,
@@ -1083,8 +1085,12 @@ they compile against 12.0.0's types, where Nest ignores the option.
 - `difftest/apps/views-production` (`cases/views-production.env.json`:
   `NODE_ENV=production`): **7/7 matched**. Views and layouts kept as first rendered, a
   missing view not kept, `cache: false` in the data; no `app.setBaseViewsDir()`.
+- `difftest/apps/views-extension`: **11/11 matched**. No `app.setViewEngine()`: the views
+  are named with their extension. Request data with a `toString`, `valueOf` or `toHTML` that
+  is no function (switch W2), and a views directory given as an array of one, which
+  `logs.mjs` compares in the missing view's line.
 
-These three also match under Node.js 22.24.0 and 24.24.0, and at platform-express 12.0.1
+These four also match under Node.js 22.24.0 and 24.24.0, and at platform-express 12.0.1
 (express 5.2.1, hbs 4.1.1 with handlebars 4.7.6), 12.4.2 (hbs 4.3.1), 12.5.0 and 12.7.6,
 in both modes.
 
