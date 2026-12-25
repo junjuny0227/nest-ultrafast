@@ -179,5 +179,20 @@
   "name": "the workspaces after everything",
   "method": "GET",
   "path": "/workspaces"
+ },
+ {
+  "name": "Promise.all of methods on one transaction: 40 start together, ids in the order of the calls, then of the replies",
+  "method": "POST",
+  "path": "/audits/in-transaction?n=40"
+ },
+ {
+  "name": "Promise.all of methods on the pool's one connection: 40 start together, ids in the order of the calls, then of the replies",
+  "method": "POST",
+  "path": "/audits/on-pool?n=40"
+ },
+ {
+  "name": "Promise.all of 40 transactions for the pool's one connection: they start in the order of the calls",
+  "method": "POST",
+  "path": "/audits/transactions?n=40"
  }
 ]
