@@ -401,7 +401,12 @@ impl Connection {
 
     /// Reads the replies to one query until `ReadyForQuery`: every result (a simple
     /// query of several statements has several), or the first error.
+    ///
+    /// Even a reply that is already there is read in a later turn, as Node's event loop
+    /// does: what else was started with this query (a Prisma join's other children) waits
+    /// for its connection before anything that follows this query can ask for one.
     async fn results(&mut self) -> Result<Vec<Results>, QueryError> {
+        tokio::task::yield_now().await;
         let mut out: Vec<Results> = Vec::new();
         let mut current: Option<Results> = None;
         let mut error: Option<DbError> = None;
@@ -607,5 +612,22 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(server),
             "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
         );
+    }
+
+    /// A reply that arrived before it is looked for is still read in a later turn.
+    #[tokio::test]
+    async fn a_reply_already_there_waits_for_the_next_turn() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let mut buffer = Writer::new().cstr("SELECT 0").message(b'C');
+        buffer.extend(Writer::new().bytes(b"I").message(b'Z'));
+        let mut connection = Connection { stream, buffer };
+        let mut query = std::pin::pin!(connection.simple("SELECT"));
+        let first =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(query.as_mut().poll(cx))).await;
+        assert!(first.is_pending(), "answered in the turn it was sent in");
+        assert_eq!(query.await.unwrap().len(), 1);
     }
 }

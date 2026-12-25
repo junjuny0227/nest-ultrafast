@@ -262,19 +262,19 @@ enum Start {
 
 /// `driverAdapter.startTransaction(isolationLevel)` raced against the `maxWait` timer;
 /// a start that loses is rolled back and released once it is done
-/// (`#discardStartedTransaction`).
+/// (`#discardStartedTransaction`). It is no task of its own until then: its place in the
+/// queue for a connection is taken on the first poll ([`io::spawn`]).
 async fn start(
     pool: Arc<Pool>,
     isolation: Option<&'static str>,
     max_wait: f64,
 ) -> Result<PgQueryable, Start> {
-    let mut starting = tokio::spawn(PgQueryable::start(pool, isolation));
+    let mut starting = Box::pin(PgQueryable::start(pool, isolation));
     match tokio::time::timeout(Duration::from_secs_f64(max_wait / 1000.0), &mut starting).await {
-        Ok(Ok(started)) => started.map_err(Start::Failed),
-        Ok(Err(error)) => Err(Start::Failed(Failure::Other(error.to_string()))),
+        Ok(started) => started.map_err(Start::Failed),
         Err(_) => {
             tokio::spawn(async move {
-                if let Ok(Ok(queryable)) = starting.await {
+                if let Ok(queryable) = starting.await {
                     let _ = queryable.finish("ROLLBACK").await;
                 }
             });
