@@ -4115,6 +4115,10 @@ the source code does not show it:
   refused when the job is mounted (status 1, the M17 message) where Node runs the job. No
   `startup.mjs` scenario covers this yet.
 
+- **The time zone's name in a `Date`'s text.** Node writes the name in parentheses in the
+  host's language (`LC_ALL`, `LANG`): `GMT+0000 (협정 세계시)` for `String(date)` under
+  `ko_KR`. The binary always writes English, `(Coordinated Universal Time)`, as Node does
+  under `en_US`.
 - **A legacy time zone name the machine's zoneinfo lacks** (found on CI in M17b, run
   50960792275). With `TZ` set to a legacy link name (`CET`, `EST`, `ROK`, `PRC`, `W-SU`, ...)
   on a host whose zoneinfo has no file for it (Ubuntu 24.04 without `tzdata-legacy`), Node

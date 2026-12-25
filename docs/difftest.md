@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 84 apps match in both modes (5138/5138 each, at
-`10da02e`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 84 apps match in both modes (5141/5141 each, at
+`4f8280a`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (117/117), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -182,7 +182,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
 (6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
 (43/43), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
-(27/27), each count with its statement log and table dump, and the six of M15 (since 0.9.0),
+(30/30), each count with its statement log and table dump, and the six of M15 (since 0.9.0),
 `bootstrap-code` (14/14), `express-settings` (67/67), `express-defaults` (16/16),
 `bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
 (38/38), and the eleven of M16 (since 0.10.0), `zone-abort`, `zone-rethrow`,
@@ -810,14 +810,15 @@ differed), so the ordered per-connection log would flake.
   caught (`code`, `meta`, `name`) and uncaught; `$queryRaw`/`$executeRaw` as tags and of
   `Prisma.sql`, `Prisma.join`, `Prisma.raw`, the `Unsafe` forms and raw value types. Its
   `masks`, `generated` and `logMasks` cover the client's timestamps and identifiers.
-- `difftest/apps/orm-prisma-tx`: **27/27 matched** (25 cases). `$transaction(async (tx) =>
+- `difftest/apps/orm-prisma-tx`: **30/30 matched** (28 cases). `$transaction(async (tx) =>
   ...)` with `tx` passed to another provider's methods (typed `Prisma.TransactionClient`)
   and a `ForbiddenException` rolling back, a loop over `tx`, `Serializable` with `$queryRaw
   ... FOR SHARE` and a `ConflictException`, P2025 inside, a non-async callback returning
   another method's promise, `ReadCommitted` with `$executeRaw`, `$queryRawUnsafe` and
   `createMany`, P2002 caught outside and uncaught, a synchronous throw, a `timeout` of
   300 ms against a 900 ms delay, a `maxWait` of 200 ms while the only connection is held,
-  and a committed `tx` used again (each P2028). The statement log (373 lines) holds every
+  and a committed `tx` used again (each P2028); since 0.17.0, 40 methods or transactions
+  started with `Promise.all` on one connection, with the ids each one got. The statement log holds every
   `BEGIN`, `SET TRANSACTION`, `COMMIT` and `ROLLBACK`.
 
 M15 (0.9.0) added six apps for the bootstrap read as application

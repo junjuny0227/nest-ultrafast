@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열여섯 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0부터) 추가했습니다. 열여섯 번째는 M17b에서(0.14.0부터) 더한, 애플리케이션이 직접 가져오는 [`cron`](#cron)과 그것이 돌려주는 luxon `DateTime`입니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열아홉 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0부터) 추가했습니다. 열여섯 번째는 M17b에서(0.14.0부터) 더한, 애플리케이션이 직접 가져오는 [`cron`](#cron)과 그것이 돌려주는 luxon `DateTime`입니다. 나머지 셋은 0.17.0부터 지원하는 [`zod`](#zod-and-valibot)와 [`valibot`](#zod-and-valibot)(M21), [`hbs`](#hbs)(M22)입니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -277,7 +277,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
 **아직 지원하지 않는 것:** `prisma-client`(TypeScript) 생성기, 다른 `PrismaClient` 옵션과 어댑터, `PrismaClient`를 직접 쓰는 것, `$extends`와 다른 `$` 메서드, `$transaction([...])`, 중첩 `tx.$transaction()`, `Promise.all([...])` 안의 쿼리나 await하지 않는 쿼리, BigInt 결과, Prisma 오류의 메시지를 읽거나 출력하기, Prisma 6 이하(빌드에서 [`NU0010`](./diagnostics#nu0010), 또는 호출할 때 로그를 남기는 500: [지원 범위](./compatibility#prisma)).
 
-차등 테스트 앱 네 개가 두 모드에서 확인합니다. `orm-prisma-read`(검사 36개), `-relations`(62), `-write`(56), `-tx`(27)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다(그것을 빼면 케이스 34, 60, 54, 25개).
+차등 테스트 앱 네 개가 두 모드에서 확인합니다. `orm-prisma-read`(검사 36개), `-relations`(62), `-write`(56), `-tx`(30)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다(그것을 빼면 케이스 34, 60, 54, 28개).
 
 ## helmet {#helmet}
 

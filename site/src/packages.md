@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Sixteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`, and, since 0.12.0 (M17), `@nestjs/schedule` and `@nestjs/throttler`, and, since 0.14.0 (M17b), [`cron`](#cron) imported by the application itself, with the luxon `DateTime`s it returns. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Nineteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`, and, since 0.12.0 (M17), `@nestjs/schedule` and `@nestjs/throttler`, and, since 0.14.0 (M17b), [`cron`](#cron) imported by the application itself, with the luxon `DateTime`s it returns, and, since 0.17.0, [`zod`](#zod-and-valibot) and [`valibot`](#zod-and-valibot) (M21) and [`hbs`](#hbs) (M22). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -277,7 +277,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
 **Not yet:** the `prisma-client` (TypeScript) generator, other `PrismaClient` options and adapters, a `PrismaClient` used directly, `$extends` and the other `$` methods, `$transaction([...])`, a nested `tx.$transaction()`, a query inside `Promise.all([...])` or not awaited, BigInt results, reading or printing a Prisma error's message, and Prisma 6 and older ([`NU0010`](./diagnostics#nu0010) at build, or a logged 500 when called: [what is supported](./compatibility#prisma)).
 
-Four difftest apps check it in both modes: `orm-prisma-read` (36 checks), `-relations` (62), `-write` (56) and `-tx` (27), each count with its statement log and table dump (34, 60, 54 and 25 cases without them).
+Four difftest apps check it in both modes: `orm-prisma-read` (36 checks), `-relations` (62), `-write` (56) and `-tx` (30), each count with its statement log and table dump (34, 60, 54 and 28 cases without them).
 
 ## helmet
 

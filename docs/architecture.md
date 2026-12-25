@@ -2363,6 +2363,16 @@ Postgres in some other valid way:
 - **I/O.** The client runs on the runtime's one tokio runtime (`io.rs`, above): a query's
   network part runs without the realm and its reply comes back as one event-loop
   callback, so other requests run while one waits for the server, as on Node.
+- **Order.** Queries started together (`Promise.all` of methods) that share a connection
+  are observable by their order: which insert gets which id. Node sends them in the order
+  of the calls and continues in the order of the replies, on one thread. Here the network
+  part runs on several, so three rules keep that order: `io::spawn()` runs the work up to
+  its first wait before it returns, so each query is in the pool's or the transaction's
+  queue before the next one starts; completions run in the order the work ended, whichever
+  thread gets the realm first; and a reply is read one turn after its query was sent even
+  when it is already there, so a Prisma `join`'s other children are queued before the
+  first child's own children ask for the connection. Running the client on one thread
+  would give the same order, but every query's encoding and decoding would then share it.
 
 **2. TypeORM's SQL, ported** (`runtime/src/packages/typeorm/`). The frontend reads the
 entity classes at build time (`frontend/lib/packages/typeorm.mjs`: tables, columns, types,
@@ -3414,11 +3424,11 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all 84 apps match real Nest in engine
-mode (5138/5138 cases at `10da02e`, the database apps with their statement logs and table
+mode (5141/5141 cases at `4f8280a`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 4 shutdown scenarios, the 6 checks of Observe's log lines, the 108
-startup scenarios, the 12 runs of the application's `Logger` lines and the 9 scheduler
+startup scenarios, the 14 runs of the application's `Logger` lines and the 9 scheduler
 scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, `difftest/schedule.mjs`,
 engine mode by default; `--native` runs the same checks on the native build). In the corpus, the
