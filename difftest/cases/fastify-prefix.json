@@ -25,5 +25,7 @@
   {"name": "POST /api/fail", "method": "POST", "path": "/api/fail"},
   {"name": "HEAD /health", "method": "HEAD", "path": "/health"},
   {"name": "GET /api/%FF", "method": "GET", "path": "/api/%FF"},
-  {"name": "GET /api/print/x?", "method": "GET", "path": "/api/print/x?"}
+  {"name": "GET /api/print/x?", "method": "GET", "path": "/api/print/x?"},
+  {"name": "raw UTF-8 in the path is the parser's 400", "method": "GET", "path": "/api/cafÃ©"},
+  {"name": "raw UTF-8 in the query is too", "method": "GET", "path": "/health?a=í"}
 ]

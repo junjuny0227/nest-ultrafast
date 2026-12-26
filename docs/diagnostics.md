@@ -3282,6 +3282,11 @@ the source code does not show it:
   `\`, `^`, a backtick, `{`, `|` and `}` get `400` from both, with `Content-Length: 0`
   from the binary only. A raw control byte (0x01, tab, 0x7F) or a non-ASCII byte (0x80 to 0xFF) gets
   `400` from both, but the binary adds `Content-Length: 0`, which Node's 400 leaves out.
+  (Raw UTF-8, `/café` as typed, was routed by the binary until 0.17.2.) On Fastify, Node's
+  400 for a target its parser refuses has the body
+  `{"error":"Bad Request","message":"Client Error","statusCode":400}` (on the first address
+  of `localhost`; Fastify's servers for the others send Node's empty one): the binary does
+  the same for raw UTF-8, and sends an empty body for the other bytes.
   Measured at `@nestjs/platform-express` 12.6.3 (engine, Node 26.15.0) and at 12.5.0 and
   12.7.2 in both modes; every release differs so, since the binary has had its HTTP
   layer. Browsers percent-encode these bytes before they send a request; `curl` sends

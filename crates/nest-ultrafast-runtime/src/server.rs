@@ -191,6 +191,24 @@ impl Adapter {
         }
     }
 
+    /// The answer to a request that Node's HTTP parser refuses: Node's own, which Express
+    /// leaves as it is (`Content-Length: 0` is hyper's), or Fastify's `clientErrorHandler`.
+    /// Fastify sets that on its main server only, not on those of `localhost`'s other
+    /// addresses.
+    fn client_error(&self, main: bool) -> crate::express::Outgoing {
+        let mut headers = vec![("connection".to_owned(), "close".to_owned())];
+        let mut body = Vec::new();
+        if main && matches!(self, Adapter::Fastify(_)) {
+            headers.push(("content-type".to_owned(), "application/json".to_owned()));
+            body = br#"{"error":"Bad Request","message":"Client Error","statusCode":400}"#.to_vec();
+        }
+        crate::express::Outgoing {
+            status: 400,
+            headers,
+            body,
+        }
+    }
+
     /// Express writes header names as they are set (`Content-Type`), Fastify lower-cased.
     fn title_case(&self) -> bool {
         matches!(self, Adapter::Express { .. })
@@ -215,7 +233,7 @@ async fn accept_loop(
     let received = loop {
         tokio::select! {
             accepted = accept(&listeners) => {
-                let (stream, peer) = accepted?;
+                let (stream, peer, main) = accepted?;
                 // `req.socket.remoteAddress`: Node writes an IPv4-mapped peer of a
                 // dual-stack socket as `::ffff:a.b.c.d`, as Rust does.
                 let remote = peer.ip().to_string();
@@ -230,7 +248,7 @@ async fn accept_loop(
                         let armed = Arc::clone(&armed);
                         let remote = remote.clone();
                         async move {
-                            Ok::<_, Infallible>(respond(&adapter, request, &armed, remote).await)
+                            Ok::<_, Infallible>(respond(&adapter, request, &armed, remote, main).await)
                         }
                     });
                     // A broken connection only ends that connection, as in Node.
@@ -298,12 +316,12 @@ async fn bind(app: &App, port: u16, host: Option<&str>) -> io::Result<Vec<TcpLis
     Ok(vec![listener])
 }
 
-/// The next connection of any listener.
-async fn accept(listeners: &[TcpListener]) -> io::Result<(TcpStream, SocketAddr)> {
+/// The next connection of any listener, and whether it is the first listener's.
+async fn accept(listeners: &[TcpListener]) -> io::Result<(TcpStream, SocketAddr, bool)> {
     std::future::poll_fn(|cx| {
-        for listener in listeners {
+        for (index, listener) in listeners.iter().enumerate() {
             if let Poll::Ready(accepted) = listener.poll_accept(cx) {
-                return Poll::Ready(accepted);
+                return Poll::Ready(accepted.map(|(stream, peer)| (stream, peer, index == 0)));
             }
         }
         Poll::Pending
@@ -328,8 +346,17 @@ async fn respond(
     request: Request<Incoming>,
     armed: &AtomicBool,
     remote: String,
+    main: bool,
 ) -> Response<Body> {
     let (parts, incoming) = request.into_parts();
+    // hyper takes raw UTF-8 in a target, Node's parser no byte above 0x7F.
+    if parts
+        .uri
+        .path_and_query()
+        .is_some_and(|target| !target.as_str().is_ascii())
+    {
+        return response(adapter.client_error(main), armed);
+    }
     let mut head = request_head(&parts);
     head.remote_address = Some(remote);
     // The body parsers read the whole body; a body that breaks off is treated as empty.
