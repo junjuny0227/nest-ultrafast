@@ -42,10 +42,20 @@ export function isAdapterValue(checker, node) {
 }
 
 /** Whether `type`, or a part of a union, is an HTTP adapter of Nest or a class that extends one. */
-function isAdapterType(checker, type) {
-  if (type.isUnion()) return type.types.some((part) => isAdapterType(checker, part));
-  if (['ExpressAdapter', 'FastifyAdapter', 'AbstractHttpAdapter'].includes(type.symbol?.name)) return true;
-  return Boolean(type.isClassOrInterface() && checker.getBaseTypes(type).some((base) => isAdapterType(checker, base)));
+function isAdapterType(checker, type, names = ['ExpressAdapter', 'FastifyAdapter', 'AbstractHttpAdapter']) {
+  if (type.isUnion()) return type.types.some((part) => isAdapterType(checker, part, names));
+  if (names.includes(type.symbol?.name)) return true;
+  const bases = type.isClassOrInterface() ? checker.getBaseTypes(type) : [];
+  return bases.some((base) => isAdapterType(checker, base, names));
+}
+
+/**
+ * The framework an adapter value runs on by its type, however it was made: `'express'`
+ * (also one that may be either), `'fastify'`, or null for another one.
+ */
+export function adapterKind(checker, node) {
+  const type = checker.getTypeAtLocation(node);
+  return isAdapterType(checker, type, ['ExpressAdapter']) ? 'express' : isAdapterType(checker, type, ['FastifyAdapter']) ? 'fastify' : null;
 }
 
 /** An adapter chosen when the application starts: `flag ? new ExpressAdapter() : new FastifyAdapter()`, `x ?? new FastifyAdapter()`. */
@@ -86,45 +96,261 @@ const EXPRESS_ONLY = new Map([
   ['cookie-parser', 'it works on Express\'s request and response'],
   ['helmet', 'it works on Express\'s request and response'],
   ['fastify', 'code that calls Fastify itself is not translated'],
+  // Of use only with the packages above.
+  ['multer', 'its storages are for the upload interceptors of @nestjs/platform-express'],
+  ['passport', 'its strategies run on Express\'s request and response'],
+  ['passport-jwt', 'its strategies run on Express\'s request and response'],
+  ['passport-local', 'its strategies run on Express\'s request and response'],
+  ['hbs', 'it renders the views of Express (`app.setViewEngine()` takes `handlebars` on Fastify)'],
 ]);
+
+/** Exports refused on Fastify, of packages that are supported there otherwise. */
+const EXPRESS_ONLY_EXPORTS = new Map([['@nestjs/swagger SwaggerModule', '`SwaggerModule` of @nestjs/swagger is not supported on Fastify yet: its pages are reproduced as Express serves them']]);
 
 /**
  * Finds out whether the application runs on Fastify, before anything of it is read, and
- * refuses the imports whose support is Express's. An import of types only is none.
+ * refuses what its files take from a package whose support is Express's. This is the one
+ * place that decides it, by the package a module reference resolves to and by the package
+ * that declares the symbol a name stands for, so the way the symbol takes through the
+ * application's files makes no difference:
+ *
+ * - `import`, `import x = require()`, `require()` and `import()` of the package itself are
+ *   refused where they name it;
+ * - what another file hands on (`export { X } from`, `export *`, `import *` of such a file)
+ *   is refused where the application uses it; a re-export nothing uses changes nothing.
+ *
+ * Types are no use: they are gone when Node runs the file.
  */
 export function readAdapter(project, bag) {
-  const { program, checker } = project;
-  const loads = (project.loads ??= new LoadOrder(project));
-  const files = program.getSourceFiles().filter((file) => !file.isDeclarationFile && !file.fileName.split(path.sep).join('/').includes('/node_modules/') && loads.bodyStart.has(file));
+  const { checker } = project;
+  const files = reachedFiles(project);
   const creates = (node) =>
     (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'create' &&
-      node.arguments.length > 1 && isFastifyAdapter(checker, node.arguments[1]) &&
+      node.arguments.length > 1 && adapterKind(checker, node.arguments[1]) === 'fastify' &&
       packageExport(checker, unwrap(node.expression.expression), ['@nestjs/core'])?.name === 'NestFactory') ||
     Boolean(ts.forEachChild(node, creates));
   active = files.some(creates);
   if (!active) return;
+  const direct = new Set();
+  const names = files.map((file) => namesOf(checker, file));
+  files.forEach((file, i) => checkReferences(project, file, names[i], direct, bag));
+  names.forEach((used) => checkNames(checker, used, direct, bag));
+}
+
+/** The package a file of `node_modules` belongs to, as `EXPRESS_ONLY` names it, or null. */
+function packageOfFile(fileName) {
+  const match = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)\/(.*)$/.exec(fileName.split('\\').join('/'));
+  if (!match) return null;
+  const [, name, rest] = match;
+  if (name === '@types/express-serve-static-core') return 'express';
+  if (name.startsWith('@types/')) return name.slice('@types/'.length).replace(/^(.+)__/, '@$1/');
+  return name === SPECIFIER && rest.startsWith('multipart') ? `${SPECIFIER}/multipart` : name;
+}
+
+/** The module reference `node` is, by its string: `{ specifier, node, kind }`, or null. */
+function moduleReference(checker, node) {
+  const text = (specifier) => (specifier && ts.isStringLiteralLike(specifier) ? specifier : null);
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return text(node.moduleSpecifier) && { specifier: node.moduleSpecifier, kind: ts.isImportDeclaration(node) ? 'import' : 'export' };
+  if (ts.isImportEqualsDeclaration(node)) return ts.isExternalModuleReference(node.moduleReference) && text(node.moduleReference.expression) ? { specifier: node.moduleReference.expression, kind: 'equals' } : null;
+  if (!ts.isCallExpression(node) || !text(node.arguments[0])) return null;
+  if (node.expression.kind === ts.SyntaxKind.ImportKeyword) return { specifier: node.arguments[0], kind: 'dynamic' };
+  const callee = unwrap(node.expression);
+  const ambient = ts.isIdentifier(callee) && callee.text === 'require' && (resolveSymbol(checker, callee)?.declarations ?? []).every((d) => d.getSourceFile().isDeclarationFile);
+  return ambient ? { specifier: node.arguments[0], kind: 'require' } : null;
+}
+
+/** The source file `specifier` names (a package's declarations, or a file of the application), or null. */
+function resolvedFile({ program, checker }, specifier) {
+  const known = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
+  if (known) return known;
+  const from = specifier.getSourceFile();
+  const mode = ts.getModeForUsageLocation?.(from, specifier, program.getCompilerOptions());
+  const { resolvedModule } = ts.resolveModuleName(specifier.text, from.fileName, program.getCompilerOptions(), ts.sys, undefined, undefined, mode);
+  return (resolvedModule && program.getSourceFile(resolvedModule.resolvedFileName)) ?? null;
+}
+
+const isAppFile = (file) => !file.isDeclarationFile && !file.fileName.split(path.sep).join('/').includes('/node_modules/');
+
+/** The application's files Node loads, also through `import x = require()`, `require()` and `import()`. */
+function reachedFiles(project) {
+  const { program, checker } = project;
+  const loads = (project.loads ??= new LoadOrder(project));
+  const files = program.getSourceFiles().filter((file) => isAppFile(file) && loads.bodyStart.has(file));
+  const seen = new Set(files);
   for (const file of files) {
-    for (const statement of file.statements) {
-      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-      const specifier = statement.moduleSpecifier.text;
-      const clause = statement.importClause;
-      const names = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : [];
-      if (specifier === '@nestjs/swagger') {
-        const setup = names.find((name) => (name.propertyName ?? name.name).text === 'SwaggerModule');
-        if (setup) bag.at(setup, Code.PACKAGE, '`SwaggerModule` of @nestjs/swagger is not supported on Fastify yet: its pages are reproduced as Express serves them', { help: FASTIFY_HELP });
-        continue;
+    const visit = (node) => {
+      const reference = moduleReference(checker, node);
+      const target = reference && !['import', 'export'].includes(reference.kind) && resolvedFile(project, reference.specifier);
+      // `files` grows while it is walked: what the new file imports is reached too.
+      const add = (next) => {
+        if (!next || seen.has(next) || !isAppFile(next)) return;
+        seen.add(next);
+        files.push(next);
+        loads.dependencies(next).forEach(add);
+      };
+      add(target);
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  return files;
+}
+
+const refuseAt = (bag, node, message) => bag.at(node, Code.PACKAGE, message, { help: FASTIFY_HELP });
+
+/**
+ * Why the value `symbol`, written `text`, is refused, or null. A property (`request.query`)
+ * is no export, except where an import or export names it (`json` of body-parser, whose
+ * `export =` is a value with that member).
+ */
+function symbolProblem(checker, symbol, text) {
+  const named = Boolean(symbol && symbol.flags & ts.SymbolFlags.Alias);
+  if (named) symbol = checker.getAliasedSymbol(symbol);
+  const kinds = named ? ts.SymbolFlags.Value : ts.SymbolFlags.Class | ts.SymbolFlags.Function | ts.SymbolFlags.Variable | ts.SymbolFlags.Enum;
+  // A package as a whole (`export * as t from`) is refused at the member taken from it.
+  if (!symbol || !(symbol.flags & kinds) || symbol.declarations?.some(ts.isSourceFile)) return null;
+  for (const declaration of symbol.declarations ?? []) {
+    const pkg = packageOfFile(declaration.getSourceFile().fileName);
+    const why = pkg && EXPRESS_ONLY.get(pkg);
+    // Nest's packages have named exports only; elsewhere a default's own name says little (`e` of express).
+    if (why) return `\`${pkg.startsWith('@nestjs/') ? symbol.name : text}\` of ${pkg} is not supported in an application on Fastify: ${why}`;
+    const message = EXPRESS_ONLY_EXPORTS.get(`${pkg} ${symbol.name}`);
+    if (message) return message;
+  }
+  return null;
+}
+
+/**
+ * Refuses a file's own references to the Express-only packages. `direct` collects the
+ * bindings and `import()` calls refused so: what they give is not reported again.
+ */
+function checkReferences(project, file, names, direct, bag) {
+  const { checker } = project;
+  const check = ({ specifier, kind }, node) => {
+    // A re-export runs nothing: its name is refused where it is used.
+    if (kind === 'export') return;
+    const target = resolvedFile(project, specifier);
+    const pkg = (target && packageOfFile(target.fileName)) ?? specifier.text;
+    const why = EXPRESS_ONLY.get(pkg);
+    const clause = kind === 'import' ? node.importClause : null;
+    if (!why && kind === 'import' && clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+      for (const element of clause.isTypeOnly ? [] : clause.namedBindings.elements) {
+        const message = EXPRESS_ONLY_EXPORTS.get(`${pkg} ${(element.propertyName ?? element.name).text}`);
+        if (!message || element.isTypeOnly) continue;
+        refuseAt(bag, element, message);
+        direct.add(checker.getSymbolAtLocation(element.name));
       }
-      const why = EXPRESS_ONLY.get(specifier);
-      if (!why || (clause && importsTypesOnly(checker, clause, names))) continue;
-      bag.at(statement.moduleSpecifier, Code.PACKAGE, `\`${specifier}\` is not supported in an application on Fastify: ${why}`, { help: FASTIFY_HELP });
     }
+    if (!why && kind === 'require') {
+      // Its value is untyped: what the file exports is not followed any further.
+      const module = target && checker.getSymbolAtLocation(target);
+      const problem = module && checker.getExportsOfModule(module).map((symbol) => symbolProblem(checker, symbol, symbol.name)).find(Boolean);
+      if (problem) refuseAt(bag, specifier, problem);
+    }
+    if (!why) return;
+    const bound = kind === 'import' ? boundNames(clause) : kind === 'equals' ? [node.name] : [];
+    if (bound.length > 0 && (clause?.isTypeOnly || node.isTypeOnly || bound.every((name) => isTypeOnlyName(checker, name, names)))) return;
+    for (const name of bound) direct.add(checker.getSymbolAtLocation(name));
+    if (kind === 'dynamic') direct.add(node);
+    refuseAt(bag, specifier, `\`${pkg}\` is not supported in an application on Fastify: ${why}`);
+  };
+  const visit = (node) => {
+    const reference = moduleReference(checker, node);
+    if (reference) check(reference, node);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+}
+
+/** What an import or export stands for in the file it names, or null (TypeScript's own aliases have no declaration). */
+function nextAlias(checker, symbol) {
+  const named = symbol.flags & ts.SymbolFlags.Alias && symbol.declarations?.some((d) => ts.isImportSpecifier(d) || ts.isExportSpecifier(d) || ts.isImportClause(d) || ts.isNamespaceImport(d) || ts.isNamespaceExport(d) || ts.isImportEqualsDeclaration(d) || ts.isExportAssignment(d));
+  return named ? checker.getImmediateAliasedSymbol(symbol) : null;
+}
+
+/** Refuses what one file uses of the Express-only packages through other files, each export at its first use. */
+function checkNames(checker, names, direct, bag) {
+  const reported = new Set();
+  /** Whether a name comes from an import that is refused itself, in this file or on its way here. */
+  const isDirect = (symbol) => {
+    for (const seen = new Set(); symbol && !seen.has(symbol); symbol = nextAlias(checker, symbol)) {
+      if (direct.has(symbol)) return true;
+      seen.add(symbol);
+    }
+    return false;
+  };
+  for (const { node, at, symbol, root } of names.values) {
+    if (direct.has(root) || isDirect(symbol)) continue;
+    const problem = symbolProblem(checker, symbol, node.text);
+    // `e.json` of a re-exported `e`: `e` says it.
+    if (!problem || reported.has(problem) || reported.has(at.getStart())) continue;
+    reported.add(problem).add(at.getStart());
+    refuseAt(bag, at, problem);
   }
 }
 
-function importsTypesOnly(checker, clause, names) {
-  if (clause.isTypeOnly) return true;
-  if (clause.name || names.length === 0) return false;
-  return names.every((name) => name.isTypeOnly || !((resolveSymbol(checker, name.name)?.flags ?? ts.SymbolFlags.Value) & ts.SymbolFlags.Value));
+/** The names an import declaration binds. */
+function boundNames(clause) {
+  if (!clause) return [];
+  const { namedBindings } = clause;
+  return [
+    ...(clause.name ? [clause.name] : []),
+    ...(!namedBindings ? [] : ts.isNamespaceImport(namedBindings) ? [namedBindings.name] : namedBindings.elements.map((element) => element.name)),
+  ];
+}
+
+/** Whether an imported name is a type, or stands only for types in the file (`express.Request`). */
+function isTypeOnlyName(checker, name, names) {
+  if (name.parent.isTypeOnly || !((resolveSymbol(checker, name)?.flags ?? ts.SymbolFlags.Value) & ts.SymbolFlags.Value)) return true;
+  const symbol = checker.getSymbolAtLocation(name);
+  return names.types.has(symbol) && !names.values.some((use) => use.root === symbol);
+}
+
+/**
+ * The names a file uses: `values`, those in code Node runs (`{ node, at, symbol, root }`:
+ * where to report it, what it stands for, and the binding or `import()` call a member is
+ * read from), and `types`, the bindings named in types.
+ */
+function namesOf(checker, file) {
+  const values = [];
+  const types = new Set();
+  const rootOf = (node) => {
+    let base = node;
+    while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base) || ts.isAwaitExpression(base) || base !== unwrap(base)) base = base === unwrap(base) ? base.expression : unwrap(base);
+    return ts.isCallExpression(base) && base.expression.kind === ts.SyntaxKind.ImportKeyword ? base : checker.getSymbolAtLocation(base);
+  };
+  const visitType = (node) => {
+    if (ts.isIdentifier(node)) types.add(checker.getSymbolAtLocation(node));
+    ts.forEachChild(node, visitType);
+  };
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isImportEqualsDeclaration(node)) return;
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || (ts.isHeritageClause(node) && node.token === ts.SyntaxKind.ImplementsKeyword)) return visitType(node);
+    // The base of `class A extends B<T>` runs, its type arguments do not.
+    if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return visitType(node);
+    if (ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return;
+    if (ts.isIdentifier(node)) {
+      const { parent } = node;
+      const member = ts.isPropertyAccessExpression(parent) && parent.name === node;
+      let symbol = ts.isShorthandPropertyAssignment(parent) && parent.name === node ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(node);
+      let root = member ? rootOf(parent) : symbol;
+      // `const { X } = await import('./lib')`: the member of the value the pattern takes apart.
+      if (ts.isBindingElement(parent) && (parent.propertyName ?? parent.name) === node && ts.isObjectBindingPattern(parent.parent)) {
+        symbol = checker.getTypeAtLocation(parent.parent).getProperty(node.text) ?? symbol;
+        const { initializer } = parent.parent.parent;
+        if (initializer) root = rootOf(initializer);
+      }
+      values.push({ node, at: member ? parent : node, symbol, root });
+      return;
+    }
+    // `lib['X']`
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+      values.push({ node: node.argumentExpression, at: node, symbol: checker.getSymbolAtLocation(node.argumentExpression), root: rootOf(node) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return { values, types };
 }
 
 /**

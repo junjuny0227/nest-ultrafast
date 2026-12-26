@@ -366,6 +366,241 @@ fn decorators_and_paths_are_refused() {
     }
 }
 
+/// Express's support does not come in by another way than an import of the package: every
+/// form a symbol can take through the application's files, each with where the application
+/// uses it. `src/lib.ts` and `src/two.ts` are files of the application.
+#[test]
+fn express_only_packages_are_refused_by_any_import() {
+    const LIMITS: &str = "ThrottlerModule.forRoot([{ ttl: 1000, limit: 2 }])";
+    const FROM: &str = "export { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';";
+    const STAR: &str = "export * from '@nestjs/throttler';";
+    const WHY: &str = "is not supported in an application on Fastify: its guard is reproduced on Express's request and response";
+    let package = format!("NU0010 `@nestjs/throttler` {WHY}");
+    let module = format!("NU0010 `ThrottlerModule` of @nestjs/throttler {WHY}");
+    let guard = format!("NU0010 `ThrottlerGuard` of @nestjs/throttler {WHY}");
+    let hbs = "NU0010 `hbs` is not supported in an application on Fastify: it renders the views of Express (`app.setViewEngine()` takes `handlebars` on Fastify)".to_owned();
+    let imports =
+        |list: &str| format!("@Module({{ imports: [{list}] }})\nexport class Limits {{}}");
+    let main = main_ts("new FastifyAdapter()", "await app.listen(4000);");
+    let route = "  @Get()\n  a() {\n    return 'x';\n  }";
+    for (name, code, lib, two, expected) in [
+        ("from", format!("import {{ ThrottlerModule }} from './lib';\n{}", imports(LIMITS)), FROM, "", vec![(&module, "src/app.module.ts:3:21")]),
+        ("star", format!("import {{ ThrottlerModule }} from './lib';\n{}", imports(LIMITS)), "export * from './two';", STAR, vec![(&module, "src/app.module.ts:3:21")]),
+        (
+            "renamed",
+            format!("import {{ Limited as L }} from './lib';\n{}", imports("L.forRoot([])")),
+            "export { ThrottlerModule as Limited } from '@nestjs/throttler';",
+            "",
+            vec![(&module, "src/app.module.ts:3:21")],
+        ),
+        (
+            "namespace",
+            format!("import * as lib from './lib';\n{}", imports(&format!("lib.{LIMITS}"))),
+            FROM,
+            "",
+            vec![(&module, "src/app.module.ts:3:21")],
+        ),
+        (
+            "star-as",
+            format!("import {{ t }} from './lib';\n{}", imports(&format!("t.{LIMITS}"))),
+            "export * as t from '@nestjs/throttler';",
+            "",
+            vec![(&module, "src/app.module.ts:3:21")],
+        ),
+        // A base class, a decorator and an element of the file's namespace.
+        ("base", "import { ThrottlerGuard } from './lib';\nexport class G extends ThrottlerGuard {}".to_owned(), STAR, "", vec![(&guard, "src/app.module.ts:3:24")]),
+        ("element", "import * as lib from './lib';\nexport const g = lib['ThrottlerGuard'];".to_owned(), STAR, "", vec![(&guard, "src/app.module.ts:3:18")]),
+        // Where a file of the application imports the package, only there.
+        ("import-export", format!("import {{ ThrottlerModule }} from './lib';\n{}", imports(LIMITS)), "import { ThrottlerModule } from '@nestjs/throttler';\nexport { ThrottlerModule };", "", vec![(&package, "src/lib.ts:1:33")]),
+        // A helper in a file of its own: the use is in the helper.
+        (
+            "helper",
+            "import { guard } from './lib';\nexport const g = guard;".to_owned(),
+            "import { ThrottlerGuard } from './two';\nexport const guard = () => ThrottlerGuard;",
+            FROM,
+            vec![(&guard, "src/lib.ts:2:28")],
+        ),
+        ("equals", "import t = require('@nestjs/throttler');\nexport const g = t.ThrottlerGuard;".to_owned(), "", "", vec![(&package, "src/app.module.ts:2:20")]),
+        ("equals-lib", "import lib = require('./lib');\nexport const g = lib.ThrottlerGuard;".to_owned(), FROM, "", vec![(&guard, "src/app.module.ts:3:18")]),
+        // A file only `import x = require()` loads is read too.
+        ("equals-lib-import", "import lib = require('./lib');\nexport const g = lib.g;".to_owned(), "import { ThrottlerGuard } from '@nestjs/throttler';\nexport const g = ThrottlerGuard;", "", vec![(&package, "src/lib.ts:1:32")]),
+        ("dynamic", "export async function f() {\n  const { ThrottlerGuard } = await import('@nestjs/throttler');\n  return ThrottlerGuard;\n}".to_owned(), "", "", vec![(&package, "src/app.module.ts:3:43")]),
+        ("dynamic-lib", "export async function f() {\n  const { ThrottlerGuard: G } = await import('./lib.js');\n  return G;\n}".to_owned(), STAR, "", vec![(&guard, "src/app.module.ts:3:11")]),
+        ("dynamic-member", "export async function f() {\n  return (await import('./lib.js')).ThrottlerGuard;\n}".to_owned(), STAR, "", vec![(&guard, "src/app.module.ts:3:10")]),
+        ("require", "export function f() {\n  return require('@nestjs/throttler');\n}".to_owned(), "", "", vec![(&package, "src/app.module.ts:3:18")]),
+        ("require-lib", "export function f() {\n  return require('./lib');\n}".to_owned(), "export { ThrottlerGuard } from '@nestjs/throttler';", "", vec![(&guard, "src/app.module.ts:3:18")]),
+        // The package by a path of its own.
+        ("subpath", "import { ThrottlerGuard } from '@nestjs/throttler/dist/throttler.guard';\nexport const g = ThrottlerGuard;".to_owned(), "", "", vec![(&package, "src/app.module.ts:2:32")]),
+        // A package without types of its own.
+        (
+            "untyped",
+            "import { h } from './lib';\nexport const g = h;".to_owned(),
+            "// @ts-ignore\nimport hbs from 'hbs';\nexport const h = hbs;",
+            "",
+            vec![(&hbs, "src/lib.ts:2:17")],
+        ),
+        // Types, and a re-export nothing uses, are none.
+        (
+            "types",
+            "import { ThrottlerModuleOptions, ThrottlerGuard, ThrottlerStorage, helper } from './lib';\nimport type { AuthGuard } from '@nestjs/passport';\nimport { Request } from 'express';\nimport * as express from 'express';\nimport e = require('express');\nexport type T = [ThrottlerModuleOptions, ThrottlerGuard, typeof ThrottlerGuard, typeof AuthGuard, Request, express.Response, e.Request];\nexport abstract class S implements ThrottlerStorage {\n  increment!: ThrottlerStorage['increment'];\n}\nexport const h = helper;".to_owned(),
+            "export * from '@nestjs/throttler';\nexport type { ThrottlerOptions } from '@nestjs/throttler';\nexport const helper = 1;",
+            "",
+            vec![],
+        ),
+    ] {
+        let app = scratch(&format!("import-{name}"));
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        for (file, text) in [("src/lib.ts", lib), ("src/two.ts", two)] {
+            if !text.is_empty() {
+                std::fs::write(app.join(file), text).unwrap();
+            }
+        }
+        let expected: Vec<(String, String)> = expected
+            .into_iter()
+            .map(|(message, at)| (message.clone(), at.to_owned()))
+            .collect();
+        assert_eq!(check(&app, &main, &module_ts("Get", &code, route)), expected, "{name}");
+    }
+}
+
+/// The other packages and `SwaggerModule`, through `export *` of a file of the application.
+#[test]
+fn every_express_only_package_is_refused_through_another_file() {
+    let main = main_ts("new FastifyAdapter()", "await app.listen(4000);");
+    let route = "  @Get()\n  a() {\n    return 'x';\n  }";
+    for (export, name, message) in [
+        (
+            "export * from '@nestjs/serve-static';",
+            "ServeStaticModule",
+            "`ServeStaticModule` of @nestjs/serve-static is not supported in an application on Fastify: its static files are reproduced as Express serves them",
+        ),
+        (
+            "export * from '@nestjs/passport';",
+            "PassportStrategy",
+            "`PassportStrategy` of @nestjs/passport is not supported in an application on Fastify: its guards are reproduced on Express's request and response",
+        ),
+        (
+            "export * from '@nestjs/platform-express';",
+            "FileInterceptor",
+            "`FileInterceptor` of @nestjs/platform-express is not supported in an application on Fastify: it is the Express adapter",
+        ),
+        (
+            "export * from '@nestjs/cache-manager';",
+            "CacheInterceptor",
+            "`CacheInterceptor` of @nestjs/cache-manager is not supported in an application on Fastify: its interceptor is reproduced on Express's request and response",
+        ),
+        (
+            "export * from '@nestjs/observe';",
+            "createObserveModule",
+            "`createObserveModule` of @nestjs/observe is not supported in an application on Fastify: its request lines are reproduced for Express",
+        ),
+        (
+            "export * from '@nestjs/platform-fastify/multipart';",
+            "FileInterceptor",
+            "`FileInterceptor` of @nestjs/platform-fastify/multipart is not supported in an application on Fastify: file uploads on Fastify are not reproduced",
+        ),
+        (
+            "export { json } from 'express';",
+            "json",
+            "`json` of express is not supported in an application on Fastify: its functions work on Express's request and response",
+        ),
+        (
+            "export { json } from 'body-parser';",
+            "json",
+            "`json` of body-parser is not supported in an application on Fastify: its parsers work on Express's request and response",
+        ),
+        (
+            "export { default as cookies } from 'cookie-parser';",
+            "cookies",
+            "`cookies` of cookie-parser is not supported in an application on Fastify: it works on Express's request and response",
+        ),
+        (
+            "export { default as helmet } from 'helmet';",
+            "helmet",
+            "`helmet` of helmet is not supported in an application on Fastify: it works on Express's request and response",
+        ),
+        (
+            "export { memoryStorage } from 'multer';",
+            "memoryStorage",
+            "`memoryStorage` of multer is not supported in an application on Fastify: its storages are for the upload interceptors of @nestjs/platform-express",
+        ),
+        (
+            "export { ExtractJwt } from 'passport-jwt';",
+            "ExtractJwt",
+            "`ExtractJwt` of passport-jwt is not supported in an application on Fastify: its strategies run on Express's request and response",
+        ),
+        (
+            "export { Strategy } from 'passport-local';",
+            "Strategy",
+            "`Strategy` of passport-local is not supported in an application on Fastify: its strategies run on Express's request and response",
+        ),
+        (
+            "export { fastify } from 'fastify';",
+            "fastify",
+            "`fastify` of fastify is not supported in an application on Fastify: code that calls Fastify itself is not translated",
+        ),
+        (
+            "export * from '@nestjs/swagger';",
+            "SwaggerModule",
+            "`SwaggerModule` of @nestjs/swagger is not supported on Fastify yet: its pages are reproduced as Express serves them",
+        ),
+    ] {
+        let app = scratch("through");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(app.join("src/lib.ts"), export).unwrap();
+        let code = format!("import {{ {name} }} from './lib';\nexport const used = {name};");
+        assert_eq!(
+            check(&app, &main, &module_ts("Get", &code, route)),
+            [(
+                format!("NU0010 {message}"),
+                "src/app.module.ts:3:21".to_owned()
+            )],
+            "{export}"
+        );
+    }
+    // The decorators of @nestjs/swagger are accepted, whatever file they come from.
+    let app = scratch("through");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(app.join("src/lib.ts"), "export * from '@nestjs/swagger';").unwrap();
+    let module = module_ts(
+        "Get",
+        "import { ApiOperation } from './lib';",
+        "  @ApiOperation({ summary: 'x' })\n  @Get()\n  a() {\n    return 'x';\n  }",
+    );
+    assert_eq!(check(&app, &main, &module), []);
+}
+
+/// An adapter the build cannot follow still says which framework the application runs on.
+#[test]
+fn an_adapter_in_a_const_is_fastify() {
+    refused(
+        "adapter-const",
+        &main_ts("adapter", "await app.listen(4000);").replace(
+            "const app",
+            "const adapter = new FastifyAdapter();\n  const app",
+        ),
+        &module_ts(
+            "Get",
+            "import { ThrottlerGuard } from '@nestjs/throttler';\nexport const used = ThrottlerGuard;",
+            "  @Get()\n  a() {\n    return 'x';\n  }",
+        ),
+        &[
+            (
+                "NU0010 `@nestjs/throttler` is not supported in an application on Fastify: its guard is reproduced on Express's request and response",
+                "src/app.module.ts:2:32",
+            ),
+            (
+                "NU0004 `new` is supported for classes of this application only",
+                "src/main.ts:6:19",
+            ),
+            (
+                "NU0006 an HTTP adapter other than `new ExpressAdapter()` or `new FastifyAdapter()` written here (`NestFactory.create(AppModule, adapter, options)`) is not supported",
+                "src/main.ts:7:21",
+            ),
+        ],
+    );
+}
+
 #[test]
 fn members_of_the_request_are_refused() {
     let main = main_ts("new FastifyAdapter()", "await app.listen(4000);");

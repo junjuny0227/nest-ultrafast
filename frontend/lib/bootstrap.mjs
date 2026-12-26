@@ -13,7 +13,7 @@ import ts from 'typescript';
 
 import { Code, DiagnosticBag } from './diagnostics.mjs';
 import { BOOT_REPORTED, Unsupported, awaitIn, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
-import { checkFastifyCall, checkFastifyHost, checkFastifyOptions, choosesAdapter, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
+import { adapterKind, checkFastifyCall, checkFastifyHost, checkFastifyOptions, choosesAdapter, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { FASTIFY_VIEW_HELP, readFastifyStatic, readFastifyViews } from './packages/fastify-plugins.mjs';
@@ -2770,7 +2770,8 @@ function bootRegistry(project, bag, state) {
         options = third;
         third = undefined;
       }
-      // An adapter the build does not know: the modules are read all the same.
+      // An adapter the build does not know: the modules are read all the same, when they
+      // run on Express or Fastify.
       let adapterProblem = null;
       if (options === second && second && choosesAdapter(checker, second)) {
         adapterProblem = refuse(second, 'the HTTP adapter of `NestFactory.create()` must be `new ExpressAdapter()` or `new FastifyAdapter()` written as the argument here, not chosen when the application starts: the binary is built for one adapter', OPTIONS_HELP);
@@ -2782,7 +2783,7 @@ function bootRegistry(project, bag, state) {
       }
       const rootModule = classDeclarationOf(checker, moduleArg);
       if (!rootModule || isFromPackage(rootModule)) throw adapterProblem ?? refuse(moduleArg, 'the root module must be a class declared in this application, known when the application is built');
-      state.rootModule = rootModule;
+      if (!adapterProblem || adapterKind(checker, second)) state.rootModule = rootModule;
       if (adapterProblem) throw adapterProblem;
       let corsNode = null;
       if (options) {
