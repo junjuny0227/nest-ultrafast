@@ -28,8 +28,8 @@ pub struct Request {
     body: Value,
     /// What Nest's `verify` kept as `req.rawBody` (`rawBody: true`).
     raw_body: Option<Vec<u8>>,
-    /// The body's bytes when no body parser read them: what multer reads.
-    payload: Option<bytes::Bytes>,
+    /// The body no body parser read, which multer may: `None` once one did.
+    unread: Option<Body>,
     /// What multer set (`req.body`, `req.file`, `req.files`), once it ran.
     uploaded: OnceLock<Uploaded>,
     params_object: OnceLock<Value>,
@@ -58,6 +58,9 @@ pub struct Request {
     /// On Fastify: `request.query`, a plain property the router set once.
     fastify_query: Option<Value>,
 }
+
+/// A body nobody read yet; `None` when the request has none.
+type Body = Option<crate::payload::Unread>;
 
 /// What multer set on the request.
 struct Uploaded {
@@ -130,7 +133,7 @@ impl Request {
             params,
             body,
             raw_body: None,
-            payload: None,
+            unread: None,
             uploaded: OnceLock::new(),
             params_object: OnceLock::new(),
             headers_object: OnceLock::new(),
@@ -213,15 +216,15 @@ impl Request {
         self
     }
 
-    /// The body's bytes, which no body parser read.
-    pub(crate) fn with_payload(mut self, payload: Option<bytes::Bytes>) -> Self {
-        self.payload = payload;
+    /// The body, which no body parser read (`None`: one did).
+    pub(crate) fn with_unread(mut self, unread: Option<Body>) -> Self {
+        self.unread = unread;
         self
     }
 
-    /// The body's bytes when no body parser read them.
-    pub fn payload(&self) -> Option<bytes::Bytes> {
-        self.payload.clone()
+    /// The body when no body parser read it.
+    pub(crate) fn unread(&self) -> Option<&Body> {
+        self.unread.as_ref()
     }
 
     /// multer's `req.body`, `req.file` and `req.files` (`None`: not set), also on the

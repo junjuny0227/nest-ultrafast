@@ -29,6 +29,7 @@ use crate::{
     js::{self, Value, promise::Settled},
     log,
     packages::{FsPath, serve_static},
+    payload::{Read, Wanted},
     realm,
     request::Request,
 };
@@ -132,13 +133,10 @@ impl Service {
         }
     }
 
-    /// Handles one request the way the Nest application on Fastify would: the router,
-    /// the content type parser, then the route, or Nest's not-found handler.
-    pub(crate) fn start(self: &Arc<Self>, request: &RequestHead, raw: &[u8]) -> Dispatched {
-        let request_log = log::start_request(request);
-        let _scope = log::scope(request_log.clone());
+    /// The router and what Fastify decides about the body from the head.
+    fn begin(&self, request: &RequestHead) -> Begun {
         if request.absolute.is_some() {
-            return Dispatched::Ready(reply_thrown(
+            return Begun::Answer(reply_thrown(
                 request,
                 &[],
                 &Thrown::unsupported(
@@ -152,7 +150,7 @@ impl Service {
             router::Found::None => None,
             router::Found::BadUrl => {
                 let message = format!("'{}' is not a valid url component", request.original_url);
-                return Dispatched::Ready(reply::framework_error(
+                return Begun::Answer(reply::framework_error(
                     request,
                     400,
                     "FST_ERR_BAD_URL",
@@ -161,7 +159,7 @@ impl Service {
             }
             router::Found::ParamTooLong(path) => {
                 let message = format!("'{path}' is exceeding the max param length");
-                return Dispatched::Ready(reply::framework_error(
+                return Begun::Answer(reply::framework_error(
                     request,
                     414,
                     "FST_ERR_MAX_PARAM_LENGTH",
@@ -173,7 +171,7 @@ impl Service {
             .as_ref()
             .and_then(|found| self.mounts.get(found.index.checked_sub(self.routes.len())?));
         if let Some(mount) = mount {
-            return Dispatched::Ready(match mount.answer(request) {
+            return Begun::Answer(match mount.answer(request) {
                 files::Served::Reply(outgoing) => outgoing,
                 files::Served::NotFound => not_found(request),
                 files::Served::Error(thrown, headers) => reply_thrown(request, &headers, &thrown),
@@ -182,17 +180,21 @@ impl Service {
                 }
             });
         }
-        let body = match body::read(request, raw, found.is_none(), self.options) {
-            Ok(body) => body,
-            Err(body::Refused { thrown, close }) => {
-                let headers = if close {
-                    vec![("connection".to_owned(), "close".to_owned())]
-                } else {
-                    Vec::new()
-                };
-                return Dispatched::Ready(reply_thrown(request, &headers, &thrown));
-            }
-        };
+        match body::check(request, found.is_none(), self.options) {
+            Ok(None) => Begun::Handle(found, Value::Undefined),
+            Ok(Some(parser)) => Begun::Read(found, parser),
+            Err(refused) => Begun::Answer(refuse_body(request, &refused)),
+        }
+    }
+
+    /// The route, or Nest's not-found handler.
+    fn handle(
+        self: &Arc<Self>,
+        request: &RequestHead,
+        request_log: Option<Arc<dyn log::RequestLog>>,
+        found: Option<router::Matched>,
+        body: Value,
+    ) -> Dispatched {
         // `requireNonEmptyParams()`: find-my-way matches an empty segment for a
         // parameter, which Nest hands to the not-found handler, after the body was read.
         let found = found.filter(|found| found.params.iter().all(|(_, value)| !value.is_empty()));
@@ -273,6 +275,78 @@ impl Service {
             ))),
         }
     }
+}
+
+/// What a request's head leads to.
+enum Begun {
+    Answer(Outgoing),
+    /// The route found, and `request.body`.
+    Handle(Option<router::Matched>, Value),
+    /// The route found, and the content type parser that wants the body.
+    Read(Option<router::Matched>, body::Kind),
+}
+
+/// One request on its way through the application, the way Nest on Fastify handles it:
+/// the router, the content type parser (where it stops for the body), then the route or
+/// Nest's not-found handler.
+pub(crate) struct Exchange<'a> {
+    service: &'a Arc<Service>,
+    request: &'a RequestHead,
+    request_log: Option<Arc<dyn log::RequestLog>>,
+    waiting: Option<(Option<router::Matched>, body::Kind)>,
+}
+
+impl<'a> Exchange<'a> {
+    pub(crate) fn new(service: &'a Arc<Service>, request: &'a RequestHead) -> Exchange<'a> {
+        Exchange {
+            service,
+            request,
+            request_log: log::start_request(request),
+            waiting: None,
+        }
+    }
+
+    /// Runs up to the reply, or to the parser that wants the body; `read` is what it gets.
+    pub(crate) fn run(&mut self, read: Option<Read>) -> Result<Dispatched, Wanted> {
+        let _scope = log::scope(self.request_log.clone());
+        let begun = match (self.waiting.take(), read) {
+            (Some((found, parser)), Some(read)) => {
+                let body = match read {
+                    Read::Whole(raw) => body::parse(parser, &raw),
+                    Read::TooLarge => Err(body::too_large()),
+                };
+                match body {
+                    Ok(body) => Begun::Handle(found, body),
+                    Err(refused) => Begun::Answer(refuse_body(self.request, &refused)),
+                }
+            }
+            _ => self.service.begin(self.request),
+        };
+        match begun {
+            Begun::Answer(outgoing) => Ok(Dispatched::Ready(outgoing)),
+            Begun::Handle(found, body) => {
+                let request_log = self.request_log.clone();
+                Ok(self.service.handle(self.request, request_log, found, body))
+            }
+            Begun::Read(found, parser) => {
+                self.waiting = Some((found, parser));
+                Err(Wanted {
+                    limit: body::LIMIT as f64,
+                    to_the_end: false,
+                })
+            }
+        }
+    }
+}
+
+/// The reply to a body a parser refuses.
+fn refuse_body(request: &RequestHead, refused: &body::Refused) -> Outgoing {
+    let headers = if refused.close {
+        vec![("connection".to_owned(), "close".to_owned())]
+    } else {
+        Vec::new()
+    };
+    reply_thrown(request, &headers, &refused.thrown)
 }
 
 /// Nest's not-found handler.

@@ -157,6 +157,24 @@ impl ContentType {
 
 /// Parses a body for `Busboy({ headers: { 'content-type': content_type }, ...cfg })`.
 pub fn parse(content_type: &JsString, body: &[u8], config: &Config) -> Result<Parsed, Refused> {
+    let (mut search, machine) = write(content_type, body, config)?;
+    Ok(machine.end(&mut search))
+}
+
+/// What busboy emitted once `start` is written, when more of the body may come.
+pub fn parse_start(
+    content_type: &JsString,
+    start: &[u8],
+    config: &Config,
+) -> Result<Vec<Event>, Refused> {
+    write(content_type, start, config).map(|(_, machine)| machine.events)
+}
+
+fn write(
+    content_type: &JsString,
+    body: &[u8],
+    config: &Config,
+) -> Result<(Search, Machine), Refused> {
     let con_type = parse_content_type(content_type.units()).ok_or(Refused::Malformed)?;
     if !(con_type.kind == units("multipart") && con_type.subtype == units("form-data")) {
         // busboy's other type, `application/x-www-form-urlencoded`, never reaches here:
@@ -176,7 +194,7 @@ pub fn parse(content_type: &JsString, body: &[u8], config: &Config) -> Result<Pa
     if !machine.ignore {
         search.push(body, &mut machine);
     }
-    Ok(machine.end(&mut search))
+    Ok((search, machine))
 }
 
 fn units(text: &str) -> Vec<u16> {

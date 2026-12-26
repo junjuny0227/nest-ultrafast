@@ -26,12 +26,15 @@ pub mod busboy;
 pub mod fields;
 pub mod parse_file;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use bytes::Bytes;
 
 use crate::{
     Thrown, Value,
     di::{Injected, Instance},
-    js::{self, JsString, Object},
+    js::{self, JsString, Object, promise::Promise},
+    payload::{Broken, Payload},
     pipeline,
     request::Request,
 };
@@ -652,12 +655,37 @@ pub fn run(
         return Outcome::Skipped;
     }
     let content_type = content_type.expect("a multipart request has a type");
-    let parsed = match busboy::parse(content_type, payload, &options.busboy()) {
-        Ok(parsed) => parsed,
-        Err(refused) => {
-            return Outcome::Failed(transform(Failure::Busboy(refused.message(content_type))));
-        }
-    };
+    match busboy::parse(content_type, payload, &options.busboy()) {
+        Ok(parsed) => handle(&parsed.events, Some(&parsed), options, accept, release)
+            .expect("a whole body has an outcome"),
+        Err(refused) => Outcome::Failed(transform(Failure::Busboy(refused.message(content_type)))),
+    }
+}
+
+/// Whether what comes after `start`, the first bytes of a multipart body, changes nothing
+/// any more: multer fails a request with its first error and drops the rest of the body.
+pub fn decided(
+    content_type: &JsString,
+    start: &[u8],
+    options: &Options,
+    accept: &Accept,
+    release: Release,
+) -> bool {
+    match busboy::parse_start(content_type, start, &options.busboy()) {
+        Ok(events) => handle(&events, None, options, accept, release).is_some(),
+        Err(_) => true,
+    }
+}
+
+/// What multer does with busboy's `events`, then with the end of the body (`parsed`).
+/// Without the end, only an error is an outcome.
+fn handle(
+    events: &[busboy::Event],
+    parsed: Option<&busboy::Parsed>,
+    options: &Options,
+    accept: &Accept,
+    release: Release,
+) -> Option<Outcome> {
     let field_name_size = options.limit("fieldNameSize");
     let nesting = options.limit("fieldNestingDepth");
     let index_limit = options.limit("fieldArrayIndexLimit");
@@ -689,7 +717,7 @@ pub fn run(
     let mut files: Vec<Option<File>> = Vec::new();
     let mut refused: Option<String> = None;
     let length = |name: &JsString| name.units().len() as f64;
-    for event in &parsed.events {
+    for event in events {
         match event {
             busboy::Event::Field {
                 name,
@@ -827,6 +855,9 @@ pub fn run(
             }
         }
     }
+    let Some(parsed) = parsed else {
+        return failure.map(|failure| Outcome::Failed(transform(failure)));
+    };
     let open = files
         .iter()
         .flatten()
@@ -839,23 +870,23 @@ pub fn run(
         busboy::Finish::Hangs => {}
     }
     if parsed.finish == busboy::Finish::Hangs && (open || failure.is_none()) {
-        return Outcome::Failed(Thrown::unsupported(
+        return Some(Outcome::Failed(Thrown::unsupported(
             "a multipart body with a file part after the closing boundary that never ends: Node's busboy waits for it, and the request never gets a response".to_owned(),
-        ));
+        )));
     }
     if let Some(failure) = failure {
-        return Outcome::Failed(transform(failure));
+        return Some(Outcome::Failed(transform(failure)));
     }
     if let Some(refused) = refused {
-        return Outcome::Failed(Thrown::unsupported(refused));
+        return Some(Outcome::Failed(Thrown::unsupported(refused)));
     }
     // `rejectPrototypePoisoning()`
     if release.from_12_6_1 && fields::has_prototype_key(&body) {
-        return Outcome::Failed(exception(
+        return Some(Outcome::Failed(exception(
             400,
             "Bad Request",
             JsString::from("Invalid field name"),
-        ));
+        )));
     }
     let file_value = |index: usize, file: &File| -> Value {
         let data = parsed.files[index].clone();
@@ -911,11 +942,11 @@ pub fn run(
         }
         Accept::None => (None, None),
     };
-    Outcome::Parsed {
+    Some(Outcome::Parsed {
         body: fields::to_value(&body),
         file,
         files,
-    }
+    })
 }
 
 /// The interceptor class a `FileInterceptor(...)` (and the others) call makes: the
@@ -957,7 +988,7 @@ impl Interceptor {
 
     /// multer over the request, then `req.body`, `req.file` and `req.files` as it left
     /// them.
-    pub fn apply(&self, request: &Request) -> Result<(), Thrown> {
+    pub async fn apply(self: &Arc<Self>, request: &Request) -> Result<(), Thrown> {
         let head = request.head();
         let has_body =
             head.header("transfer-encoding").is_some() || head.header("content-length").is_some();
@@ -965,10 +996,17 @@ impl Interceptor {
         if !is_multipart(content_type.as_ref(), has_body) {
             return Ok(());
         }
-        let Some(payload) = request.payload() else {
+        let Some(unread) = request.unread().cloned() else {
             return Err(Thrown::unsupported(
                 "a multipart body that a body parser read before multer".to_owned(),
             ));
+        };
+        let payload = match unread.and_then(|unread| unread.take()) {
+            None => Bytes::new(),
+            Some(payload) => {
+                self.read(payload, content_type.clone().unwrap_or_default())
+                    .await?
+            }
         };
         match run(
             content_type.as_ref(),
@@ -988,12 +1026,54 @@ impl Interceptor {
     }
 }
 
+impl Interceptor {
+    /// `req.pipe(busboy)`: the body, or as much of it as decides the outcome. Other
+    /// requests run while it arrives.
+    async fn read(
+        self: &Arc<Self>,
+        mut payload: Payload,
+        content_type: JsString,
+    ) -> Result<Bytes, Thrown> {
+        let kept = Arc::new(Mutex::new(Bytes::new()));
+        let promise = Promise::pending();
+        let (this, keep, settle) = (Arc::clone(self), Arc::clone(&kept), Arc::clone(&promise));
+        crate::io::spawn(
+            async move {
+                payload
+                    .read_while(|start| {
+                        !decided(
+                            &content_type,
+                            start,
+                            &this.options,
+                            &this.accept,
+                            this.release,
+                        )
+                    })
+                    .await
+            },
+            move |read| {
+                settle.settle(match read {
+                    Ok(body) => {
+                        *keep.lock().unwrap_or_else(PoisonError::into_inner) = body;
+                        Ok(Value::Undefined)
+                    }
+                    // Nobody gets this: the connection ends with Node's own 400.
+                    Err(Broken) => Err(Thrown::error("Request aborted")),
+                });
+            },
+        );
+        js::await_value(Value::Promise(promise)).await?;
+        let body = std::mem::take(&mut *kept.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(body)
+    }
+}
+
 /// The interceptor of the container's instance: `async intercept(context, next)`.
 pub fn interceptor(this: Arc<Interceptor>) -> pipeline::Interceptor {
     pipeline::interceptor(move |context, next| {
         let (this, context) = (Arc::clone(&this), Arc::clone(context));
         Ok(js::async_fn(async move {
-            this.apply(context.http_request())?;
+            this.apply(context.http_request()).await?;
             Ok(next.handle())
         }))
     })

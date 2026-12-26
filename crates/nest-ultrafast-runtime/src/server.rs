@@ -2,6 +2,7 @@
 
 use std::{
     convert::Infallible,
+    future::Future,
     io,
     net::{IpAddr, SocketAddr},
     pin::Pin,
@@ -9,17 +10,14 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    task::{Context, Poll, ready},
+    task::{Context, Poll},
 };
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
-use tokio::{
-    io::{AsyncRead, AsyncWrite, ReadBuf},
-    net::{TcpListener, TcpStream},
-};
+use tokio::net::{TcpListener, TcpStream};
 
 use tokio::{sync::watch, task::JoinSet};
 
@@ -28,12 +26,14 @@ use crate::{
     app::{Shutdown, StartFailure},
     cors,
     di::ShutdownPhase,
-    dispatch::{self, Dispatched, NotFound, Stage},
+    dispatch::{self, Dispatched, NotFound, Stage, Step},
     express::RequestHead,
     fastify,
     js::JsString,
     middleware::Layer,
+    payload::{Broken, Payload, Read, Unread},
     signal,
+    wire::{self, LENGTH_MARKER, Talk},
 };
 
 /// Listens and serves until the process is stopped (`Ok(None)`), or, when the code after
@@ -178,23 +178,55 @@ impl Adapter {
         }
     }
 
-    /// The reply, and the headers the `cors` middleware adds to it.
-    fn start(&self, head: &RequestHead, body: &Bytes) -> (Dispatched, Vec<(String, String)>) {
+    /// The request on its way through the application; `unread` is its body.
+    fn exchange<'a>(&'a self, head: &'a RequestHead, unread: Option<Unread>) -> Exchange<'a> {
         match self {
             Adapter::Express {
                 routes,
                 layers,
                 not_found,
                 stages,
-            } => dispatch::start(routes, layers, not_found, stages, head, body),
-            Adapter::Fastify(service) => (service.start(head, body), Vec::new()),
+            } => Exchange::Express(Box::new(dispatch::Exchange::new(
+                dispatch::Service {
+                    routes,
+                    layers,
+                    not_found,
+                    stages,
+                },
+                head,
+                unread,
+            ))),
+            Adapter::Fastify(service) => Exchange::Fastify(fastify::Exchange::new(service, head)),
         }
     }
 
-    /// The answer to a request that Node's HTTP parser refuses: Node's own, which Express
-    /// leaves as it is (`Content-Length: 0` is hyper's), or Fastify's `clientErrorHandler`.
-    /// Fastify sets that on its main server only, not on those of `localhost`'s other
-    /// addresses.
+    /// What Node writes to the socket before it closes it on bytes its HTTP parser
+    /// refuses: its own answer (Express), or that of Fastify's `clientErrorHandler`, which
+    /// Fastify sets on its main server only, not on those of `localhost`'s other addresses.
+    fn last_word(&self, main: bool, status: u16) -> Vec<u8> {
+        let reason = match status {
+            408 => "Request Timeout",
+            413 => "Payload Too Large",
+            431 => "Request Header Fields Too Large",
+            _ => "Bad Request",
+        };
+        if !main || matches!(self, Adapter::Express { .. }) {
+            return format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\n\r\n").into_bytes();
+        }
+        let (status, reason, message) = match status {
+            408 => (408, reason, "Client Timeout"),
+            431 => (431, reason, "Exceeded maximum allowed HTTP header size"),
+            _ => (400, "Bad Request", "Client Error"),
+        };
+        let body = format!(r#"{{"error":"{reason}","message":"{message}","statusCode":{status}}}"#);
+        format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    /// The answer to a request target Node's parser refuses, in hyper's words.
     fn client_error(&self, main: bool) -> crate::express::Outgoing {
         let mut headers = vec![("connection".to_owned(), "close".to_owned())];
         let mut body = Vec::new();
@@ -212,6 +244,28 @@ impl Adapter {
     /// Express writes header names as they are set (`Content-Type`), Fastify lower-cased.
     fn title_case(&self) -> bool {
         matches!(self, Adapter::Express { .. })
+    }
+}
+
+/// A request on its way through the application on either adapter.
+enum Exchange<'a> {
+    Express(Box<dispatch::Exchange<'a>>),
+    Fastify(fastify::Exchange<'a>),
+}
+
+impl Exchange<'_> {
+    fn run(&mut self, read: Option<Read>) -> Step {
+        match self {
+            Exchange::Express(exchange) => exchange.run(read),
+            Exchange::Fastify(exchange) => match exchange.run(read) {
+                Ok(dispatched) => Step::Answer {
+                    dispatched,
+                    set_by_cors: Vec::new(),
+                    routed: false,
+                },
+                Err(wanted) => Step::Read(wanted),
+            },
+        }
     }
 }
 
@@ -241,30 +295,50 @@ async fn accept_loop(
                 let title_case = adapter.title_case();
                 let mut closed = closed.clone();
                 connections.spawn(async move {
-                    let armed = Arc::new(AtomicBool::new(false));
-                    let stream = ZeroLength::new(stream, Arc::clone(&armed), title_case);
-                    let service = service_fn(move |request| {
-                        let adapter = Arc::clone(&adapter);
-                        let armed = Arc::clone(&armed);
-                        let remote = remote.clone();
-                        async move {
-                            Ok::<_, Infallible>(respond(&adapter, request, &armed, remote, main).await)
+                    let talk = Arc::new(Talk::new());
+                    let stream = wire::Connection::new(stream, Arc::clone(&talk), title_case);
+                    let service = service_fn({
+                        let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
+                        move |request| {
+                            let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
+                            let remote = remote.clone();
+                            async move {
+                                talk.asked();
+                                let response = respond(&adapter, request, &talk, remote, main).await;
+                                talk.answered();
+                                Ok::<_, Infallible>(response)
+                            }
                         }
                     });
-                    // A broken connection only ends that connection, as in Node.
-                    let connection = http1::Builder::new()
+                    let mut connection = http1::Builder::new()
                         .title_case_headers(title_case)
                         .serve_connection(TokioIo::new(stream), service);
-                    tokio::pin!(connection);
-                    tokio::select! {
-                        _ = connection.as_mut() => {}
-                        _ = closed.changed() => {
-                            // `server.close()`: an idle connection closes now, a busy one
-                            // after its response.
-                            connection.as_mut().graceful_shutdown();
-                            let _ = connection.await;
+                    let mut closing = false;
+                    let mut checks = tokio::time::interval(wire::CHECK_INTERVAL);
+                    loop {
+                        // A broken connection only ends that connection, as in Node, which
+                        // also drops a request whose body breaks off.
+                        let served = std::future::poll_fn(|cx| {
+                            let over = Pin::new(&mut connection).poll(cx).map(drop);
+                            if talk.gave_up() { Poll::Ready(()) } else { over }
+                        });
+                        tokio::select! {
+                            () = served => break,
+                            _ = checks.tick() => {
+                                if talk.timed_out() {
+                                    break;
+                                }
+                            }
+                            _ = closed.changed(), if !closing => {
+                                // `server.close()`: an idle connection closes now, a busy
+                                // one after its response.
+                                closing = true;
+                                Pin::new(&mut connection).graceful_shutdown();
+                            }
                         }
                     }
+                    let stream = connection.into_parts().io.into_inner();
+                    stream.finish(|status| adapter.last_word(main, status)).await;
                 });
             }
             name = next_signal(&mut signals) => break name,
@@ -344,7 +418,7 @@ fn url_host(address: SocketAddr) -> String {
 async fn respond(
     adapter: &Adapter,
     request: Request<Incoming>,
-    armed: &AtomicBool,
+    talk: &Arc<Talk>,
     remote: String,
     main: bool,
 ) -> Response<Body> {
@@ -355,16 +429,48 @@ async fn respond(
         .path_and_query()
         .is_some_and(|target| !target.as_str().is_ascii())
     {
-        return response(adapter.client_error(main), armed);
+        return response(adapter.client_error(main), talk);
     }
     let mut head = request_head(&parts);
     head.remote_address = Some(remote);
-    // The body parsers read the whole body; a body that breaks off is treated as empty.
-    let body = match incoming.collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(_) => Bytes::new(),
+    let mut payload = Payload::new(incoming, talk);
+    if let Some(payload) = &mut payload
+        && parts.headers.contains_key(hyper::header::EXPECT)
+    {
+        payload.expected().await;
+    }
+    let unread = payload.map(Unread::new);
+    let mut exchange = adapter.exchange(&head, unread.clone());
+    let mut read = None;
+    let (dispatched, set_by_cors, routed) = loop {
+        match exchange.run(read.take()) {
+            Step::Answer {
+                dispatched,
+                set_by_cors,
+                routed,
+            } => break (dispatched, set_by_cors, routed),
+            Step::Read(wanted) => {
+                let payload = unread.as_ref().and_then(Unread::take);
+                read = Some(match payload {
+                    None => Read::Whole(Bytes::new()),
+                    Some(mut payload) => match payload.read(wanted).await {
+                        Ok(read) => read,
+                        // The connection ends with Node's own answer, not with this one.
+                        Err(Broken) => return std::future::pending().await,
+                    },
+                });
+            }
+        }
     };
-    let (dispatched, set_by_cors) = adapter.start(&head, &body);
+    drop(exchange);
+    if talk.refused_early() && matches!(adapter, Adapter::Express { .. }) {
+        // Bytes Node refuses right behind the head: it comes to them before the microtask
+        // in which a route answers, but after what Express answers at once.
+        if routed {
+            return std::future::pending().await;
+        }
+        talk.silence(true);
+    }
     let (mut outgoing, body) = match dispatched {
         Dispatched::Ready(outgoing) => (outgoing, None),
         // The handler waits for a timer; the realm is free meanwhile.
@@ -380,7 +486,10 @@ async fn respond(
                 .await
                 .expect("an event stream sends its head or an error reply");
             let body = match (streamed.body, streamed.head) {
-                (Some(receiver), _) => Some(Body::Stream(receiver)),
+                (Some(chunks), _) => Some(Body::Stream {
+                    chunks,
+                    _streaming: Streaming::start(Arc::clone(talk)),
+                }),
                 (None, true) => Some(Body::Head),
                 (None, false) => None,
             };
@@ -390,7 +499,14 @@ async fn respond(
     if !set_by_cors.is_empty() {
         cors::merge(set_by_cors, &mut outgoing);
     }
-    let mut response = response(outgoing, armed);
+    // Node reads and drops what is left of a body before the connection's next request;
+    // a connection that closes after this answer closes without.
+    if let Some(mut rest) = unread.as_ref().and_then(Unread::take)
+        && !closes(&parts, &outgoing)
+    {
+        tokio::spawn(async move { rest.drop_rest().await });
+    }
+    let mut response = response(outgoing, talk);
     if let Some(body) = body {
         *response.body_mut() = body;
     }
@@ -402,8 +518,52 @@ async fn respond(
 /// response of an event stream has none, and no length.
 pub(crate) enum Body {
     Full(Full<Bytes>),
-    Stream(tokio::sync::mpsc::UnboundedReceiver<Bytes>),
+    Stream {
+        chunks: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
+        _streaming: Streaming,
+    },
     Head,
+}
+
+/// While a response's body streams, Node's answer to refused bytes cannot follow.
+pub(crate) struct Streaming(Arc<Talk>);
+
+impl Streaming {
+    fn start(talk: Arc<Talk>) -> Streaming {
+        talk.silence(true);
+        Streaming(talk)
+    }
+}
+
+impl Drop for Streaming {
+    fn drop(&mut self) {
+        self.0.silence(false);
+    }
+}
+
+/// Whether the connection ends with this answer: `Connection: close` of either side, or
+/// HTTP/1.0 without `Connection: keep-alive`.
+fn closes(request: &hyper::http::request::Parts, answer: &crate::express::Outgoing) -> bool {
+    let has = |value: &str, token: &str| {
+        value
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case(token))
+    };
+    let mut asked = request
+        .headers
+        .get_all(hyper::header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok());
+    let of_request = if request.version == hyper::Version::HTTP_10 {
+        !asked.any(|value| has(value, "keep-alive"))
+    } else {
+        asked.any(|value| has(value, "close"))
+    };
+    of_request
+        || answer
+            .headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("connection") && has(value, "close"))
 }
 
 impl hyper::body::Body for Body {
@@ -416,7 +576,7 @@ impl hyper::body::Body for Body {
     ) -> Poll<Option<Result<hyper::body::Frame<Bytes>, Infallible>>> {
         match self.get_mut() {
             Body::Full(full) => Pin::new(full).poll_frame(cx),
-            Body::Stream(receiver) => receiver
+            Body::Stream { chunks, .. } => chunks
                 .poll_recv(cx)
                 .map(|chunk| chunk.map(|bytes| Ok(hyper::body::Frame::data(bytes)))),
             Body::Head => Poll::Ready(None),
@@ -426,7 +586,7 @@ impl hyper::body::Body for Body {
     fn is_end_stream(&self) -> bool {
         match self {
             Body::Full(full) => full.is_end_stream(),
-            Body::Stream(_) => false,
+            Body::Stream { .. } => false,
             Body::Head => true,
         }
     }
@@ -434,12 +594,12 @@ impl hyper::body::Body for Body {
     fn size_hint(&self) -> hyper::body::SizeHint {
         match self {
             Body::Full(full) => full.size_hint(),
-            Body::Stream(_) | Body::Head => hyper::body::SizeHint::default(),
+            Body::Stream { .. } | Body::Head => hyper::body::SizeHint::default(),
         }
     }
 }
 
-fn response(outgoing: crate::express::Outgoing, armed: &AtomicBool) -> Response<Body> {
+fn response(outgoing: crate::express::Outgoing, talk: &Talk) -> Response<Body> {
     let mut response = Response::builder().status(outgoing.status);
     // hyper never sends `Content-Length` with a 204 or a 304; Node sends the one set
     // (`Content-Length: 0` of an answered CORS preflight). A marker header of the same
@@ -447,7 +607,7 @@ fn response(outgoing: crate::express::Outgoing, armed: &AtomicBool) -> Response<
     let no_length = matches!(outgoing.status, 204 | 304);
     for (name, value) in &outgoing.headers {
         let name = if no_length && name.eq_ignore_ascii_case("content-length") {
-            armed.store(true, Ordering::Relaxed);
+            talk.marked.store(true, Ordering::Relaxed);
             LENGTH_MARKER
         } else {
             name.as_str()
@@ -489,107 +649,5 @@ fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
             .scheme_str()
             .zip(parts.uri.authority())
             .map(|(scheme, authority)| (scheme.to_owned(), authority.as_str().to_owned())),
-    }
-}
-
-/// The header that stands for `Content-Length` on a 204 or 304 response, as long as
-/// `Content-Length`, so renaming it changes no length; and both names as hyper writes
-/// them, in title case (Express) or lower case (Fastify).
-const LENGTH_MARKER: &str = "x-nu-zero-len0";
-const TITLE_CASE: Written = Written {
-    marker: b"X-Nu-Zero-Len0: ",
-    length: b"Content-Length: ",
-};
-const LOWER_CASE: Written = Written {
-    marker: b"x-nu-zero-len0: ",
-    length: b"content-length: ",
-};
-
-struct Written {
-    marker: &'static [u8],
-    length: &'static [u8],
-}
-
-/// The connection's stream, which writes [`LENGTH_MARKER`] as `Content-Length`. It only
-/// looks at what it writes while a response with the marker is on its way (`armed`).
-struct ZeroLength<S> {
-    inner: S,
-    armed: Arc<AtomicBool>,
-    written: &'static Written,
-    /// How much of the renamed header a partial write already sent.
-    sent: usize,
-}
-
-impl<S> ZeroLength<S> {
-    fn new(inner: S, armed: Arc<AtomicBool>, title_case: bool) -> Self {
-        ZeroLength {
-            inner,
-            armed,
-            written: if title_case { &TITLE_CASE } else { &LOWER_CASE },
-            sent: 0,
-        }
-    }
-}
-
-impl<S: AsyncRead + Unpin> AsyncRead for ZeroLength<S> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_read(cx, buf)
-    }
-}
-
-impl<S: AsyncWrite + Unpin> AsyncWrite for ZeroLength<S> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = &mut *self;
-        if !this.armed.load(Ordering::Relaxed) {
-            return Pin::new(&mut this.inner).poll_write(cx, buf);
-        }
-        // The rest of a renamed header a partial write cut.
-        if this.sent > 0 {
-            let rest = &this.written.length[this.sent..];
-            let n = ready!(Pin::new(&mut this.inner).poll_write(cx, rest))?;
-            this.finish(n);
-            return Poll::Ready(Ok(n));
-        }
-        match buf
-            .windows(this.written.marker.len())
-            .position(|window| window == this.written.marker)
-        {
-            // Up to the marker first, so that it starts a write of its own.
-            Some(at) if at > 0 => Pin::new(&mut this.inner).poll_write(cx, &buf[..at]),
-            Some(_) => {
-                let n = ready!(Pin::new(&mut this.inner).poll_write(cx, this.written.length))?;
-                this.finish(n);
-                Poll::Ready(Ok(n))
-            }
-            None => Pin::new(&mut this.inner).poll_write(cx, buf),
-        }
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
-}
-
-impl<S> ZeroLength<S> {
-    /// `n` more bytes of the renamed header are written; once all are, the writer stops
-    /// looking.
-    fn finish(&mut self, n: usize) {
-        self.sent += n;
-        if self.sent >= self.written.length.len() {
-            self.sent = 0;
-            self.armed.store(false, Ordering::Relaxed);
-        }
     }
 }

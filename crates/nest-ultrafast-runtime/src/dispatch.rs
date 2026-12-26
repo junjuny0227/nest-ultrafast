@@ -6,7 +6,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     Route,
-    body::{self, Outcome},
+    body::{self, Check, Outcome},
     cors::{self, Cors},
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
@@ -14,6 +14,7 @@ use crate::{
     log::{self, Level},
     middleware::{Error, Flow, HeaderChange, Layer, Middleware, Response, status_text},
     path_pattern::PathPattern,
+    payload::{Read, Unread, Wanted},
     realm,
     request::Request,
     response,
@@ -179,7 +180,8 @@ pub(crate) enum Dispatched {
     Stream(oneshot::Receiver<crate::sse::Streamed>),
 }
 
-/// [`start`], waiting for a pending reply on this thread (outside a tokio runtime).
+/// The reply to a request whose body is there, waiting for a pending one on this thread
+/// (outside a tokio runtime).
 #[cfg(test)]
 pub(crate) fn dispatch(
     routes: &[Route],
@@ -188,16 +190,22 @@ pub(crate) fn dispatch(
     request: &RequestHead,
     body: &[u8],
 ) -> Outgoing {
-    match start(
+    let stages = default_stages(None);
+    let service = Service {
         routes,
         layers,
         not_found,
-        &default_stages(None),
-        request,
-        &bytes::Bytes::copy_from_slice(body),
-    )
-    .0
-    {
+        stages: &stages,
+    };
+    let mut exchange = Exchange::new(service, request, None);
+    let mut read = None;
+    let dispatched = loop {
+        match exchange.run(read.take()) {
+            Step::Answer { dispatched, .. } => break dispatched,
+            Step::Read(_) => read = Some(Read::Whole(bytes::Bytes::copy_from_slice(body))),
+        }
+    };
+    match dispatched {
         Dispatched::Ready(outgoing) => outgoing,
         Dispatched::Pending(reply) => reply.blocking_recv().expect("a pending reply is sent"),
         Dispatched::Stream(reply) => {
@@ -209,215 +217,349 @@ pub(crate) fn dispatch(
     }
 }
 
-/// Handles one request the way the Nest application on Express would: the `stages`
-/// (CORS, body parsers, static files), the routes, the middleware that modules
-/// registered at `onModuleInit` (`layers`), then Nest's not-found handler, or its error
-/// handler for an error passed down the stack. Also the headers the `cors` middleware
-/// set, which every later reply carries.
-pub(crate) fn start(
-    routes: &[Route],
-    layers: &[Box<dyn Layer>],
-    not_found: &NotFound,
-    stages: &[Stage],
-    request: &RequestHead,
-    raw: &bytes::Bytes,
-) -> (Dispatched, Vec<(String, String)>) {
-    // What the logger adds to the lines written while this request runs.
-    let request_log = log::start_request(request);
-    let _scope = log::scope(request_log.clone());
-    let path = request.path();
-    let mut pending: Option<Error> = None;
-    let mut set_by_cors = Vec::new();
-    // `req.body` (`undefined` until a parser reads the body), and whether one did
-    // (body-parser then skips: the stream is finished).
-    let mut body = Value::Undefined;
-    let mut raw_body = None;
-    let mut consumed = false;
-    let mut response = Response::default();
-    // The request as the application's middleware sees it, once one runs; from then on
-    // every reply starts from the headers they left on its response.
-    let mut express: Option<Arc<Request>> = None;
-    let mut _base = None;
-    for stage in stages {
-        match stage {
-            Stage::Cors(cors) if pending.is_none() => match cors.apply(request) {
-                cors::Applied::Answered(mut outgoing) => {
-                    // After the application's middleware: the preflight's headers are
-                    // set on the response they changed (`Vary` through `vary()`).
-                    if let Some(express) = &express {
-                        let base = crate::settings::init_headers().len();
-                        let added = outgoing.headers.split_off(base.min(outgoing.headers.len()));
-                        set_headers(express, added);
-                        outgoing.headers = express.out().lines();
-                    }
-                    cors::merge(std::mem::take(&mut set_by_cors), &mut outgoing);
-                    return (Dispatched::Ready(outgoing), Vec::new());
-                }
-                cors::Applied::Next(headers) => match &express {
-                    Some(express) => set_headers(express, headers),
-                    None => set_by_cors.extend(headers),
-                },
-            },
-            Stage::Use { middleware, mounts } => {
-                // Express runs ordinary middleware without an error pending and error
-                // middleware (four parameters) only with one.
-                let handles_errors = matches!(middleware, Middleware::App { params: 4, .. });
-                if pending.is_some() != handles_errors
-                    || mounts.as_ref().is_some_and(|mounts| !mounted(mounts, path))
-                {
-                    continue;
-                }
-                let express = express.get_or_insert_with(|| {
-                    let created = Arc::new(Request::express(
-                        request.clone(),
-                        body.clone(),
-                        raw_body.clone(),
-                    ));
-                    set_headers(&created, std::mem::take(&mut set_by_cors));
-                    created
-                });
-                if _base.is_none() {
-                    _base = Some(crate::settings::base_scope(Some(Arc::clone(express))));
-                }
-                let flow = match middleware {
-                    Middleware::Headers(changes) => {
-                        change_headers(express, changes);
-                        Flow::Next
-                    }
-                    Middleware::Cookies(parser) => {
-                        let _realm = realm::enter();
-                        match parser.run(&express.js_object()) {
-                            Ok(()) => Flow::Next,
-                            Err(thrown) => Flow::Error(Error::Thrown(thrown)),
-                        }
-                    }
-                    Middleware::App { function, params } => crate::boot::run_middleware(
-                        express,
-                        function,
-                        *params,
-                        mounts.as_deref(),
-                        pending.take(),
-                    ),
-                };
-                match flow {
-                    Flow::Next => {}
-                    Flow::Error(error) => pending = Some(error),
-                    Flow::Done(outgoing) => return (Dispatched::Ready(outgoing), Vec::new()),
-                }
-            }
-            Stage::Parser { parser, mounts } if pending.is_none() && !consumed => {
-                if mounts.as_ref().is_some_and(|mounts| !mounted(mounts, path)) {
-                    continue;
-                }
-                match parser.run(request, raw) {
-                    Outcome::Skipped => {}
-                    Outcome::Parsed { body: parsed, raw } => {
-                        body = parsed;
-                        raw_body = raw;
-                        consumed = true;
-                        if let Some(express) = &express {
-                            express.parsed(&body, raw_body.as_ref());
-                        }
-                    }
-                    Outcome::Failed(thrown) => {
-                        consumed = true;
-                        pending = Some(parser_error(thrown));
-                    }
-                }
-            }
-            Stage::Layer(layer) => {
-                let flow = match pending.take() {
-                    None => layer.handle(request, &mut response),
-                    Some(error) => layer.handle_error(error, request, &mut response),
-                };
-                match flow {
-                    Flow::Next => {}
-                    Flow::Error(error) => pending = Some(error),
-                    Flow::Done(mut outgoing) => {
-                        cors::merge(std::mem::take(&mut set_by_cors), &mut outgoing);
-                        return (Dispatched::Ready(outgoing), Vec::new());
-                    }
-                }
-            }
-            _ => {}
+/// The application's side of a request on Express: the `stages` (CORS, body parsers,
+/// static files), the routes, the middleware that modules registered at `onModuleInit`
+/// (`layers`), then Nest's not-found handler, or its error handler for an error passed
+/// down the stack.
+#[derive(Clone, Copy)]
+pub(crate) struct Service<'a> {
+    pub(crate) routes: &'a [Route],
+    pub(crate) layers: &'a [Box<dyn Layer>],
+    pub(crate) not_found: &'a NotFound,
+    pub(crate) stages: &'a [Stage],
+}
+
+/// How far an [`Exchange`] came.
+pub(crate) enum Step {
+    /// A body parser wants the body: [`Exchange::run`] goes on with what it gets.
+    Read(Wanted),
+    /// The reply, and the headers the `cors` middleware set, which every reply carries;
+    /// whether a route gave it, which Nest does in a later microtask, or Express at once.
+    Answer {
+        dispatched: Dispatched,
+        set_by_cors: Vec<(String, String)>,
+        routed: bool,
+    },
+}
+
+/// One request on its way through a [`Service`]. It stops where a body parser needs the
+/// body, so that whatever answers before, or without it, does so from the head.
+pub(crate) struct Exchange<'a> {
+    service: Service<'a>,
+    request: &'a RequestHead,
+    /// The body nobody read yet, for a route's multer.
+    unread: Option<Unread>,
+    /// What the logger adds to the lines written while this request runs.
+    request_log: Option<Arc<dyn log::RequestLog>>,
+    /// The stage it stopped at.
+    stage: usize,
+    /// What the parser it stopped at passes on when it gets no body.
+    refusal: Option<Thrown>,
+    pending: Option<Error>,
+    set_by_cors: Vec<(String, String)>,
+    /// `req.body` (`undefined` until a parser reads the body), and whether one did
+    /// (body-parser then skips: the stream is finished).
+    body: Value,
+    raw_body: Option<Vec<u8>>,
+    consumed: bool,
+    response: Response,
+    /// The request as the application's middleware sees it, once one runs; from then on
+    /// every reply starts from the headers they left on its response.
+    express: Option<Arc<Request>>,
+}
+
+impl<'a> Exchange<'a> {
+    pub(crate) fn new(
+        service: Service<'a>,
+        request: &'a RequestHead,
+        unread: Option<Unread>,
+    ) -> Exchange<'a> {
+        Exchange {
+            service,
+            request,
+            unread,
+            request_log: log::start_request(request),
+            stage: 0,
+            refusal: None,
+            pending: None,
+            set_by_cors: Vec::new(),
+            body: Value::Undefined,
+            raw_body: None,
+            consumed: false,
+            response: Response::default(),
+            express: None,
         }
     }
 
-    // Express skips the routes while an error is pending.
-    for route in routes.iter().filter(|_| pending.is_none()) {
-        // Express matches (and decodes) a route's path before it looks at the method.
-        let params = match route.pattern.matches(path) {
-            Match::No => continue,
-            Match::BadParam(raw) => {
-                // `next(err)`: no later route matches with an error pending.
-                pending = Some(Error::bad_param(&raw));
-                break;
-            }
-            Match::Yes(params) => params,
-        };
-        if !route.method.handles(&request.method) {
-            continue;
+    /// Runs up to the reply, or to the next parser that wants the body; `read` is what
+    /// the last one gets.
+    pub(crate) fn run(&mut self, read: Option<Read>) -> Step {
+        let _scope = log::scope(self.request_log.clone());
+        let _base = self
+            .express
+            .clone()
+            .map(|express| crate::settings::base_scope(Some(express)));
+        if let Some(read) = read {
+            self.parsed(read);
         }
-        let input = Arc::new(
-            Request::new(request.clone(), params, body)
-                .with_raw_body(raw_body)
-                .with_payload((!consumed).then(|| raw.clone()))
+        let mut routed = false;
+        let dispatched = match self.stages() {
+            Err(wanted) => return Step::Read(wanted),
+            Ok(Some(outgoing)) => Dispatched::Ready(outgoing),
+            Ok(None) => {
+                let _base = self
+                    .express
+                    .clone()
+                    .map(|express| crate::settings::base_scope(Some(express)));
+                self.route(&mut routed)
+            }
+        };
+        Step::Answer {
+            dispatched,
+            set_by_cors: std::mem::take(&mut self.set_by_cors),
+            routed,
+        }
+    }
+
+    /// The parser this stopped at goes on.
+    fn parsed(&mut self, read: Read) {
+        let Stage::Parser { parser, .. } = &self.service.stages[self.stage] else {
+            unreachable!("only a parser waits for the body");
+        };
+        let outcome = match (read, self.refusal.take()) {
+            (Read::Whole(bytes), None) => parser.parse(self.request, &bytes),
+            (_, refusal) => Outcome::Failed(refusal.unwrap_or_else(body::too_large)),
+        };
+        self.consumed = true;
+        match outcome {
+            Outcome::Skipped => {}
+            Outcome::Parsed { body, raw } => {
+                self.body = body;
+                self.raw_body = raw;
+                if let Some(express) = &self.express {
+                    express.parsed(&self.body, self.raw_body.as_ref());
+                }
+            }
+            Outcome::Failed(thrown) => self.pending = Some(parser_error(thrown)),
+        }
+        self.stage += 1;
+    }
+
+    /// The stages from the one this stopped at: a reply of one of them, or `None` for the
+    /// routes to go on; `Err` where a parser wants the body.
+    fn stages(&mut self) -> Result<Option<Outgoing>, Wanted> {
+        let request = self.request;
+        let path = request.path();
+        let mut _base = None;
+        while let Some(stage) = self.service.stages.get(self.stage) {
+            match stage {
+                Stage::Cors(cors) if self.pending.is_none() => match cors.apply(request) {
+                    cors::Applied::Answered(mut outgoing) => {
+                        // After the application's middleware: the preflight's headers are
+                        // set on the response they changed (`Vary` through `vary()`).
+                        if let Some(express) = &self.express {
+                            let base = crate::settings::init_headers().len();
+                            let added =
+                                outgoing.headers.split_off(base.min(outgoing.headers.len()));
+                            set_headers(express, added);
+                            outgoing.headers = express.out().lines();
+                        }
+                        cors::merge(std::mem::take(&mut self.set_by_cors), &mut outgoing);
+                        return Ok(Some(outgoing));
+                    }
+                    cors::Applied::Next(headers) => match &self.express {
+                        Some(express) => set_headers(express, headers),
+                        None => self.set_by_cors.extend(headers),
+                    },
+                },
+                Stage::Use { middleware, mounts } => {
+                    // Express runs ordinary middleware without an error pending and error
+                    // middleware (four parameters) only with one.
+                    let handles_errors = matches!(middleware, Middleware::App { params: 4, .. });
+                    if self.pending.is_some() != handles_errors
+                        || mounts.as_ref().is_some_and(|mounts| !mounted(mounts, path))
+                    {
+                        self.stage += 1;
+                        continue;
+                    }
+                    let express = self.express.get_or_insert_with(|| {
+                        let created = Arc::new(Request::express(
+                            request.clone(),
+                            self.body.clone(),
+                            self.raw_body.clone(),
+                        ));
+                        set_headers(&created, std::mem::take(&mut self.set_by_cors));
+                        created
+                    });
+                    if _base.is_none() {
+                        _base = Some(crate::settings::base_scope(Some(Arc::clone(express))));
+                    }
+                    let flow = match middleware {
+                        Middleware::Headers(changes) => {
+                            change_headers(express, changes);
+                            Flow::Next
+                        }
+                        Middleware::Cookies(parser) => {
+                            let _realm = realm::enter();
+                            match parser.run(&express.js_object()) {
+                                Ok(()) => Flow::Next,
+                                Err(thrown) => Flow::Error(Error::Thrown(thrown)),
+                            }
+                        }
+                        Middleware::App { function, params } => crate::boot::run_middleware(
+                            express,
+                            function,
+                            *params,
+                            mounts.as_deref(),
+                            self.pending.take(),
+                        ),
+                    };
+                    match flow {
+                        Flow::Next => {}
+                        Flow::Error(error) => self.pending = Some(error),
+                        Flow::Done(outgoing) => return Ok(Some(outgoing)),
+                    }
+                }
+                Stage::Parser { parser, mounts } if self.pending.is_none() && !self.consumed => {
+                    if mounts.as_ref().is_none_or(|mounts| mounted(mounts, path)) {
+                        match parser.check(request) {
+                            Check::Skip => {}
+                            Check::Fail(thrown) => {
+                                self.consumed = true;
+                                self.pending = Some(parser_error(thrown));
+                            }
+                            Check::FailAfter(thrown) => {
+                                self.refusal = Some(thrown);
+                                return Err(Wanted {
+                                    limit: -1.0,
+                                    to_the_end: true,
+                                });
+                            }
+                            Check::Read { limit } => {
+                                return Err(Wanted {
+                                    limit,
+                                    to_the_end: true,
+                                });
+                            }
+                        }
+                    }
+                }
+                Stage::Layer(layer) => {
+                    let flow = match self.pending.take() {
+                        None => layer.handle(request, &mut self.response),
+                        Some(error) => layer.handle_error(error, request, &mut self.response),
+                    };
+                    match flow {
+                        Flow::Next => {}
+                        Flow::Error(error) => self.pending = Some(error),
+                        Flow::Done(mut outgoing) => {
+                            cors::merge(std::mem::take(&mut self.set_by_cors), &mut outgoing);
+                            return Ok(Some(outgoing));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.stage += 1;
+        }
+        Ok(None)
+    }
+
+    /// The routes, then what comes after them.
+    fn route(&mut self, routed: &mut bool) -> Dispatched {
+        let Service {
+            routes,
+            layers,
+            not_found,
+            stages,
+        } = self.service;
+        let request = self.request;
+        let request_log = self.request_log.clone();
+        let express = self.express.clone();
+        let consumed = self.consumed;
+        let mut pending = self.pending.take();
+        let mut response = std::mem::take(&mut self.response);
+        let path = request.path();
+        // Express skips the routes while an error is pending.
+        for route in routes.iter().filter(|_| pending.is_none()) {
+            // Express matches (and decodes) a route's path before it looks at the method.
+            let params = match route.pattern.matches(path) {
+                Match::No => continue,
+                Match::BadParam(raw) => {
+                    // `next(err)`: no later route matches with an error pending.
+                    pending = Some(Error::bad_param(&raw));
+                    break;
+                }
+                Match::Yes(params) => params,
+            };
+            if !route.method.handles(&request.method) {
+                continue;
+            }
+            let input = Arc::new(
+                Request::new(
+                    request.clone(),
+                    params,
+                    std::mem::replace(&mut self.body, Value::Undefined),
+                )
+                .with_raw_body(self.raw_body.take())
+                .with_unread((!consumed).then(|| self.unread.clone()))
                 .with_route(route.status, &route.headers)
                 .adopt(express.as_deref()),
-        );
-        input.know_self();
-        // From the guards to `res.json`, and through every microtask the handler
-        // causes, Node runs the request without another request's code in between.
-        let _realm = realm::enter();
-        let outcome = (route.handler)(&input);
-        js::run_microtasks();
-        if route.response == response::Mode::Sse {
-            // `RouterResponseController.sse()` once the handler's promise settles.
-            let (send, receive) = oneshot::channel();
-            let (head, status, route_headers) =
-                (request.clone(), route.status, route.headers.clone());
-            let (scope, base) = (request_log.clone(), express.clone());
-            if let Some(request_log) = &request_log {
-                request_log.routed(&request.method, &route.path);
-            }
-            let begin = move |settled: Settled| {
-                let _scope = log::scope(scope);
-                let _base = crate::settings::base_scope(base);
-                crate::sse::start(head, input, status, route_headers, settled, send);
-            };
-            match outcome {
-                Ok(Value::Promise(promise)) => match promise.result() {
-                    Some(settled) => begin(settled),
-                    None => promise.then(begin),
-                },
-                other => begin(other),
-            }
+            );
+            input.know_self();
+            *routed = true;
+            // From the guards to `res.json`, and through every microtask the handler
+            // causes, Node runs the request without another request's code in between.
+            let _realm = realm::enter();
+            let outcome = (route.handler)(&input);
             js::run_microtasks();
-            return (Dispatched::Stream(receive), set_by_cors);
-        }
-        // Nest sets the status and the `@Header()` headers after the guards and
-        // before the interceptors and pipes run, so they stay on an error reply from
-        // a pipe or the handler (which only changes the status), not on one from a
-        // guard. Headers set while the pipeline ran stay on any reply.
-        let answer = {
-            let (request, status, route_headers) =
-                (request.clone(), route.status, route.headers.clone());
-            let (request_log, path, mode) =
-                (request_log.clone(), route.path.clone(), route.response);
-            let express = express.clone();
-            let view = route.render.clone();
-            let layered = !layers.is_empty();
-            move |settled: Settled| {
-                let _scope = log::scope(request_log.clone());
-                let _base = crate::settings::base_scope(express.clone());
-                let outgoing = if mode == response::Mode::Nest {
-                    let headers = input.reply_headers(&route_headers);
-                    // `ExpressAdapter.reply()` keeps a `Content-Type` set before, which
-                    // this reply does not model.
-                    let preset = express
-                        .as_ref()
-                        .is_some_and(|express| express.out().get("Content-Type").is_some());
-                    match settled {
+            if route.response == response::Mode::Sse {
+                // `RouterResponseController.sse()` once the handler's promise settles.
+                let (send, receive) = oneshot::channel();
+                let (head, status, route_headers) =
+                    (request.clone(), route.status, route.headers.clone());
+                let (scope, base) = (request_log.clone(), express.clone());
+                if let Some(request_log) = &request_log {
+                    request_log.routed(&request.method, &route.path);
+                }
+                let begin = move |settled: Settled| {
+                    let _scope = log::scope(scope);
+                    let _base = crate::settings::base_scope(base);
+                    crate::sse::start(head, input, status, route_headers, settled, send);
+                };
+                match outcome {
+                    Ok(Value::Promise(promise)) => match promise.result() {
+                        Some(settled) => begin(settled),
+                        None => promise.then(begin),
+                    },
+                    other => begin(other),
+                }
+                js::run_microtasks();
+                return Dispatched::Stream(receive);
+            }
+            // Nest sets the status and the `@Header()` headers after the guards and
+            // before the interceptors and pipes run, so they stay on an error reply from
+            // a pipe or the handler (which only changes the status), not on one from a
+            // guard. Headers set while the pipeline ran stay on any reply.
+            let answer = {
+                let (request, status, route_headers) =
+                    (request.clone(), route.status, route.headers.clone());
+                let (request_log, path, mode) =
+                    (request_log.clone(), route.path.clone(), route.response);
+                let express = express.clone();
+                let view = route.render.clone();
+                let layered = !layers.is_empty();
+                move |settled: Settled| {
+                    let _scope = log::scope(request_log.clone());
+                    let _base = crate::settings::base_scope(express.clone());
+                    let outgoing = if mode == response::Mode::Nest {
+                        let headers = input.reply_headers(&route_headers);
+                        // `ExpressAdapter.reply()` keeps a `Content-Type` set before, which
+                        // this reply does not model.
+                        let preset = express
+                            .as_ref()
+                            .is_some_and(|express| express.out().get("Content-Type").is_some());
+                        match settled {
                         Ok(_) if preset => reply_thrown(
                             &request,
                             &headers,
@@ -437,99 +579,91 @@ pub(crate) fn start(
                         },
                         Err(thrown) => reply_thrown(&request, &headers, &thrown),
                     }
-                } else {
-                    response::finish(&request, &input, mode, settled)
-                };
-                if let Some(request_log) = &request_log {
-                    request_log.routed(&request.method, &path);
+                    } else {
+                        response::finish(&request, &input, mode, settled)
+                    };
+                    if let Some(request_log) = &request_log {
+                        request_log.routed(&request.method, &path);
+                    }
+                    outgoing
                 }
-                outgoing
-            }
-        };
-        // `await` of what the handler returned (Nest awaits a promise).
-        let dispatched = match outcome {
-            Ok(Value::Promise(promise)) => match promise.result() {
-                Some(settled) => Dispatched::Ready(answer(settled)),
-                // Waiting for a timer or for I/O (a database query): its callback
-                // settles the promise, and the reply goes out from that callback's
-                // microtasks, as `res.json` does in Node. Other requests run in the
-                // meantime.
-                None if crate::io::anything_pending() => {
-                    let (send, receive) = oneshot::channel();
-                    promise.then(move |settled| {
-                        let _ = send.send(answer(settled));
-                    });
-                    Dispatched::Pending(receive)
-                }
-                None => Dispatched::Ready(answer(Err(Thrown::unsupported(
-                    "a handler whose promise never settles".to_owned(),
-                )))),
-            },
-            other => Dispatched::Ready(answer(other)),
-        };
-        return (dispatched, set_by_cors);
-    }
-
-    for layer in layers {
-        let flow = match pending.take() {
-            None => layer.handle(request, &mut response),
-            Some(error) => layer.handle_error(error, request, &mut response),
-        };
-        match flow {
-            Flow::Next => {}
-            Flow::Error(error) => pending = Some(error),
-            Flow::Done(outgoing) => return (Dispatched::Ready(outgoing), set_by_cors),
+            };
+            // `await` of what the handler returned (Nest awaits a promise).
+            let dispatched = match outcome {
+                Ok(Value::Promise(promise)) => match promise.result() {
+                    Some(settled) => Dispatched::Ready(answer(settled)),
+                    // Waiting for a timer or for I/O (a database query): its callback
+                    // settles the promise, and the reply goes out from that callback's
+                    // microtasks, as `res.json` does in Node. Other requests run in the
+                    // meantime.
+                    None if crate::io::anything_pending() => {
+                        let (send, receive) = oneshot::channel();
+                        promise.then(move |settled| {
+                            let _ = send.send(answer(settled));
+                        });
+                        Dispatched::Pending(receive)
+                    }
+                    None => Dispatched::Ready(answer(Err(Thrown::unsupported(
+                        "a handler whose promise never settles".to_owned(),
+                    )))),
+                },
+                other => Dispatched::Ready(answer(other)),
+            };
+            return dispatched;
         }
-    }
-    if let Some(error) = pending {
-        return (
-            Dispatched::Ready(nest_error_handler(request, &response, error)),
-            set_by_cors,
-        );
-    }
 
-    if let NotFound::Prefixed {
-        prefix,
-        written,
-        excluded,
-    } = not_found
-        && !nest_answers_not_found(prefix, written.as_ref(), excluded, path)
-    {
-        // Router 2 answers an `OPTIONS` request its stack left unanswered with the
-        // methods of the routes whose path matched (`setup()`'s, outside the prefix).
-        if request.method == "OPTIONS" {
-            let allowed: Vec<&str> = stages
-                .iter()
-                .filter_map(|stage| match stage {
-                    Stage::Layer(layer) => Some(layer.allows(request)),
-                    _ => None,
-                })
-                .flatten()
-                .copied()
-                .collect();
-            if !allowed.is_empty() {
-                return (
-                    Dispatched::Ready(crate::packages::serve_static::swagger::options_response(
-                        &allowed,
-                    )),
-                    set_by_cors,
-                );
+        for layer in layers {
+            let flow = match pending.take() {
+                None => layer.handle(request, &mut response),
+                Some(error) => layer.handle_error(error, request, &mut response),
+            };
+            match flow {
+                Flow::Next => {}
+                Flow::Error(error) => pending = Some(error),
+                Flow::Done(outgoing) => return Dispatched::Ready(outgoing),
             }
         }
-        return (
-            Dispatched::Ready(express::final_handler_not_found(request)),
-            set_by_cors,
+        if let Some(error) = pending {
+            return Dispatched::Ready(nest_error_handler(request, &response, error));
+        }
+
+        if let NotFound::Prefixed {
+            prefix,
+            written,
+            excluded,
+        } = not_found
+            && !nest_answers_not_found(prefix, written.as_ref(), excluded, path)
+        {
+            // Router 2 answers an `OPTIONS` request its stack left unanswered with the
+            // methods of the routes whose path matched (`setup()`'s, outside the prefix).
+            if request.method == "OPTIONS" {
+                let allowed: Vec<&str> = stages
+                    .iter()
+                    .filter_map(|stage| match stage {
+                        Stage::Layer(layer) => Some(layer.allows(request)),
+                        _ => None,
+                    })
+                    .flatten()
+                    .copied()
+                    .collect();
+                if !allowed.is_empty() {
+                    return Dispatched::Ready(
+                        crate::packages::serve_static::swagger::options_response(&allowed),
+                    );
+                }
+            }
+            return Dispatched::Ready(express::final_handler_not_found(request));
+        }
+        // Nest registers a final handler that throws
+        // `new NotFoundException(`Cannot ${method} ${originalUrl}`)`.
+        let message = format!("Cannot {} {}", request.method, request.original_url);
+        let reply = reply_thrown(
+            request,
+            &[],
+            &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
         );
+        Dispatched::Ready(reply)
     }
-    // Nest registers a final handler that throws
-    // `new NotFoundException(`Cannot ${method} ${originalUrl}`)`.
-    let message = format!("Cannot {} {}", request.method, request.original_url);
-    let reply = reply_thrown(
-        request,
-        &[],
-        &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
-    );
-    (Dispatched::Ready(reply), set_by_cors)
 }
 
 /// `res.render(view, data)`. Its errors go to `next()`, not to the route's exception

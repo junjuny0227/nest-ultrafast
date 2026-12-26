@@ -21,14 +21,36 @@ pub struct Refused {
     pub close: bool,
 }
 
-/// `handleRequest()`'s body: `request.body`, `undefined` without one. `not_found`: no
-/// route matched, where a type without a parser is let through.
+/// `handleRequest()`'s body: `request.body`, `undefined` without one, of a body that is
+/// there. `not_found`: no route matched, where a type without a parser is let through.
 pub fn read(
     request: &RequestHead,
     raw: &[u8],
     not_found: bool,
     options: Options,
 ) -> Result<Value, Refused> {
+    match check(request, not_found, options)? {
+        None => Ok(Value::Undefined),
+        Some(_) if raw.len() > LIMIT => Err(too_large()),
+        Some(parser) => parse(parser, raw),
+    }
+}
+
+/// `FST_ERR_CTP_BODY_TOO_LARGE`
+pub fn too_large() -> Refused {
+    Refused {
+        thrown: Thrown::http_error(413, "Request body is too large"),
+        close: true,
+    }
+}
+
+/// The parser that reads the request's body (up to [`LIMIT`]), `None` when `request.body`
+/// stays `undefined` and nothing reads it.
+pub fn check(
+    request: &RequestHead,
+    not_found: bool,
+    options: Options,
+) -> Result<Option<Kind>, Refused> {
     let refuse = |status, message: &str| {
         Err(Refused {
             thrown: Thrown::http_error(status, message),
@@ -41,7 +63,7 @@ pub fn read(
         method,
         "DELETE" | "OPTIONS" | "PATCH" | "PUT" | "POST" | "QUERY"
     ) {
-        return Ok(Value::Undefined);
+        return Ok(None);
     }
     let length = request.header("content-length");
     let parser = match request.header("content-type") {
@@ -52,7 +74,7 @@ pub fn read(
             let empty = request.header("transfer-encoding").is_none()
                 && length.as_ref().is_none_or(|length| length.eq_str("0"));
             if empty {
-                return Ok(Value::Undefined);
+                return Ok(None);
             }
             None
         }
@@ -63,18 +85,21 @@ pub fn read(
     };
     let Some(parser) = parser else {
         return if not_found {
-            Ok(Value::Undefined)
+            Ok(None)
         } else {
             refuse(415, UNSUPPORTED)
         };
     };
     let declared = length.map_or(f64::NAN, |length| number::from_js_string(&length));
-    let parsed = if declared > LIMIT as f64 || raw.len() > LIMIT {
-        Err(Thrown::http_error(413, "Request body is too large"))
-    } else {
-        parser.parse(raw)
-    };
-    parsed.map_err(|thrown| Refused {
+    if declared > LIMIT as f64 {
+        return Err(too_large());
+    }
+    Ok(Some(parser))
+}
+
+/// `request.body`, from the bytes `parser` read.
+pub fn parse(parser: Kind, raw: &[u8]) -> Result<Value, Refused> {
+    parser.parse(raw).map_err(|thrown| Refused {
         thrown,
         close: true,
     })
@@ -82,8 +107,9 @@ pub fn read(
 
 const UNSUPPORTED: &str = "Unsupported Media Type";
 
-#[derive(Clone, Copy)]
-enum Kind {
+/// A content type parser.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
     Json,
     Form,
     Text,

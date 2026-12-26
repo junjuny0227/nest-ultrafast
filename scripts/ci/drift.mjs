@@ -24,7 +24,7 @@
 //      them), also into the GitHub job summary ($GITHUB_STEP_SUMMARY).
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
 //      NU0010 allowed; apps without a package.json of their own included), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
-//      observe.mjs, startup.mjs, logs.mjs and schedule.mjs, then `cargo test -p
+//      observe.mjs, startup.mjs, logs.mjs, schedule.mjs and wire.mjs, then `cargo test -p
 //      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
 //      --test file_type_inflate --test fastify --test fastify_static --test cron --test zod --test valibot --test hbs` (the runtime's
 //      ports of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
@@ -419,9 +419,9 @@ function needed(work, script) {
 function appsLeft(work, script, refusedApps) {
   const apps = needed(work, script);
   if (!apps.some((app) => refusedApps.has(app))) return [];
-  // run.mjs, startup.mjs, logs.mjs and schedule.mjs take app names; the others run
+  // run.mjs, startup.mjs, logs.mjs, schedule.mjs and wire.mjs take app names; the others run
   // fixed apps.
-  if (!['run', 'startup', 'logs', 'schedule'].includes(script)) return null;
+  if (!['run', 'startup', 'logs', 'schedule', 'wire'].includes(script)) return null;
   const left = apps.filter((app) => !refusedApps.has(app));
   return left.length > 0 ? left : null;
 }
@@ -546,7 +546,7 @@ async function main() {
 
     for (const mode of modes) {
       const flag = mode === 'native' ? ['--native'] : [];
-      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule']) {
+      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule', 'wire']) {
         console.log(`\n== ${mode} mode: difftest/${script}.mjs`);
         const label = `node difftest/${script}.mjs${flag.length ? ' --native' : ''}`;
         const only = appsLeft(work, script, without);

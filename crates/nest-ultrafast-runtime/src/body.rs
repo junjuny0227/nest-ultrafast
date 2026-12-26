@@ -74,6 +74,18 @@ pub enum Outcome {
     Failed(Thrown),
 }
 
+/// What a parser makes of a request's head.
+pub enum Check {
+    /// Not its request (no body, another type): `next()`.
+    Skip,
+    /// `next(err)` before anything is read.
+    Fail(Thrown),
+    /// `next(err)` once the body is read off (`dump(req)` of body-parser's `read()`).
+    FailAfter(Thrown),
+    /// The body, up to the limit; over it, [`too_large`] once the rest is read off.
+    Read { limit: f64 },
+}
+
 impl Parser {
     /// The parser with body-parser's defaults (Nest's: `extended: true` for urlencoded).
     pub fn new(kind: Kind, raw_body: bool) -> Parser {
@@ -178,29 +190,34 @@ impl Parser {
         Ok(parser)
     }
 
-    /// body-parser's `read()` for this parser: whether the request is its, then the
-    /// charset, the encoding and the limit, then `verify`, then the parse.
+    /// body-parser's `read()` for this parser over a body that is there.
     pub fn run(&self, request: &RequestHead, body: &[u8]) -> Outcome {
+        match self.check(request) {
+            Check::Skip => Outcome::Skipped,
+            Check::Fail(thrown) | Check::FailAfter(thrown) => Outcome::Failed(thrown),
+            Check::Read { limit } if body.len() as f64 > limit => Outcome::Failed(too_large()),
+            Check::Read { .. } => self.parse(request, body),
+        }
+    }
+
+    /// What body-parser's `read()` decides before it reads: whether the request is its,
+    /// then the charset, the encoding and the declared length.
+    pub fn check(&self, request: &RequestHead) -> Check {
         let content_length = request.header("content-length");
         let has_body = request.header("transfer-encoding").is_some()
             || content_length
                 .as_ref()
                 .is_some_and(|length| !number::from_js_string(length).is_nan());
         if !has_body {
-            return Outcome::Skipped;
+            return Check::Skip;
         }
         let Some(content_type) = request.header("content-type").map(|t| t.to_string_lossy()) else {
-            return Outcome::Skipped;
+            return Check::Skip;
         };
         if media_type(&content_type).as_deref() != Some(self.kind.default_type()) {
-            return Outcome::Skipped;
+            return Check::Skip;
         }
-        // `getCharset(req) || defaultCharset`; the raw parser skips the charset.
-        let charset = (self.kind != Kind::Raw).then(|| {
-            charset(&content_type)
-                .filter(|c| !c.is_empty())
-                .unwrap_or_else(|| self.default_charset.clone())
-        });
+        let charset = self.charset(&content_type);
         if let Some(charset) = &charset {
             let valid = match self.kind {
                 Kind::Json => charset.starts_with("utf-"),
@@ -208,13 +225,13 @@ impl Parser {
                 Kind::Text | Kind::Raw => true,
             };
             if !valid {
-                return Outcome::Failed(unsupported_charset(charset));
+                return Check::Fail(unsupported_charset(charset));
             }
             // With `verify`, an unknown charset fails before anything is read.
             if self.raw_body
                 && let Err(failure) = known_charset(charset)
             {
-                return Outcome::Failed(failure);
+                return Check::Fail(failure);
             }
         }
         let encoding = request
@@ -224,14 +241,14 @@ impl Parser {
             .unwrap_or_else(|| "identity".to_owned());
         if encoding != "identity" {
             if !self.inflate {
-                return Outcome::Failed(Thrown::http_error(415, "content encoding unsupported"));
+                return Check::Fail(Thrown::http_error(415, "content encoding unsupported"));
             }
             if ["deflate", "gzip", "br", "zstd"].contains(&encoding.as_str()) {
-                return Outcome::Failed(Thrown::unsupported(format!(
+                return Check::Fail(Thrown::unsupported(format!(
                     "a request body with `Content-Encoding: {encoding}`"
                 )));
             }
-            return Outcome::Failed(Thrown::http_error(
+            return Check::Fail(Thrown::http_error(
                 415,
                 &format!("unsupported content encoding \"{encoding}\""),
             ));
@@ -239,17 +256,31 @@ impl Parser {
         // raw-body: a declared length over the limit fails before reading.
         let declared = content_length.map(|length| number::from_js_string(&length));
         if declared.is_some_and(|length| length > self.limit) {
-            return Outcome::Failed(too_large());
+            return Check::FailAfter(too_large());
         }
         if !self.raw_body
             && let Some(charset) = &charset
             && let Err(failure) = known_charset(charset)
         {
-            return Outcome::Failed(failure);
+            return Check::FailAfter(failure);
         }
-        if body.len() as f64 > self.limit {
-            return Outcome::Failed(too_large());
-        }
+        Check::Read { limit: self.limit }
+    }
+
+    /// `getCharset(req) || defaultCharset`; the raw parser skips the charset.
+    fn charset(&self, content_type: &str) -> Option<String> {
+        (self.kind != Kind::Raw).then(|| {
+            charset(content_type)
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| self.default_charset.clone())
+        })
+    }
+
+    /// What follows the reading, for a request [`Parser::check`] wanted the body of:
+    /// `verify`, then the parse.
+    pub fn parse(&self, request: &RequestHead, body: &[u8]) -> Outcome {
+        let content_type = request.header("content-type").map(|t| t.to_string_lossy());
+        let charset = self.charset(content_type.as_deref().unwrap_or_default());
         let raw = self.raw_body.then(|| body.to_vec());
         let Some(charset) = charset else {
             return Outcome::Parsed {
@@ -288,7 +319,8 @@ fn to_int32(n: f64) -> i32 {
     }
 }
 
-fn too_large() -> Thrown {
+/// raw-body's error for a body over the limit.
+pub fn too_large() -> Thrown {
     Thrown::http_error(413, "request entity too large")
 }
 

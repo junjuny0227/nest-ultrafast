@@ -1481,6 +1481,21 @@ that is a random UUIDv7 is masked as `<uuid N>`, numbered by first appearance, s
 same id must appear in the same places; one taken from `x-request-id` is compared as it
 is.
 
+## Raw connections: `difftest/wire.mjs`
+
+`run.mjs` sends whole requests through an HTTP client. `wire.mjs` sends the bytes of
+`difftest/wire-rows.mjs` over TCP, step by step, to three applications: `wire-express`
+(Nest's default parsers, `rawBody`, a text parser with its own limit, middleware that
+answers before them, multer), `wire-mounted` (`bodyParser: false` and one JSON parser under
+a path) and `wire-fastify`. After every step it waits until the server is quiet and notes
+what arrived. Compared per row: the bytes of every step, when the connection was closed, and
+which handlers ran with which body. So the rows tell an answer given from the head from one
+that waits for the body, and see a handler that runs for a body that broke off.
+
+`node difftest/wire.mjs [--native] [app...] [--only=text] [--show]`; `--oracle` prints what
+Node answers and builds nothing else. Last, per application, the binary gets four bodies of
+64 MiB that no parser may keep, and its memory may grow by 32 MiB at most.
+
 ## Scheduled jobs: `difftest/schedule.mjs`
 
 Jobs of `@nestjs/schedule` write lines on their own clock, and the official sample
@@ -1608,7 +1623,7 @@ tests, in the job that caches each difftest app's generated cargo project:
 the CLI, runs the engine without a program and requires exit 1 with the "without an
 application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`,
 `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`,
-`node difftest/logs.mjs` and `node difftest/schedule.mjs` with no flag. Every app with
+`node difftest/logs.mjs`, `node difftest/schedule.mjs` and `node difftest/wire.mjs` with no flag. Every app with
 a cases file runs, so a new app is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
 is, its payload trailer and what it does when started alone.
 

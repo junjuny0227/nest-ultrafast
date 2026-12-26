@@ -164,6 +164,12 @@ jobs:
       - name: native-mode scheduler difftest
         run: node difftest/schedule.mjs --native
 
+      # Requests over raw sockets: bodies that come slowly, break off or nobody reads, and
+      # requests Node's HTTP parser refuses, on Express and on Fastify; and the memory a
+      # large body takes (difftest/wire.mjs).
+      - name: native-mode wire difftest
+        run: node difftest/wire.mjs --native
+
   # Engine mode, the default (`nest-ultrafast build`): the prebuilt engine plus each
   # app's lowered program, no cargo per app. Every app with a cases file runs, so a new
   # app is guarded without touching this file. A job of its own so the release build
@@ -230,6 +236,9 @@ jobs:
 
       - name: engine-mode scheduler difftest
         run: node difftest/schedule.mjs
+
+      - name: engine-mode wire difftest
+        run: node difftest/wire.mjs
 
       # On failure: what each engine-mode dist/app is and what it does when started alone.
       # The trailer is 32 bytes (length, FNV-1a64, LIR version, format version, "NUAPPLIR"),

@@ -4,7 +4,7 @@
 # ranges from the frontend's registries, installs the NEWEST version inside each one with
 # no lockfile, prints the installed versions against the tested floors (also in the job
 # summary), and runs `nest-ultrafast check` on every difftest app, the difftest in engine
-# and native mode (run, wiring, shutdown, observe) and the runtime's tests that compare its
+# and native mode (run, wiring, shutdown, observe, wire) and the runtime's tests that compare its
 # ports of npm code with the installed packages. Nothing here is pinned to a version, so it
 # runs daily: a release inside a range that answers differently turns it red with no push.
 #
