@@ -378,6 +378,11 @@ async fn next_signal(signals: &mut Option<signal::Listener>) -> &'static str {
 /// Fastify binds other addresses ([`fastify::listen::bind`]).
 async fn bind(app: &App, port: u16, host: Option<&str>) -> io::Result<Vec<TcpListener>> {
     if app.fastify.is_some() {
+        if let Some(what) = unserved(app) {
+            return Err(io::Error::other(format!(
+                "the application on Fastify mounts {what}, which only Express runs here: it does not start without"
+            )));
+        }
         return fastify::listen::bind(port, host).await;
     }
     if let Some(host) = host {
@@ -388,6 +393,18 @@ async fn bind(app: &App, port: u16, host: Option<&str>) -> io::Result<Vec<TcpLis
         Err(_) => TcpListener::bind(SocketAddr::from(([0u8; 4], port))).await?,
     };
     Ok(vec![listener])
+}
+
+/// What an application on Fastify mounts that [`fastify::Service`] has no place for. The
+/// build refuses these; one that gets past it must not answer as if they were not there.
+fn unserved(app: &App) -> Option<&'static str> {
+    if !app.layers.is_empty() {
+        Some("a module's static files or pages")
+    } else if app.cors.is_some() || app.stages.as_ref().is_some_and(|stages| !stages.is_empty()) {
+        Some("middleware")
+    } else {
+        None
+    }
 }
 
 /// The next connection of any listener, and whether it is the first listener's.
@@ -649,5 +666,38 @@ fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
             .scheme_str()
             .zip(parts.uri.authority())
             .map(|(scheme, authority)| (scheme.to_owned(), authority.as_str().to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind;
+    use crate::{App, app::Port, dispatch, fastify, middleware};
+
+    struct Nothing;
+
+    impl middleware::Layer for Nothing {}
+
+    #[test]
+    fn fastify_does_not_start_without_what_only_express_runs() {
+        let app = || {
+            App::new(Port::fixed(0)).fastify(Some(fastify::Setup::new(fastify::Options {
+                strict_media_type: false,
+            })))
+        };
+        let started = |app: App| {
+            crate::io::block_on(bind(&app, 0, Some("127.0.0.1")))
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(started(app()), Ok(()));
+        assert_eq!(
+            started(app().layers(vec![Box::new(Nothing)])),
+            Err("the application on Fastify mounts a module's static files or pages, which only Express runs here: it does not start without".to_owned())
+        );
+        assert_eq!(
+            started(app().stages(dispatch::default_stages(None))),
+            Err("the application on Fastify mounts middleware, which only Express runs here: it does not start without".to_owned())
+        );
     }
 }

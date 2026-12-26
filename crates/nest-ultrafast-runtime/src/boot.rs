@@ -909,7 +909,8 @@ pub fn listen(
         // false`, `registerParserMiddleware()`: Nest's JSON and urlencoded parsers, each
         // unless a parser of that name (`jsonParser`, `urlencodedParser`) is mounted.
         stages.extend(state.cors_option.take().map(Stage::Cors));
-        if state.body_parser {
+        // Fastify parses bodies itself.
+        if state.body_parser && state.fastify.is_none() {
             for kind in [Kind::Json, Kind::Urlencoded] {
                 let applied = stages.iter().any(
                     |stage| matches!(stage, Stage::Parser { parser, .. } if parser.kind == kind),
