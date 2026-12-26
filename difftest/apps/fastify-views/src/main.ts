@@ -10,9 +10,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter());
   app.setGlobalPrefix('v');
-  app.setViewEngine({ templates: join(__dirname, '..', 'views'), engine: { handlebars } });
   // The global prefix does not move the mount.
-  app.useStaticAssets({ root: join(__dirname, '..', 'views'), prefix: '/views' });
+  app
+    .setViewEngine({ templates: join(__dirname, '..', 'views'), engine: { handlebars } })
+    .useStaticAssets({ root: join(__dirname, '..', 'views'), prefix: '/views' });
   await app.listen(process.env.PORT ?? 3000);
 }
 await bootstrap();

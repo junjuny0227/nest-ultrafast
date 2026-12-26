@@ -211,7 +211,7 @@ fn calls_of_the_application_are_refused() {
         (
             "static",
             "app.useStaticAssets({ root: 'public' });",
-            "NU0006 the option `root` of `app.useStaticAssets()` must be an absolute path, without which @fastify/static fails the start, on Fastify here",
+            "NU0006 the option `root` of `app.useStaticAssets()` must be an absolute path here (with another one @fastify/static fails the start)",
             "src/main.ts:7:31",
         ),
         (
@@ -455,6 +455,319 @@ fn the_adapter_needs_12_6_2_of_nests_packages() {
             Vec::new()
         };
         let main = main_ts("new FastifyAdapter()", "await app.listen(4000);");
+        assert_eq!(
+            check(&app, &main, &plain_module()),
+            expected,
+            "{package} {version}"
+        );
+    }
+}
+
+/// `src/main.ts` with these statements (from line 10, column 3), the package handlebars
+/// and `root`, a path.
+fn plugins_ts(statements: &str) -> String {
+    format!(
+        "import {{ NestFactory }} from '@nestjs/core';\nimport {{ FastifyAdapter, NestFastifyApplication }} from '@nestjs/platform-fastify';\nimport handlebars from 'handlebars';\nimport * as all from 'handlebars';\nimport {{ join }} from 'node:path';\nimport {{ AppModule }} from './app.module';\nconst root = join(__dirname, '..', 'public');\nasync function bootstrap() {{\n  const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter());\n  {statements}\n  await app.listen(4000);\n}}\nvoid bootstrap();\n"
+    )
+}
+
+#[test]
+fn options_of_the_plugins_are_refused() {
+    for (statements, message, at) in [
+        (
+            "app.useStaticAssets({ prefix: '/p/' } as any);",
+            "NU0006 `app.useStaticAssets()` on Fastify needs a `root`: @fastify/static fails the start without one",
+            "src/main.ts:10:23",
+        ),
+        (
+            "app.useStaticAssets({ root: 'public' });",
+            "NU0006 the option `root` of `app.useStaticAssets()` must be an absolute path here (with another one @fastify/static fails the start)",
+            "src/main.ts:10:31",
+        ),
+        (
+            "app.useStaticAssets({ root: [root] });",
+            "NU0006 the option `root` of `app.useStaticAssets()` must be an absolute path here (with another one @fastify/static fails the start)",
+            "src/main.ts:10:31",
+        ),
+        (
+            "app.useStaticAssets({ root, prefix: '/p/*' });",
+            "NU0006 the option `prefix` of `app.useStaticAssets()` must be a plain path here that starts with a slash, such as '/public/'",
+            "src/main.ts:10:39",
+        ),
+        (
+            "app.useStaticAssets({ root, prefix: '/p%20/' });",
+            "NU0006 the option `prefix` of `app.useStaticAssets()` must be a plain path here that starts with a slash, such as '/public/'",
+            "src/main.ts:10:39",
+        ),
+        (
+            "app.useStaticAssets({ root, wildcard: false });",
+            "NU0006 the option `wildcard: false` of `app.useStaticAssets()` is not supported on Fastify yet",
+            "src/main.ts:10:31",
+        ),
+        (
+            "app.useStaticAssets({ root, setHeaders: () => {} });",
+            "NU0006 the option `setHeaders` of `app.useStaticAssets()` is not supported on Fastify yet",
+            "src/main.ts:10:31",
+        ),
+        (
+            "app.useStaticAssets({ root, list: true });",
+            "NU0006 the option `list` of `app.useStaticAssets()` is not supported on Fastify yet",
+            "src/main.ts:10:31",
+        ),
+        (
+            "app.useStaticAssets({ root, preCompressed: true });",
+            "NU0006 the option `preCompressed` of `app.useStaticAssets()` is not supported on Fastify yet",
+            "src/main.ts:10:31",
+        ),
+        (
+            "app.useStaticAssets({ root, index: 'a.html' });",
+            "NU0006 the option `index` of `app.useStaticAssets()` must be `false` or an array of names (with a string, @fastify/static finds the index of `/dir/` but not of `/dir`)",
+            "src/main.ts:10:38",
+        ),
+        (
+            "app.useStaticAssets({ root, maxAge: '1d' });",
+            "NU0006 the option `maxAge` of `app.useStaticAssets()` must be a number of milliseconds (strings such as '1d' are not supported yet)",
+            "src/main.ts:10:39",
+        ),
+        (
+            "app.useStaticAssets({ root, etag: process.env.X === '1' });",
+            "NU0006 the option `etag` of `app.useStaticAssets()`: `process.env.X === '1'` is not a literal (it must be known when the application is built)",
+            "src/main.ts:10:37",
+        ),
+        (
+            "app.useStaticAssets({ root, dotfiles: 'maybe' as any });",
+            "NU0006 the option `dotfiles` of `app.useStaticAssets()` must be 'allow', 'deny' or 'ignore'",
+            "src/main.ts:10:41",
+        ),
+        (
+            "app.useStaticAssets({ root, extensions: 'html' as any });",
+            "NU0006 the option `extensions` of `app.useStaticAssets()` must be an array of strings",
+            "src/main.ts:10:43",
+        ),
+        (
+            "app.useStaticAssets({ root });\n  app.useStaticAssets({ root, prefix: '/b/' });",
+            "NU0006 a second `app.useStaticAssets()` without `decorateReply: false` is not supported on Fastify: @fastify/static decorates the reply once (`The decorator 'sendFile' has already been added!`)",
+            "src/main.ts:11:3",
+        ),
+        (
+            "app.useStaticAssets({ root, prefix: '/b' });\n  app.useStaticAssets({ root, prefix: '/b/', decorateReply: false });",
+            "NU0006 a second `app.useStaticAssets()` with the prefix `/b/` is not supported: Fastify's router takes one route `/b/*`",
+            "src/main.ts:11:39",
+        ),
+        (
+            "app.setViewEngine('hbs');",
+            "NU0006 `app.setViewEngine()` takes no string on Fastify (`{ engine: { handlebars }, templates }`): Nest ends the process there (`setViewEngine() doesn't support a string argument.`)",
+            "src/main.ts:10:21",
+        ),
+        (
+            "app.setViewEngine({ engine: { ejs: handlebars } });",
+            "NU0006 the view engine `ejs` is not supported on Fastify: only `handlebars` is",
+            "src/main.ts:10:33",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars: all } });",
+            "NU0006 the engine `handlebars` must be the package's default import here (`import handlebars from 'handlebars'`)",
+            "src/main.ts:10:45",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars: require('handlebars') } });",
+            "NU0006 the engine `handlebars` must be the package's default import here (`import handlebars from 'handlebars'`)",
+            "src/main.ts:10:45",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars }, templates: [root] } as any);",
+            "NU0006 the `templates` of `app.setViewEngine()` must be one path here",
+            "src/main.ts:10:58",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars }, templates: process.env.T });",
+            "NU0006 the `templates` of `app.setViewEngine()`: `process.env.T` is not a literal (it must be known when the application is built)",
+            "src/main.ts:10:58",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars }, layout: 'l' });",
+            "NU0006 the option `layout` of `app.setViewEngine()` is not supported on Fastify yet",
+            "src/main.ts:10:47",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars }, options: {} });",
+            "NU0006 the option `options` of `app.setViewEngine()` is not supported on Fastify yet",
+            "src/main.ts:10:47",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars }, production: true });",
+            "NU0006 the option `production` of `app.setViewEngine()` is not supported on Fastify yet",
+            "src/main.ts:10:47",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars }, maxCache: 5 });",
+            "NU0006 the option `maxCache` of `app.setViewEngine()` is not supported on Fastify yet",
+            "src/main.ts:10:47",
+        ),
+        (
+            "app.setViewEngine({ templates: root } as any);",
+            "NU0006 `app.setViewEngine()` on Fastify needs an `engine` (`{ handlebars }`)",
+            "src/main.ts:10:21",
+        ),
+        (
+            "app.setViewEngine({ engine: { handlebars } });\n  app.setViewEngine({ engine: { handlebars } });",
+            "NU0006 a second `app.setViewEngine()` is not supported on Fastify: @fastify/view decorates the reply once (`The decorator 'view' has already been added!`)",
+            "src/main.ts:11:3",
+        ),
+        (
+            "handlebars.registerHelper('x', () => 'x');\n  app.setViewEngine({ engine: { handlebars } });",
+            "NU0010 `handlebars.registerHelper()` is code of the package handlebars: calling it is not supported",
+            "src/main.ts:10:3",
+        ),
+    ] {
+        refused(
+            "plugin-options",
+            &plugins_ts(statements),
+            &plain_module(),
+            &[(message, at)],
+        );
+    }
+}
+
+/// The build parses the views that routes name, where @fastify/view finds them. A view
+/// that is not there (the last one) is no error, and `layout.hbs` has no meaning.
+#[test]
+fn views_are_checked() {
+    let main = plugins_ts(
+        "app.setViewEngine({ engine: { handlebars }, templates: join(__dirname, '..', 'views') });",
+    );
+    for (render, file, view, message, at) in [
+        (
+            "@Render('a')",
+            "views/a.hbs",
+            "{{> nav}}",
+            "NU0010 not supported in a view yet: a partial (`{{> nav}}`)",
+            "views/a.hbs:1:1",
+        ),
+        (
+            "@Render('a')",
+            "views/a.hbs",
+            "x\n{{#if}}",
+            "NU0010 Handlebars cannot parse this view: Expecting 'COMMENT', 'CONTENT', 'OPEN_RAW_BLOCK', 'OPEN_BLOCK', 'OPEN_INVERSE', 'OPEN_INVERSE_CHAIN', 'INVERSE', 'OPEN_ENDBLOCK', 'OPEN', 'OPEN_UNESCAPED', 'OPEN_PARTIAL', 'OPEN_PARTIAL_BLOCK', got 'EOF'",
+            "views/a.hbs:2:1",
+        ),
+        (
+            "@Render('a.html')",
+            "views/a.html",
+            "{{a b}}",
+            "NU0010 not supported in a view yet: a call of the helper `a` with arguments",
+            "views/a.html:1:1",
+        ),
+        (
+            "@Render('')",
+            "views/x.hbs",
+            "",
+            "NU0001 `@Render()` takes the name of a view here, a non-empty string literal",
+            "src/app.module.ts:6:11",
+        ),
+        ("@Render('gone')", "views/layout.hbs", "{{> nav}}", "", ""),
+    ] {
+        let app = scratch("plugin-views");
+        std::fs::create_dir_all(app.join("views")).unwrap();
+        std::fs::write(app.join(file), view).unwrap();
+        let module = module_ts(
+            "Get, Render",
+            "",
+            &format!("  @Get()\n  {render}\n  index() {{\n    return {{}};\n  }}"),
+        );
+        let expected: Vec<(String, String)> = [(message, at)]
+            .iter()
+            .filter(|(message, _)| !message.is_empty())
+            .map(|(message, at)| ((*message).to_owned(), (*at).to_owned()))
+            .collect();
+        assert_eq!(check(&app, &main, &module), expected, "{render} {view}");
+    }
+}
+
+/// The releases of the packages that Nest loads for the two calls, at their floors and one
+/// release before.
+#[test]
+fn the_plugins_need_their_releases() {
+    let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules");
+    let names = [
+        "@nestjs/platform-fastify",
+        "@fastify/static",
+        "@fastify/send",
+        "@fastify/view",
+        "handlebars",
+        "mime",
+    ];
+    for (package, version, message) in [
+        (
+            "@fastify/static",
+            "10.1.9",
+            "NU0010 @fastify/static 10.1.9 is installed; nest-ultrafast supports >=10.1.10 <11.0.0",
+        ),
+        ("@fastify/static", "10.1.10", ""),
+        (
+            "@fastify/static",
+            "11.0.0",
+            "NU0010 @fastify/static 11.0.0 is installed; nest-ultrafast supports >=10.1.10 <11.0.0",
+        ),
+        (
+            "@fastify/send",
+            "4.2.0",
+            "NU0010 @fastify/static runs @fastify/send 4.2.0, which nest-ultrafast does not reproduce: it supports @fastify/send >=4.2.1 <5.0.0",
+        ),
+        (
+            "mime",
+            "3.0.1",
+            "NU0010 @fastify/static runs mime 3.0.1, which nest-ultrafast does not reproduce: it supports mime 3.0.0",
+        ),
+        (
+            "@fastify/view",
+            "9.1.0",
+            "NU0010 @fastify/view 9.1.0 is installed; nest-ultrafast supports >=10.0.0 <11.0.0, >=11.0.0 <12.0.0, >=12.0.0 <13.0.0",
+        ),
+        ("@fastify/view", "10.0.0", ""),
+        (
+            "@fastify/view",
+            "13.0.0",
+            "NU0010 @fastify/view 13.0.0 is installed; nest-ultrafast supports >=10.0.0 <11.0.0, >=11.0.0 <12.0.0, >=12.0.0 <13.0.0",
+        ),
+        (
+            "handlebars",
+            "4.7.5",
+            "NU0010 handlebars 4.7.5 is installed; nest-ultrafast supports >=4.7.6 <5.0.0",
+        ),
+        ("handlebars", "4.7.6", ""),
+    ] {
+        let app = scratch(&format!(
+            "floor-{}-{version}",
+            package.replace(['@', '/'], "")
+        ));
+        for name in names {
+            let to = app.join("node_modules").join(name);
+            let from = modules.join(name);
+            copy_dir(&from, &to);
+            if name == package {
+                let manifest = to.join("package.json");
+                let mut json: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+                json["version"] = version.into();
+                std::fs::write(&manifest, json.to_string()).unwrap();
+            }
+        }
+        let main = plugins_ts(
+            "app.useStaticAssets({ root });\n  app.setViewEngine({ engine: { handlebars } });",
+        );
+        let expected: Vec<(String, String)> = [message]
+            .iter()
+            .filter(|message| !message.is_empty())
+            .map(|message| {
+                let line = if ["@fastify/view", "handlebars"].contains(&package) {
+                    11
+                } else {
+                    10
+                };
+                ((*message).to_owned(), format!("src/main.ts:{line}:3"))
+            })
+            .collect();
         assert_eq!(
             check(&app, &main, &plain_module()),
             expected,

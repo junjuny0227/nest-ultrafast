@@ -26,7 +26,7 @@
 //      NU0010 allowed; apps without a package.json of their own included), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
 //      observe.mjs, startup.mjs, logs.mjs and schedule.mjs, then `cargo test -p
 //      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
-//      --test file_type_inflate --test fastify --test cron --test zod --test valibot --test hbs` (the runtime's
+//      --test file_type_inflate --test fastify --test fastify_static --test cron --test zod --test valibot --test hbs` (the runtime's
 //      ports of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
 //      strtok3/token-types/@tokenizer/inflate, cron with luxon's zone arithmetic, and zod's
 //      and valibot's schemas with Nest's StandardSchemaValidationPipe messages, and
@@ -58,7 +58,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PACKAGES } from '../../frontend/lib/packages/index.mjs';
-import { CLASS_SERIALIZER, FILE_TYPE_VALIDATOR, FIXED_IN, NEST_CORE, PLATFORM_FASTIFY, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
+import { CLASS_SERIALIZER, FASTIFY_STATIC, FASTIFY_VIEW, FILE_TYPE_VALIDATOR, FIXED_IN, HANDLEBARS, NEST_CORE, PLATFORM_FASTIFY, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
 import { generatePrisma } from '../../difftest/lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -94,6 +94,9 @@ function registries() {
     ['ClassSerializerInterceptor', CLASS_SERIALIZER],
     ['FileTypeValidator', FILE_TYPE_VALIDATOR],
     ['FastifyAdapter', PLATFORM_FASTIFY],
+    ['Fastify static files', FASTIFY_STATIC],
+    ['Fastify views', FASTIFY_VIEW],
+    ["Fastify views' engine", HANDLEBARS],
     ...PACKAGES.map((pkg) => [pkg.specifier, pkg]),
   ];
 }
@@ -564,7 +567,7 @@ async function main() {
     // Fastify's likewise: below the fixing releases the adapter is refused.
     const olderFastify = fixes.find((fix) => [FIXED_IN.fastifyAdapter, FIXED_IN.fastifyCore, FIXED_IN.fastifyCommon].some((f) => f.specifier === fix.specifier && f.version === fix.version));
     const fastify = olderFastify ? [] : ['--test', 'fastify'];
-    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', ...fileType, ...fastify, '--test', 'cron', '--test', 'zod', '--test', 'valibot', '--test', 'hbs'];
+    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', ...fileType, ...fastify, '--test', 'fastify_static', '--test', 'cron', '--test', 'zod', '--test', 'valibot', '--test', 'hbs'];
     const testsLeftOut = [
       olderDetection && ` (file_type and file_type_inflate left out: ${detection.specifier} ${olderDetection}, before ${detection.version})`,
       olderFastify && ` (fastify left out: ${olderFastify.specifier} ${olderFastify.installed}, before ${olderFastify.version})`,
@@ -600,7 +603,7 @@ function summarize(resolved, deps, pins, steps) {
       '- the new release answers differently and the difference is wanted: reproduce it (runtime/translator), re-run the difftest and raise the floor in the registry to the re-measured version;',
       '- the reproduction was wrong all along: fix it;',
       '- not supportable now: lower the ceiling of that range below the release (`>=a.b.c <x.y.z`).',
-      'An OUT OF RANGE row with an exact spec (mime-types, mime-db) means a new release: regenerate the table and bump the pin (docs/architecture.md#version-policy).',
+      'An OUT OF RANGE row with an exact spec (mime-types, mime-db, mime) means a new release: regenerate the table and bump the pin (docs/architecture.md#version-policy).',
     );
   }
   const text = lines.join('\n');

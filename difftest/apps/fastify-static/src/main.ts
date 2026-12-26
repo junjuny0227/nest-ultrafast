@@ -42,8 +42,9 @@ async function bootstrap() {
     extensions: ['html'],
     maxAge: -1,
   });
-  app.useStaticAssets({ root: join(here, '..', 'public', 'sub'), prefix: '/public/nested/', decorateReply: false });
-  app.useStaticAssets({ root: join(here, '..', 'no-such-directory'), prefix: '/gone/', decorateReply: false });
+  // Nest hands back the application.
+  const same = await app.useStaticAssets({ root: join(here, '..', 'public', 'sub'), prefix: '/public/nested/', decorateReply: false });
+  same.useStaticAssets({ root: join(here, '..', 'no-such-directory'), prefix: '/gone/', decorateReply: false });
   await app.listen(process.env.PORT ?? 3000);
 }
 await bootstrap();

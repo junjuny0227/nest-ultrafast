@@ -67,14 +67,14 @@ export function readFastifyStatic(project, node, mounts, refuse) {
     if (value instanceof Problem) throw no(value.node, `the option \`${key}\` of \`app.useStaticAssets()\`: ${value.message} (it must be known when the application is built)`);
     if (value === undefined && key !== 'root') continue;
     const must = (ok, what) => {
-      if (!ok) throw no(at, `the option \`${key}\` of \`app.useStaticAssets()\` must be ${what} on Fastify here`);
+      if (!ok) throw no(at, `the option \`${key}\` of \`app.useStaticAssets()\` must be ${what}`);
     };
     if (key === 'root') {
-      must(value instanceof FsPathValue || (typeof value === 'string' && path.posix.isAbsolute(value)), 'an absolute path, without which @fastify/static fails the start,');
+      must(value instanceof FsPathValue || (typeof value === 'string' && path.posix.isAbsolute(value)), 'an absolute path here (with another one @fastify/static fails the start)');
       options.rootPath = fsPath(project, value);
     } else if (key === 'prefix') {
       const plain = typeof value === 'string' && (value === '' || (value.startsWith('/') && /^[A-Za-z0-9._~/-]+$/.test(value) && !/\/\/|\/\.\.?(?:\/|$)/.test(value)));
-      must(plain, "a plain path that starts with a slash, such as '/public/',");
+      must(plain, "a plain path here that starts with a slash, such as '/public/'");
       if (value) options.serveRoot = value;
       prefixNode = at;
     } else if (key === 'index') {

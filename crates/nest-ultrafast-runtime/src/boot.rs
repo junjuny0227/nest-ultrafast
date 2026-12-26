@@ -783,8 +783,7 @@ fn on_fastify(
     with(|state| match &mut state.fastify {
         Some(setup) => {
             register(setup)?;
-            // Nest's application hands back Fastify's instance: only a statement calls it.
-            Ok(Value::Undefined)
+            Ok(app_value())
         }
         None => Err(Thrown::unsupported(format!(
             "{what} after `app.listen()` (Fastify registers no plugin then)"
@@ -946,12 +945,12 @@ pub fn listen(
         Err(crate::di::InitError::Hook(message)) => return Err(Thrown::error(message)),
         Err(crate::di::InitError::Logger(thrown)) => return Err(thrown),
     }
-    // As the statement form: the line, then the start fails.
     let on_fastify = fastify.is_some();
     let mut app = routes(&container)
         .map_err(Thrown::unsupported)?
         .stages(stages)
         .fastify(fastify);
+    // As the statement form: the line, then the start fails.
     let port = if on_fastify {
         crate::fastify::listen::port(&port)
     } else {
