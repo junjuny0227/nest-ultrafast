@@ -1084,8 +1084,27 @@ they compile against 12.0.0's types, where Nest ignores the option.
 - `difftest/apps/fastify-edge`: **287/287 matched** (M23). Where Fastify and Express
   differ: every kind of reply, find-my-way's matching, the content type parsers and their
   errors, fast-querystring, the request in guards and interceptors.
-- `difftest/apps/fastify-prefix`: **27/27 matched** (M23). A global prefix with excluded
-  routes, a host and a callback of `app.listen()`; also in `startup.mjs` and `logs.mjs`.
+- `difftest/apps/fastify-prefix`: **29/29 matched** (M23). A global prefix with excluded
+  routes, a host and a callback of `app.listen()`, raw UTF-8 in a target; also in
+  `startup.mjs` and `logs.mjs`.
+- `difftest/apps/sample-17-mvc-fastify` (its own `package.json`, @fastify/static 10.1.12,
+  @fastify/view 12.0.1, handlebars 4.7.10): **15/15 matched** (M23). nestjs/nest's
+  `17-mvc-fastify` unchanged but the port: the page, `HEAD`, the static file, the 404s.
+- `difftest/apps/fastify-static`: **441/441 matched** (M23). Six static mounts with other
+  options beside routes under their prefixes: paths and their spellings, percent-decoding,
+  methods, conditions, ranges, content types, files without permission, files made and
+  removed while the servers run. What another case of a name answers depends on the file
+  system, on both servers alike.
+- `difftest/apps/fastify-views`: **66/66 matched** (M23). How a view's name finds its file,
+  every kind of handler result as data, properties that are not own, statuses and headers,
+  blocks and whitespace, views that change while the servers run, under a global prefix.
+- `difftest/apps/fastify-views-production` (`cases/fastify-views-production.env.json`:
+  `NODE_ENV=production`): **111/111 matched** (M23). Templates kept after an edit and a
+  deletion, a missing view that is not, and the 51st view that pushes out the first.
+
+The last four also match under Node.js 22.24.0 and 24.24.0, and with `@nestjs/*` 12.6.2,
+@fastify/static 10.1.10, @fastify/view 10.0.0 and handlebars 4.7.6, with 12.6.3 and
+@fastify/view 11.0.0, with 12.7.0 and 11.1.1, and with 12.7.6 and the newest of each.
 - `difftest/apps/sample-15-mvc` (its own `package.json`, hbs 4.4.0): **9/9 matched** (M22).
   nestjs/nest's `15-mvc` unchanged but the port: the rendered page, `HEAD`, `304`, and the
   static files beside it.

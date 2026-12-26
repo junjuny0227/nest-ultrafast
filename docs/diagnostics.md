@@ -1895,13 +1895,13 @@ What is refused, each at its place:
 | an option of the adapter (`logger`, `trustProxy`, ...) | NU0006 ``the option `logger` of `new FastifyAdapter()` is not supported yet: Fastify's defaults are reproduced`` |
 | a Fastify instance, or options that are no object literal | NU0006 ``` `new FastifyAdapter()` takes no Fastify instance and no options known only at run time here: Fastify's defaults are reproduced ``` |
 | `cors`, `rawBody: true`, `bodyParser: false`, `forceCloseConnections: true`, `instrument` in `NestFactory.create()` | NU0006 ``the option `cors` of `NestFactory.create()` is not supported on Fastify yet: ...`` with the reason |
-| `app.register()`, `inject()`, `use()`, `enableCors()`, `useBodyParser()`, `useStaticAssets()`, `setViewEngine()`, `enableShutdownHooks()` | NU0006 ``` `app.register()` is not supported on Fastify: ... ``` with the reason |
+| `app.register()`, `inject()`, `use()`, `enableCors()`, `useBodyParser()`, `enableShutdownHooks()` | NU0006 ``` `app.register()` is not supported on Fastify: ... ``` with the reason |
 | `app.getHttpAdapter()` and `getInstance()` (hooks, decorators, plugins) | NU0006 ``` `app.getHttpAdapter()` is not supported on Fastify: the adapter and the Fastify instance (`getInstance()`, its hooks, decorators and plugins) are not exposed ``` |
 | an options object of `app.listen()` | NU0006 ``an options object of `app.listen()` is not supported on Fastify yet: it takes a port and a host here`` |
 | a host that is no IP address or `'localhost'` written there | NU0006 ``the host of `app.listen()` on Fastify must be an IP address or 'localhost' written here (`app.listen(port, '0.0.0.0')`): ...`` |
 | `//` in a route path or the global prefix | NU0002 ``a route path with `//` is not supported on Fastify yet: find-my-way matches both slashes there``, NU0006 ``a global prefix with `//` ...`` |
 | two routes of one method whose paths differ in parameter names at most | NU0002 ``the route `GET /a/:y` is declared twice for Fastify's router (as `/a/:x` before): Nest's start fails there (`Method 'GET' already declared for route ...`)`` |
-| `@Res()`, `@Render()`, `@Sse()` | NU0003 ``` `@Res()` is not supported on Fastify yet: what a handler does with Fastify's reply is not reproduced ```, NU0001 ``` `@Render()` is not supported on Fastify yet: views through @fastify/view are not reproduced ```, NU0001 ``` `@Sse()` is not supported on Fastify yet ``` |
+| `@Res()`, `@Sse()` | NU0003 ``` `@Res()` is not supported on Fastify yet: what a handler does with Fastify's reply is not reproduced ```, NU0001 ``` `@Sse()` is not supported on Fastify yet ``` |
 | `@RouteConfig()`, `@RouteConstraints()`, `@RouteSchema()` | NU0001 ``` `@RouteConfig` is not supported yet ``` |
 | another property of the request (`raw`, `log`, `id`, `routeOptions`, `server`, ...), and Express's `request.get()` | NU0004 ``` `request.raw` of Fastify's request is not supported yet ```, ``` `request.get()` is Express's: Fastify's request has no such method (read `request.headers`) ``` |
 | packages reproduced as they answer on Express: `@nestjs/platform-express`, `@nestjs/serve-static`, `@nestjs/throttler`, `@nestjs/passport`, `@nestjs/cache-manager`, `@nestjs/observe`, `express`, `body-parser`, `cookie-parser`, `helmet`; also `fastify` and `@nestjs/platform-fastify/multipart` (imports of types only are none) | NU0010 ``` `@nestjs/throttler` is not supported in an application on Fastify: its guard is reproduced on Express's request and response ``` |
@@ -1909,6 +1909,42 @@ What is refused, each at its place:
 
 Module classes that configure middleware (`configure(consumer)`) and exception filters are
 refused as on Express. The tests are `crates/nest-ultrafast-cli/tests/fastify.rs`.
+
+**Static files.** `app.useStaticAssets({ root, prefix })` is @fastify/static's route
+`<prefix>*` for `GET` and `HEAD`: a more specific route of the application wins, the global
+prefix does not move it, guards and interceptors do not run, and a missing file is Nest's
+404. Only the plain spelling of a path is served (`//`, `.`, `..`, `\` and, on a file system
+that ignores case, another case are 403), a directory answers with its index without a
+redirect, and 412 and 416 are Nest's JSON errors. `root` is an absolute path known when the
+application is built (`join`/`resolve` of `__dirname` or `process.cwd()`, or a string), and
+the files are read while the application runs. The options `index` (`false` or an array),
+`extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge` in milliseconds,
+`immutable`, `acceptRanges` and `decorateReply` are reproduced.
+
+**Views.** `app.setViewEngine({ engine: { handlebars }, templates })`, `handlebars` being
+`import handlebars from 'handlebars'`, with `@Render('name')` is @fastify/view, which calls
+Handlebars without hbs: the same templates as with hbs on Express (its row under
+[NU0010](#nu0010-unsupported-package-api-or-version)) are supported, but
+there is no `layout.hbs`, `layout` and `settings` in the data are plain data, a property that
+is not the object's own renders empty (with Handlebars' notice on stderr), and a name with
+another extension (`page.html`) is that file. The build checks the views that routes name.
+A view is read on every request; under `NODE_ENV=production` its compiled template is kept
+(100 entries, two for each view).
+
+They need `@fastify/static` `>=10.1.10 <11.0.0` with `@fastify/send` `>=4.2.1 <5.0.0` and
+`mime` 3.0.0, `@fastify/view` 10, 11 or 12, and `handlebars` `>=4.7.6 <5.0.0`: another
+release is a NU0010 at the call. Also refused:
+
+| What | Message |
+| --- | --- |
+| `wildcard: false`, `redirect: true`, `setHeaders`, `list`, `preCompressed`, `allowedPath`, `serve`, `constraints`, `prefixAvoidTrailingSlash` | NU0006 ``the option `setHeaders` of `app.useStaticAssets()` is not supported on Fastify yet`` |
+| a relative `root`, an array or none | NU0006 ``the option `root` of `app.useStaticAssets()` must be an absolute path here (with another one @fastify/static fails the start)`` |
+| a `prefix` with other characters than a plain path's | NU0006 ``the option `prefix` of `app.useStaticAssets()` must be a plain path here that starts with a slash, such as '/public/'`` |
+| `index` as a string, `maxAge: '1d'`, a value known only at run time | NU0006 ``the option `maxAge` of `app.useStaticAssets()` must be a number of milliseconds (...)`` |
+| a second mount with the same prefix, or without `decorateReply: false` | NU0006 ``a second `app.useStaticAssets()` without `decorateReply: false` is not supported on Fastify: ...`` (Node fails the start) |
+| another engine, `app.setViewEngine('hbs')`, a second call | NU0006 ``the view engine `ejs` is not supported on Fastify: only `handlebars` is`` |
+| `layout`, `options`, `viewExt`, `defaultContext`, `propertyName`, `production`, `maxCache`, `includeViewExtension` | NU0006 ``the option `layout` of `app.setViewEngine()` is not supported on Fastify yet`` |
+| `@Render()` without `app.setViewEngine()` | NU0001 ``` `@Render('index')` without `app.setViewEngine()` in the bootstrap is not supported on Fastify: ... ``` (Node answers 500) |
 
 ### Standalone application contexts
 
@@ -3268,7 +3304,12 @@ the source code does not show it:
   `#` in the target is part of the query string there (`?a=1#f=2` is `{ a: '1#f=2' }`,
   `/path#a=1` is `{ a: '1' }`), and the binary never sees what follows it: `{ a: '1' }` and
   `{}`. `app.listen()` with a string that is no number (`PORT=abc`) listens on a Unix
-  socket of that name in Node; the binary's start fails and says so.
+  socket of that name in Node; the binary's start fails and says so. A static file is read
+  whole before it is sent, where Fastify streams it. A view that reads a property of a
+  `Date` or another object of a built-in class answers 500 and logs why (Node renders it
+  empty), as does one that changed, after the build, into a template that is not supported
+  (Node logs Handlebars' own error for a syntax error). Errors of views are logged without
+  V8's stack lines (Node 22 and 24 have them for a missing view too).
 
 - **Request-target bytes Node accepts and hyper refuses.** Node's HTTP parser (llhttp)
   accepts some raw bytes in the request target that hyper, through the `http` crate's

@@ -619,8 +619,20 @@ chooses once, in `server.rs`'s `Adapter`: `Adapter::Express` goes to `dispatch::
 with the layers and stages as before, `Adapter::Fastify` to `fastify::Service`, which owns
 what the framework decides (`fastify/router.rs`, `body.rs`, `query.rs`, `reply.rs`,
 `listen.rs`) and calls the same route handlers. What is Nest's is shared: the pipeline,
-the exceptions' bodies, the logger, the container. Static files and views on Fastify
-belong in that module too, before `Service`'s router and beside `reply.rs`.
+the exceptions' bodies, the logger, the container.
+
+`app.useStaticAssets()` and `app.setViewEngine()` register on a `fastify::Setup` that the
+bootstrap fills before it listens. A static mount is a **route** (`router.rs`'s
+`on_prefix`, find-my-way's wildcard, tried last at its place), not a layer in front of the
+router as on Express, and `fastify/files.rs` ports @fastify/static with @fastify/send:
+it shares `stat`, ETags and the mime-types table with Express's `send`, and has its own
+path checks, conditions, ranges and the extensions whose type differs
+(`mime_table.rs`, generated). `fastify/views.rs` is @fastify/view: M22's template parser
+and renderer with `Template::render_direct`, Handlebars' default property access, and the
+plugin's LRU cache in production. In the frontend both are
+`lib/packages/fastify-plugins.mjs`; the version floors are measured
+([diagnostics.md](diagnostics.md#applications-on-fastify)). The tests compare the ports
+with the installed packages: `runtime/tests/fastify.rs`, `fastify_static.rs`, `hbs.rs`.
 
 In the frontend, `readAdapter()` of `lib/fastify.mjs` finds the adapter before anything
 else is read, since it decides what `request` is, which packages are supported and
