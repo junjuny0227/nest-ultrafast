@@ -610,6 +610,23 @@ translated code with Express's objects:
   difftest's normalization, which is the owner's call), express-rate-limit (counters and
   `RateLimit-*` headers across requests), morgan, pino-http and nestjs-pino.
 
+### Fastify, the other HTTP adapter (M23)
+
+An application made with `new FastifyAdapter()` runs on the runtime's `fastify` module, a
+sibling of the Express path, not a set of conditions in it. The IR and the LIR carry
+`bootstrap.fastify` (the installed Fastify's switches, absent on Express), and the server
+chooses once, in `server.rs`'s `Adapter`: `Adapter::Express` goes to `dispatch::start`
+with the layers and stages as before, `Adapter::Fastify` to `fastify::Service`, which owns
+what the framework decides (`fastify/router.rs`, `body.rs`, `query.rs`, `reply.rs`,
+`listen.rs`) and calls the same route handlers. What is Nest's is shared: the pipeline,
+the exceptions' bodies, the logger, the container. Static files and views on Fastify
+belong in that module too, before `Service`'s router and beside `reply.rs`.
+
+In the frontend, `readAdapter()` of `lib/fastify.mjs` finds the adapter before anything
+else is read, since it decides what `request` is, which packages are supported and
+whether Express must be installed; `onFastify()` answers it elsewhere. The floor, 12.6.2,
+is measured: every release from 12.0.0 to 12.7.6 was probed over raw sockets.
+
 ## Guards, interceptors and pipes
 
 A route runs Nest's `RouterExecutionContext.create()` callback, step for step, in
@@ -2708,8 +2725,8 @@ dropped:
   ([The bootstrap](#the-bootstrap-maints));
 - any other value of those, a logger object, `httpsOptions`, `cookies`, `forceConsole`,
   `moduleIdGeneratorAlgorithm`, `routeConflictPolicy`, `routeResolutionStrategy`,
-  an option Nest does not have, and an HTTP adapter as the second argument (`new
-  FastifyAdapter()`) are `NU0006` at the option, each saying why.
+  an option Nest does not have, and an HTTP adapter other than `new ExpressAdapter()` or
+  `new FastifyAdapter()` are `NU0006` at the option, each saying why.
 
 `logger` is the one a real app is most likely to pass. Until `log.rs` reproduced
 `ConsoleLogger`'s levels, it was rejected, because log levels would have filtered lines

@@ -1635,7 +1635,8 @@ Other refusals of bootstrap code, each with its reason: Sentry and OpenTelemetry
 calls (`@sentry/*`, `@opentelemetry/*`), undici's `setGlobalDispatcher()`, worker threads
 and cluster, dotenv's loaders (env files load through `ConfigModule.forRoot()`; since
 0.15.0, in every file: [below](#env-files-outside-configmoduleforroot)), a second
-`NestFactory.create()`, an adapter other than `new ExpressAdapter()`, what `app.listen()`
+`NestFactory.create()`, an adapter other than `new ExpressAdapter()` or
+`new FastifyAdapter()`, what `app.listen()`
 resolves to (the HTTP server), a module-level `const` of the entry file computed after
 other top-level code, a statement after the call of the bootstrap function, and the
 methods of the application that later slices add (Swagger setup). Of Express's layer (B2), each with its reason: other Express
@@ -1773,9 +1774,9 @@ of ... ```. The other values of the defaulted options say why (`autoFlushLogs: f
 `preview: true`, `return503OnClosing: true`, `snapshot: true` likewise), and so do
 `httpsOptions` (``the binary serves HTTP only``), `cookies`, `forceConsole`,
 `moduleIdGeneratorAlgorithm`, `routeConflictPolicy` and `routeResolutionStrategy`.
-Other messages: ``an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not
-supported: nest-ultrafast reproduces Nest on Express, its default adapter`` (`new
-FastifyAdapter()`, also `new ExpressAdapter()`), ``` `instrument` must be the
+Other messages: ``an HTTP adapter other than `new ExpressAdapter()` or `new
+FastifyAdapter()` written here (`NestFactory.create(AppModule, adapter, options)`) is not
+supported`` ([Fastify](#applications-on-fastify)), ``` `instrument` must be the
 `ObserveInstrument` that `createObserveModule()` of @nestjs/observe returns here ```,
 ``` `NestFactory.create()` takes the root module and, optionally, options here ```,
 ``the options of `NestFactory.create()` must be an object literal here``.
@@ -1864,6 +1865,50 @@ error[NU0006]: `dotenv.config()` is not supported yet: it loads env files into `
 error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files into `process.env` when its file loads, and the binary does not run dotenv; env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application
   --> src/main.ts:1:1
 ```
+
+### Applications on Fastify
+
+M23. `NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter())` of
+`@nestjs/platform-fastify` (options after the adapter as above) builds an application that
+answers as Nest on Fastify does: find-my-way's matching (paths are case-sensitive, a
+trailing slash counts, static before parameter, `maxParamLength` 100, Fastify's own 400
+and 414 bodies), the content type parsers with their errors and the 1 MiB `bodyLimit`,
+fast-querystring's flat `@Query()`, `reply.send()`'s headers (no `X-Powered-By`, no
+`ETag`), and `app.listen(port)` on `localhost` only. `request` in guards, interceptors and
+`@Req()` is Fastify's: `method`, `url`, `originalUrl`, `headers`, `params`, `query`,
+`body`, `ip`, `host`, `hostname`, `protocol` and what the application sets itself.
+
+It needs `@nestjs/platform-fastify`, `@nestjs/core` and `@nestjs/common` `>=12.6.2
+<13.0.0`, with `fastify` `>=5.12.8 <6.0.0`, `find-my-way` `>=9.10.2 <10.0.0`,
+`secure-json-parse` `>=4.1.1 <5.0.0` and `fast-querystring` `>=1.1.2 <2.0.0` as they load
+them, and nothing of Express. An older release is a NU0010 at the `new FastifyAdapter()`:
+``` `new FastifyAdapter()` is not supported with this release: @nestjs/core 12.6.1, before
+12.6.2, answers malformed URLs, unmatched routes, forms and a 205 in other ways, which
+nest-ultrafast does not reproduce: update Nest's packages to 12.6.2 or later ```. One
+change inside the range is modelled: from fastify 5.12.10 (`@nestjs/platform-fastify`
+12.7.2) a `Content-Type` whose parameters do not parse (`application/json; a`) is a 415.
+
+What is refused, each at its place:
+
+| What | Message |
+| --- | --- |
+| an option of the adapter (`logger`, `trustProxy`, ...) | NU0006 ``the option `logger` of `new FastifyAdapter()` is not supported yet: Fastify's defaults are reproduced`` |
+| a Fastify instance, or options that are no object literal | NU0006 ``` `new FastifyAdapter()` takes no Fastify instance and no options known only at run time here: Fastify's defaults are reproduced ``` |
+| `cors`, `rawBody: true`, `bodyParser: false`, `forceCloseConnections: true`, `instrument` in `NestFactory.create()` | NU0006 ``the option `cors` of `NestFactory.create()` is not supported on Fastify yet: ...`` with the reason |
+| `app.register()`, `inject()`, `use()`, `enableCors()`, `useBodyParser()`, `useStaticAssets()`, `setViewEngine()`, `enableShutdownHooks()` | NU0006 ``` `app.register()` is not supported on Fastify: ... ``` with the reason |
+| `app.getHttpAdapter()` and `getInstance()` (hooks, decorators, plugins) | NU0006 ``` `app.getHttpAdapter()` is not supported on Fastify: the adapter and the Fastify instance (`getInstance()`, its hooks, decorators and plugins) are not exposed ``` |
+| an options object of `app.listen()` | NU0006 ``an options object of `app.listen()` is not supported on Fastify yet: it takes a port and a host here`` |
+| a host that is no IP address or `'localhost'` written there | NU0006 ``the host of `app.listen()` on Fastify must be an IP address or 'localhost' written here (`app.listen(port, '0.0.0.0')`): ...`` |
+| `//` in a route path or the global prefix | NU0002 ``a route path with `//` is not supported on Fastify yet: find-my-way matches both slashes there``, NU0006 ``a global prefix with `//` ...`` |
+| two routes of one method whose paths differ in parameter names at most | NU0002 ``the route `GET /a/:y` is declared twice for Fastify's router (as `/a/:x` before): Nest's start fails there (`Method 'GET' already declared for route ...`)`` |
+| `@Res()`, `@Render()`, `@Sse()` | NU0003 ``` `@Res()` is not supported on Fastify yet: what a handler does with Fastify's reply is not reproduced ```, NU0001 ``` `@Render()` is not supported on Fastify yet: views through @fastify/view are not reproduced ```, NU0001 ``` `@Sse()` is not supported on Fastify yet ``` |
+| `@RouteConfig()`, `@RouteConstraints()`, `@RouteSchema()` | NU0001 ``` `@RouteConfig` is not supported yet ``` |
+| another property of the request (`raw`, `log`, `id`, `routeOptions`, `server`, ...), and Express's `request.get()` | NU0004 ``` `request.raw` of Fastify's request is not supported yet ```, ``` `request.get()` is Express's: Fastify's request has no such method (read `request.headers`) ``` |
+| packages reproduced as they answer on Express: `@nestjs/platform-express`, `@nestjs/serve-static`, `@nestjs/throttler`, `@nestjs/passport`, `@nestjs/cache-manager`, `@nestjs/observe`, `express`, `body-parser`, `cookie-parser`, `helmet`; also `fastify` and `@nestjs/platform-fastify/multipart` (imports of types only are none) | NU0010 ``` `@nestjs/throttler` is not supported in an application on Fastify: its guard is reproduced on Express's request and response ``` |
+| `SwaggerModule` (the decorators of @nestjs/swagger are accepted) | NU0010 ``` `SwaggerModule` of @nestjs/swagger is not supported on Fastify yet: its pages are reproduced as Express serves them ``` |
+
+Module classes that configure middleware (`configure(consumer)`) and exception filters are
+refused as on Express. The tests are `crates/nest-ultrafast-cli/tests/fastify.rs`.
 
 ### Standalone application contexts
 
@@ -2359,7 +2404,8 @@ a hole (`HOLES[0]!`), a property of a spread call result (`DYNAMIC.k`, from
 `TypeError: Cannot read properties of undefined (reading 'code')` when it defines the
 class with `RATES[1].code`, so that rejection is needed, not only cautious.
 
-**Nest itself.** Nest core is checked the same way, where the application calls
+**Nest itself.** (An application on Fastify: [its own ranges](#applications-on-fastify).)
+Nest core is checked the same way, where the application calls
 `NestFactory.create()`: `@nestjs/core` (where `NestFactory` is declared),
 `@nestjs/common` and `@nestjs/platform-express` (as Nest loads them from it) must be
 `>=12.0.0 <13.0.0` (since M18; `>=12.5.0` from M16, `>=12.6.2` before), Express (from the
@@ -3214,6 +3260,15 @@ the source code does not show it:
   plain fragment, `#x`, is served by both). Browsers, `curl` and
   `fetch()` never send a fragment, and absolute-form targets come only from proxies; a
   raw client (Node's `http.request()` with such a `path`) can send both.
+
+- **(M23) Applications on Fastify.** Besides the entries about the HTTP layer around this
+  one, which hold on Fastify too (measured at `@nestjs/platform-fastify` 12.6.3, Node
+  26.15.0): a request target in absolute-form (`GET http://host/path`), whose URL
+  Fastify's request and messages show whole, answers 500 and logs why; Node routes it. A
+  `#` in the target is part of the query string there (`?a=1#f=2` is `{ a: '1#f=2' }`,
+  `/path#a=1` is `{ a: '1' }`), and the binary never sees what follows it: `{ a: '1' }` and
+  `{}`. `app.listen()` with a string that is no number (`PORT=abc`) listens on a Unix
+  socket of that name in Node; the binary's start fails and says so.
 
 - **Request-target bytes Node accepts and hyper refuses.** Node's HTTP parser (llhttp)
   accepts some raw bytes in the request target that hyper, through the `http` crate's

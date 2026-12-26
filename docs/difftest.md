@@ -1079,6 +1079,13 @@ through the release switches V1 (`schemaPathKeys`), V2 (`schemaMessagesCut`) and
 at 12.0.0, 12.4.2, 12.5.0 and 12.6.3. The edge apps pass `maxErrorMessagesLength` `as object` so that
 they compile against 12.0.0's types, where Nest ignores the option.
 
+- `difftest/apps/sample-10-fastify` (its own `package.json`, `@nestjs/platform-fastify`
+  12.6.3): **20/20 matched** (M23). The official sample; the one change is the port.
+- `difftest/apps/fastify-edge`: **287/287 matched** (M23). Where Fastify and Express
+  differ: every kind of reply, find-my-way's matching, the content type parsers and their
+  errors, fast-querystring, the request in guards and interceptors.
+- `difftest/apps/fastify-prefix`: **27/27 matched** (M23). A global prefix with excluded
+  routes, a host and a callback of `app.listen()`; also in `startup.mjs` and `logs.mjs`.
 - `difftest/apps/sample-15-mvc` (its own `package.json`, hbs 4.4.0): **9/9 matched** (M22).
   nestjs/nest's `15-mvc` unchanged but the port: the rendered page, `HEAD`, `304`, and the
   static files beside it.
