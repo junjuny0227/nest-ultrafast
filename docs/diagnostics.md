@@ -235,7 +235,12 @@ application (see NU0001). `exceptionFactory` is not supported.
 handler `req.file` and `req.files`, which the interceptors of
 [file uploads](#file-uploads-multer) set (without one they are `undefined`). Nest runs
 the global, controller and handler pipes on them, then their own, with `metadata.type`
-`custom`. `@UploadedFile('x')` reads `req.x`, which multer never sets: only
+`custom`. An application that uses `@UploadedFile()` may not set `request.file` itself
+(NU0004: ``assigning `request.file` is not supported in an application that uses
+`@UploadedFile()`: set on the request, it is what Nest gives the handler, and nest-ultrafast
+reads only what an upload interceptor stored``), and the same holds for `@UploadedFiles()`
+and `request.files`; the check is for the whole application, not per route.
+`@UploadedFile('x')` reads `req.x`, which multer never sets: only
 `@UploadedFile()` and `@UploadedFile('file')` are accepted. Their own pipes may be any
 of the above or `ParseFilePipe`: the class, `new ParseFilePipe({ validators,
 fileIsRequired, errorHttpStatusCode })`, or `new ParseFilePipeBuilder()` with
@@ -1080,8 +1085,8 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   application's function was not read as its call; and `15e1b75` refused an object literal's
   logging method (`` `helpers` ... which calls `console.log()` ``, which Node does not call
   there), where `88d94fb` passed;
-- `await` in the initializer of a module-level value (top-level `await` of an ES module),
-  read or not: `` `await` in the initializer of a module-level value is not supported yet: Node
+- `await` in the initializer of a module-level value (top-level `await` of an ES module)
+  outside the entry file's [bootstrap](#top-level-bootstrap), read or not: `` `await` in the initializer of a module-level value is not supported yet: Node
   waits for it while the file loads (top-level `await` of an ES module), and the binary computes
   module-level values without waiting ``. A value a route read ended `check` before with the
   lowering's unlocated `` `await` outside an async function `` (exit 2);
@@ -1398,7 +1403,8 @@ and, from the frontend, ``` `config.get()` calls a method of a factory parameter
 ## NU0006: unsupported bootstrap
 
 The entry file (found the way `nest start` finds it, [NU0008](#nu0008-project-setup))
-must declare a bootstrap function and call it once. The function must contain
+must declare a bootstrap function and call it once, or hold the bootstrap's statements at
+its top level ([below](#top-level-bootstrap)). The function must contain
 `const app = await NestFactory.create(RootModule);` (or with options, see below), then
 optionally `app.useGlobalPipes(...)`, `app.useGlobalGuards(...)` and
 `app.useGlobalInterceptors(...)` with instances (`new ValidationPipe({ ... })`,
@@ -1426,6 +1432,13 @@ the difftest's cases and by `difftest/startup.mjs`
   number or out of range, a port in use, a host that does not resolve) and after it (the
   statements after `listen()` throw). Without a handler, a failed start exits with
   status 1, as Node does for the unhandled rejection.
+- <a id="top-level-bootstrap"></a>**No function** (M23): `const app = await
+  NestFactory.create(AppModule)` and the statements after it at the top level of the entry
+  file (an ES module), on Express and on Fastify. They run in Node's order. Only the entry
+  file's own statements can read `app` and the `const`s computed after it; a function, a
+  class or another file that does is a NU0004: ``` `app` is a `const` the entry file computes
+  with or after a top-level `await`: only the entry file's own statements can read it here,
+  not a function, a class or another file (pass it as an argument) ```.
 - **`const`s.** In the entry file, the bootstrap's file and the function: `const`s of
   literals, of `process.env` reads, of expressions over them (operators, templates,
   `?:`) and arrays of them. The listen port and host, the global prefix, CORS options and
@@ -1448,7 +1461,8 @@ the difftest's cases and by `difftest/startup.mjs`
   `Number()`/`String()`/`parseInt(x, 10)`; values read after `listen()` are computed
   again, for `ConfigService` only. And `app.get(SomeService)` of a class a module of the
   application provides: its synchronous methods are called on the instance Nest's
-  `app.get()` returns, the one the controllers get.
+  `app.get()` returns, the one the controllers get. Either may be called in place
+  (M23): `app.listen(app.get(ConfigService).get('PORT'))`.
 - **Nest's `Logger`** (`@nestjs/common`): `new Logger()` and `new Logger(context)` (a
   literal or a `const`) in the entry file or the bootstrap, their `log`, `error`, `warn`,
   `debug`, `verbose` and `fatal` lines and the static `Logger.*` ones, after
@@ -1587,6 +1601,17 @@ real Nest in both build modes by `difftest/apps/bootstrap-code` and its
     (`j:`) and `req.secret`.
   The headers middleware sets are on every later reply: the route's, Nest's 404 and error
   replies, static files and CORS preflights (`Vary` added to as `vary()` does).
+
+Four messages about the bootstrap's form (M23):
+
+- ``the HTTP adapter of `NestFactory.create()` must be `new ExpressAdapter()` or `new
+  FastifyAdapter()` written as the argument here, not chosen when the application starts:
+  the binary is built for one adapter``;
+- ``this `NestFactory.create()` is not in the bootstrap nest-ultrafast reads: the entry
+  file's top-level statements and the functions of the application they call``;
+- `a statement after the awaited call of the bootstrap function is not supported yet`;
+- `` `swagger.DocumentBuilder` of a namespace import of @nestjs/swagger is not supported in
+  the bootstrap's code: import `DocumentBuilder` by its name ``.
 
 What is still not supported gets a located diagnostic with the reason. A probe app (a copy
 of `difftest/apps/bootstrap-config` with this `main.ts`, checked at M15 B2 and again at
@@ -1904,8 +1929,14 @@ What is refused, each at its place:
 | `@Res()`, `@Sse()` | NU0003 ``` `@Res()` is not supported on Fastify yet: what a handler does with Fastify's reply is not reproduced ```, NU0001 ``` `@Sse()` is not supported on Fastify yet ``` |
 | `@RouteConfig()`, `@RouteConstraints()`, `@RouteSchema()` | NU0001 ``` `@RouteConfig` is not supported yet ``` |
 | another property of the request (`raw`, `log`, `id`, `routeOptions`, `server`, ...), and Express's `request.get()` | NU0004 ``` `request.raw` of Fastify's request is not supported yet ```, ``` `request.get()` is Express's: Fastify's request has no such method (read `request.headers`) ``` |
-| packages reproduced as they answer on Express: `@nestjs/platform-express`, `@nestjs/serve-static`, `@nestjs/throttler`, `@nestjs/passport`, `@nestjs/cache-manager`, `@nestjs/observe`, `express`, `body-parser`, `cookie-parser`, `helmet`; also `fastify` and `@nestjs/platform-fastify/multipart` (imports of types only are none) | NU0010 ``` `@nestjs/throttler` is not supported in an application on Fastify: its guard is reproduced on Express's request and response ``` |
+| packages reproduced as they answer on Express: `@nestjs/platform-express`, `@nestjs/serve-static`, `@nestjs/throttler`, `@nestjs/passport`, `@nestjs/cache-manager`, `@nestjs/observe`, `express`, `body-parser`, `cookie-parser`, `helmet`, `multer`, `passport`, `passport-jwt`, `passport-local`, `hbs`; also `fastify` and `@nestjs/platform-fastify/multipart` (imports of types only are none) | NU0010 ``` `@nestjs/throttler` is not supported in an application on Fastify: its guard is reproduced on Express's request and response ```, with the reason of each package |
 | `SwaggerModule` (the decorators of @nestjs/swagger are accepted) | NU0010 ``` `SwaggerModule` of @nestjs/swagger is not supported on Fastify yet: its pages are reproduced as Express serves them ``` |
+
+It does not matter how such a package gets into the application. `import`,
+`import x = require()`, `require()` and `import()` are refused where they name it. What a
+file of the application re-exports (`export { X } from`, `export *`) is refused where the
+application uses it: ``` `ThrottlerGuard` of @nestjs/throttler is not supported in an
+application on Fastify: its guard is reproduced on Express's request and response ```.
 
 Module classes that configure middleware (`configure(consumer)`) and exception filters are
 refused as on Express. The tests are `crates/nest-ultrafast-cli/tests/fastify.rs`.
