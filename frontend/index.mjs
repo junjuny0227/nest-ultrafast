@@ -26,7 +26,7 @@ import { loadProject } from './lib/project.mjs';
 import { schemasOf } from './lib/standard-schema.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 37;
+export const IR_VERSION = 38;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });

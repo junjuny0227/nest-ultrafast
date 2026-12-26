@@ -860,6 +860,8 @@ export function checkTopLevelPackageCalls(project, bag) {
         if (ts.isCallExpression(node) || ts.isNewExpression(node)) topLevelCall(node, statement, loaded);
         ts.forEachChild(node, visit);
       };
+      // The entry file's statements are code (`readBootstrapCode` compiled or refused them).
+      if (project.entryStatements?.has(statement)) continue;
       visit(statement);
     }
   }

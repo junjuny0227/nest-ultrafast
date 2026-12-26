@@ -3064,6 +3064,16 @@ impl Builder<'_, '_> {
             });
             return Ok(());
         }
+        if let Receiver::Value { object, callee } = receiver {
+            self.expr(object, code)?;
+            self.exprs(args, code)?;
+            code.push(Op::CallValue {
+                method: method.to_owned(),
+                callee: format!("{callee}.{method}"),
+                argc: args.len() as u32,
+            });
+            return Ok(());
+        }
         if let Receiver::Dependency { name } = receiver {
             let (dep, shape) = self.dep(name)?;
             if class.is_none() || shape == Shape::Dynamic {
@@ -3101,7 +3111,7 @@ impl Builder<'_, '_> {
             Receiver::Dependency { name } => lir::Receiver::Dep {
                 index: self.dep(name)?.0,
             },
-            Receiver::Provider { .. } | Receiver::Local { .. } => {
+            Receiver::Provider { .. } | Receiver::Local { .. } | Receiver::Value { .. } => {
                 unreachable!("called by name above")
             }
         };

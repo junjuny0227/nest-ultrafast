@@ -339,6 +339,11 @@ export const BOOT_REPORTED = Symbol('boot-reported');
 const POISONED = Symbol('poisoned');
 /** The entry functions compiled from entry files, for the IR's `functions`. */
 const entryFunctions = [];
+/**
+ * The `const`s of the entry file that its entry function computes, in order with its other
+ * statements (`const app = await NestFactory.create(...)`): only those statements read them.
+ */
+const entryConsts = new Set();
 
 /**
  * The executable statements of the entry file as one async function (IR `functions`,
@@ -347,6 +352,7 @@ const entryFunctions = [];
  * handler's statements after it): a rejection is Node's unhandled rejection.
  */
 export function compileEntry({ program, checker }, entryFile, statements, bag, { invocations }) {
+  for (const statement of statements) if (ts.isVariableStatement(statement)) statement.declarationList.declarations.forEach((d) => entryConsts.add(d));
   const compiler = new Compiler(program, checker, null, { async: true, route: false, returnsPromise: false });
   compiler.assigned = assignedSymbols(checker, entryFile);
   compiler.entry = true;
@@ -2051,12 +2057,14 @@ class Compiler {
     if (ts.isBindingElement(declaration)) {
       let root = declaration.parent;
       while (root && !ts.isVariableDeclaration(root)) root = root.parent;
+      if (root && entryConsts.has(root)) throw new Unsupported(node, ENTRY_CONST(node.text), MODULE_HELP);
       if (root && isModuleVariable(root)) {
         throw new Unsupported(node, `\`${node.text}\` comes from a destructuring module-level declaration, which is not supported yet`, MODULE_HELP);
       }
       return null;
     }
     if (!isModuleVariable(declaration)) return null;
+    if (entryConsts.has(declaration)) throw new Unsupported(node, ENTRY_CONST(node.text), MODULE_HELP);
     const flags = declaration.parent.flags;
     if (!(flags & ts.NodeFlags.Const)) {
       throw new Unsupported(node, `\`${node.text}\` is a module-level \`${flags & ts.NodeFlags.Let ? 'let' : 'var'}\`: only module-level \`const\`s are supported yet`, MODULE_HELP);
@@ -2803,6 +2811,9 @@ class Compiler {
       const parameter = ts.isIdentifier(receiver) ? this.localOf(receiver) : null;
       // `config.get('X')` in `useFactory: (config: ConfigService) => ...`
       if (parameter?.kind === 'injected') return this.injectedCall(node, callee, receiver, parameter, name);
+      // `app.get(ConfigService).get('X')` in the bootstrap's code: the same call without a `const`.
+      const got = bootRegistry?.gotProvider(this, receiver);
+      if (got) return this.injectedCall(node, callee, receiver, got, name);
       const dependency =
         parameter?.kind === 'dependency'
           ? parameter.name
@@ -3075,12 +3086,13 @@ class Compiler {
   /**
    * `config.get('X')` on a factory parameter that holds what `inject` gives it: called
    * by name on whatever instance that is (the wiring check makes sure it is one), as
-   * Node calls `config.get` on the instance Nest passes.
+   * Node calls `config.get` on the instance Nest passes. A provider without a name
+   * (`app.get(X)` itself) is the receiver's value.
    */
   injectedCall(node, callee, receiver, local, name) {
     const call = (target) => ({
       kind: 'methodCall',
-      receiver: { kind: 'local', name: local.name },
+      receiver: local.name === undefined ? { kind: 'value', object: this.expression(receiver), callee: callText(receiver) } : { kind: 'local', name: local.name },
       class: target,
       method: name,
       args: node.arguments.map((arg) => this.expression(arg)),
@@ -4800,6 +4812,12 @@ function requireMainTest(checker, node) {
   return (requireMain(left) && ambient(right, 'module')) || (requireMain(right) && ambient(left, 'module')) ? operator : null;
 }
 
+/** `app.get(...)`: how V8's messages print a call. */
+function callText(node) {
+  const call = ts.isAwaitExpression(node) ? unwrap(node.expression) : node;
+  return ts.isCallExpression(call) ? `${call.expression.getText()}(...)` : node.getText();
+}
+
 function firstLineOf(node) {
   const text = node.getText().split('\n')[0].trim();
   return text.length > 60 ? `${text.slice(0, 57)}...` : text;
@@ -4997,6 +5015,8 @@ const MODULE_CODE_TAIL_USING =
 const PACKAGE_DECORATOR_TAIL = 'and the binary does not run that code then: of a package\'s decorators it computes only the arguments it translates, when the application starts';
 const UNKNOWN_DECORATOR_TAIL = 'and the binary cannot tell where this decorator comes from (the application or a package), so it does not run it';
 const STATIC_BLOCK_TAIL = 'Node runs it when the class is defined, and the binary does not run static blocks yet';
+const ENTRY_CONST = (name) =>
+  `\`${name}\` is a \`const\` the entry file computes with or after a top-level \`await\`: only the entry file's own statements can read it here, not a function, a class or another file (pass it as an argument)`;
 const MODULE_AWAIT = '`await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting';
 const CLASS_PART_TAIL = (what) => `Node computes it when the class is defined, which ${what}, and the binary does not run it`;
 const DECORATOR_TAIL =
@@ -6693,7 +6713,7 @@ function classesDefinedOnLoad(file) {
 }
 
 /** The first `await` of `expression` outside the functions it makes, or null. */
-function awaitIn(expression) {
+export function awaitIn(expression) {
   let found = null;
   const visit = (node) => {
     if (found || ts.isFunctionLike(node) || ts.isClassLike(node)) return;

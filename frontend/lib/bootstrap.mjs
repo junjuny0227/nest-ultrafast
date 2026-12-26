@@ -12,8 +12,8 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import { Code, DiagnosticBag } from './diagnostics.mjs';
-import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
-import { checkFastifyCall, checkFastifyHost, checkFastifyOptions, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
+import { BOOT_REPORTED, Unsupported, awaitIn, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
+import { checkFastifyCall, checkFastifyHost, checkFastifyOptions, choosesAdapter, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { FASTIFY_VIEW_HELP, readFastifyStatic, readFastifyViews } from './packages/fastify-plugins.mjs';
@@ -1796,6 +1796,9 @@ class BootCode {
 
 const ENTRY_HELP =
   "the entry file runs as code: declarations (functions, `const`s, classes), statements such as `dotenv`-free setup calls and `if (require.main === module) { ... }`, and one call of the bootstrap function (`bootstrap();`, `void bootstrap();`, `await bootstrap();`, `bootstrap().then(() => { ... })` or `.catch(handler)`), with nothing after it: Node runs what follows while the bootstrap waits";
+const AFTER_CALL = 'a statement after the call of the bootstrap function is not supported: Node runs it while the bootstrap waits, at its first `await`';
+/** The same for the entry file's statement `invoked`: Node waits at a top-level `await`. */
+const afterCall = (invoked) => (ts.isExpressionStatement(invoked) && ts.isAwaitExpression(invoked.expression) ? 'a statement after the awaited call of the bootstrap function is not supported yet' : AFTER_CALL);
 const APP_HELP =
   'the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them';
 const CONTEXT_HELP =
@@ -1892,7 +1895,11 @@ function readBootstrapCode(project, bag) {
   const invocations = new Map();
   let startFailure = null;
   let executable = false;
+  // A top-level `const` with an `await` was read: from there on, the `const`s that compute
+  // something are the entry function's, in order with its statements.
+  let awaited = false;
   let invoked = null;
+  const reportedBefore = bag.items.length;
   const fail = (node, message, help = ENTRY_HELP) => bag.at(node, Code.BOOTSTRAP, message, { help });
   for (const statement of entryFile.statements) {
     if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement)) continue;
@@ -1911,15 +1918,32 @@ function readBootstrapCode(project, bag) {
         const init = d.initializer && unwrap(d.initializer);
         return !(init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)));
       });
+      // `const app = await NestFactory.create(...)`: a statement of the entry function, and
+      // so is each `const` after it whose value its place could change.
+      awaited ||= values.some((d) => (d.initializer && awaitIn(d.initializer)) || awaitIn(d.name));
+      const impure = values.some((d) => {
+        // A `Logger` is its context, wherever it is made.
+        const logger = awaited && d.initializer && newLogger(checker, unwrap(d.initializer));
+        return logger ? !(logger.arguments ?? []).every((arg) => isPure(context, arg)) : !d.initializer || !isPure(context, d.initializer);
+      });
+      if (awaited && impure) {
+        if (invoked) {
+          fail(statement, afterCall(invoked));
+          continue;
+        }
+        statements.push(statement);
+        executable = true;
+        continue;
+      }
       // Module-level values: computed as the files load, before the entry file's
       // statements; a value computed after one of them would see what it did.
-      if (executable && values.some((d) => !d.initializer || !isPure(context, d.initializer))) {
+      if (executable && impure) {
         fail(statement, 'a module-level `const` of the entry file computed after other top-level code is not supported yet: nest-ultrafast computes module-level values before the entry file\'s statements run');
       }
       continue;
     }
     if (invoked) {
-      fail(statement, 'a statement after the call of the bootstrap function is not supported: Node runs it while the bootstrap waits, at its first `await`');
+      fail(statement, afterCall(invoked));
       continue;
     }
     const found = entryInvocations(project, statement, bag, context);
@@ -1939,6 +1963,7 @@ function readBootstrapCode(project, bag) {
     executable = true;
   }
   // Without a call of a bootstrap function, the entry file's statements are the bootstrap.
+  project.entryStatements = new Set(statements);
   const entry = compileEntry(project, entryFile, statements, bag, { invocations });
   // `bootstrap()` and what it calls: their `NestFactory.create()` and `app` calls.
   compileHelpersNow(project, bag);
@@ -1958,7 +1983,11 @@ function readBootstrapCode(project, bag) {
   if (!state.rootModule) {
     // A refused `NestFactory.create()` has its own diagnostic.
     if (state.createNode) return null;
-    fail(invoked ?? entryFile, 'the bootstrap code never calls `NestFactory.create()`', APP_HELP);
+    const made = applicationCall(project);
+    if (!made) fail(invoked ?? entryFile, 'the bootstrap code never calls `NestFactory.create()`', APP_HELP);
+    else if (!reportedInStatement(bag, made, reportedBefore)) {
+      fail(made, `this \`NestFactory.${made.expression.name.text}()\` is not in the bootstrap nest-ultrafast reads: the entry file's top-level statements and the functions of the application they call`, APP_HELP);
+    }
     return null;
   }
   return {
@@ -1992,6 +2021,33 @@ function readBootstrapCode(project, bag) {
   };
 }
 
+/** The first `NestFactory.create()` or `createApplicationContext()` in the files Node loads, or null. */
+function applicationCall(project) {
+  const { checker, program } = project;
+  const find = (node) => {
+    if (
+      ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['create', 'createApplicationContext'].includes(node.expression.name.text) &&
+      packageExport(checker, unwrap(node.expression.expression), ['@nestjs/core'])?.name === 'NestFactory'
+    ) return node;
+    return ts.forEachChild(node, find) ?? null;
+  };
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || !project.loads?.bodyStart.has(file)) continue;
+    const found = find(file);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Whether a diagnostic of `bag` from index `from` on is in the top-level statement that holds `node`. */
+function reportedInStatement(bag, node, from) {
+  const file = node.getSourceFile();
+  const statement = ts.findAncestor(node, (n) => n.parent === file);
+  const start = file.getLineAndCharacterOfPosition(statement.getStart(file)).line + 1;
+  const end = file.getLineAndCharacterOfPosition(statement.getEnd()).line + 1;
+  return bag.items.slice(from).some((d) => d.file === bag.relative(file.fileName) && d.line >= start && d.line <= end);
+}
+
 /**
  * Whether the application's static mounts (`app.useStaticAssets()`, and the one of each
  * `SwaggerModule.setup()`) go through `serveFiles()`: `@nestjs/platform-express` 12.7.0
@@ -2019,7 +2075,7 @@ function entryInvocations(project, statement, bag, context) {
       const before = found.length;
       visit(child);
       if (found.length > before && index < list.length - 1) {
-        bag.at(list[index + 1], Code.BOOTSTRAP, 'a statement after the call of the bootstrap function is not supported: Node runs it while the bootstrap waits, at its first `await`', { help: ENTRY_HELP });
+        bag.at(list[index + 1], Code.BOOTSTRAP, AFTER_CALL, { help: ENTRY_HELP });
         ok = false;
       }
     });
@@ -2714,14 +2770,20 @@ function bootRegistry(project, bag, state) {
         options = third;
         third = undefined;
       }
-      if (!moduleArg || third || extra.length > 0 || (options && isAdapterValue(checker, options))) {
-        throw refuse(node, (options && isAdapterValue(checker, options)) || third
-          ? 'an HTTP adapter other than `new ExpressAdapter()` or `new FastifyAdapter()` written here (`NestFactory.create(AppModule, adapter, options)`) is not supported'
-          : '`NestFactory.create()` takes the root module and, optionally, `new ExpressAdapter()` or `new FastifyAdapter()` and options here', OPTIONS_HELP);
+      // An adapter the build does not know: the modules are read all the same.
+      let adapterProblem = null;
+      if (options === second && second && choosesAdapter(checker, second)) {
+        adapterProblem = refuse(second, 'the HTTP adapter of `NestFactory.create()` must be `new ExpressAdapter()` or `new FastifyAdapter()` written as the argument here, not chosen when the application starts: the binary is built for one adapter', OPTIONS_HELP);
+      } else if (moduleArg && ((options && isAdapterValue(checker, options)) || third)) {
+        adapterProblem = refuse(node, 'an HTTP adapter other than `new ExpressAdapter()` or `new FastifyAdapter()` written here (`NestFactory.create(AppModule, adapter, options)`) is not supported', OPTIONS_HELP);
+      }
+      if (!moduleArg || (extra.length > 0 && !adapterProblem)) {
+        throw refuse(node, '`NestFactory.create()` takes the root module and, optionally, `new ExpressAdapter()` or `new FastifyAdapter()` and options here', OPTIONS_HELP);
       }
       const rootModule = classDeclarationOf(checker, moduleArg);
-      if (!rootModule || isFromPackage(rootModule)) throw refuse(moduleArg, 'the root module must be a class declared in this application, known when the application is built');
+      if (!rootModule || isFromPackage(rootModule)) throw adapterProblem ?? refuse(moduleArg, 'the root module must be a class declared in this application, known when the application is built');
       state.rootModule = rootModule;
+      if (adapterProblem) throw adapterProblem;
       let corsNode = null;
       if (options) {
         const read = readCreateOptions(project, options, bag, { dynamicCors: true });
@@ -2841,7 +2903,7 @@ function bootRegistry(project, bag, state) {
           const last = rest.at(-1) && unwrap(rest.at(-1));
           const callback = last && (ts.isArrowFunction(last) || ts.isFunctionExpression(last)) ? rest.pop() : null;
           if (rest.length > 1) throw refuse(rest[1], '`app.listen()` takes a port, a host and a callback here', PORT_HELP);
-          if (onFastify() && checker.getTypeAtLocation(port).flags & ts.TypeFlags.Object) throw refuse(port, 'an options object of `app.listen()` is not supported on Fastify yet: it takes a port and a host here', PORT_HELP);
+          if (onFastify() && isListenOptions(checker, port)) throw refuse(port, 'an options object of `app.listen()` is not supported on Fastify yet: it takes a port and a host here', PORT_HELP);
           if (onFastify() && rest[0]) checkFastifyHost(rest[0], constantString(checker, rest[0]), refuse);
           const values = [compiler.expression(port)];
           if (rest[0]) values.push(compiler.expression(rest[0]));
@@ -3161,6 +3223,13 @@ function swaggerReader(project, bag, state, refuse) {
       while (ts.isPropertyAccessExpression(base) || ts.isCallExpression(base) || ts.isNewExpression(base)) base = unwrap(base.expression);
       if (!ts.isIdentifier(base)) return null;
       const name = swaggerName(base);
+      const imported = resolveSymbol(checker, base);
+      if (name !== null && imported.flags & ts.SymbolFlags.ValueModule) {
+        // Refused already, by name, on Fastify (fastify.mjs `readAdapter`).
+        const member = base.parent.name.text;
+        if (onFastify() && member === 'SwaggerModule') throw BOOT_REPORTED;
+        throw fail(node, `\`${base.text}.${member}\` of a namespace import of @nestjs/swagger is not supported in the bootstrap's code: import \`${member}\` by its name`);
+      }
       if (name === null) {
         // A `DocumentBuilder` kept in a variable and configured statement by statement.
         const type = checker.getTypeAtLocation(base).getSymbol();
@@ -3472,6 +3541,21 @@ function appListen(checker, statement, appSymbol) {
   const { expression: receiver, name } = expression.expression;
   if (name.text !== 'listen' || !ts.isIdentifier(receiver)) return null;
   return resolveSymbol(checker, receiver) === appSymbol ? expression : null;
+}
+
+/**
+ * Whether `app.listen()`'s first argument is an options object by its type. The type of a
+ * call of a generic method (`config.get('PORT')`) is only what `listen()` asks for: what it
+ * returns is read when the application starts, and the runtime refuses an object then.
+ */
+function isListenOptions(checker, node) {
+  node = unwrap(node);
+  if (ts.isCallExpression(node)) {
+    const declaration = checker.getResolvedSignature(node)?.getDeclaration();
+    const signature = declaration && checker.getSignatureFromDeclaration(declaration);
+    if (signature && !(checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Object)) return false;
+  }
+  return Boolean(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Object);
 }
 
 const PORT_HELP =

@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 37;
+pub const IR_VERSION: u32 = 38;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1577,6 +1577,9 @@ pub enum Receiver {
     /// ([`Function::objects`]): called by name. `class` of the call is the parameter's
     /// declared class, if it is one of the application.
     Local { name: String },
+    /// `app.get(X).method(...)` in the bootstrap's code: `object` is evaluated first and
+    /// called by name; `callee` is its source, for V8's messages.
+    Value { object: Box<Expr>, callee: String },
 }
 
 /// A built-in prototype other than `Object.prototype` ([`Expr::CheckedMember`]).

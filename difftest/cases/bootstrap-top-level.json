@@ -1,0 +1,8 @@
+[
+  {"name": "GET /api/notes", "method": "GET", "path": "/api/notes"},
+  {"name": "GET /notes", "method": "GET", "path": "/notes"},
+  {"name": "GET /api/echo?name=a", "method": "GET", "path": "/api/echo?name=a"},
+  {"name": "GET /api/echo", "method": "GET", "path": "/api/echo"},
+  {"name": "POST /api/echo", "method": "POST", "path": "/api/echo", "headers": {"content-type": "application/json"}, "body": "{\"a\":[1,2]}"},
+  {"name": "GET /api/notes again", "method": "GET", "path": "/api/notes"}
+]

@@ -38,7 +38,21 @@ export function isFastifyAdapter(checker, node) {
 
 /** An HTTP adapter as the second argument of `NestFactory.create()`, wherever it was made. */
 export function isAdapterValue(checker, node) {
-  return ts.isNewExpression(unwrap(node)) || ['ExpressAdapter', 'FastifyAdapter', 'AbstractHttpAdapter'].includes(checker.getTypeAtLocation(node).symbol?.name);
+  return ts.isNewExpression(unwrap(node)) || isAdapterType(checker, checker.getTypeAtLocation(node));
+}
+
+/** Whether `type`, or a part of a union, is an HTTP adapter of Nest or a class that extends one. */
+function isAdapterType(checker, type) {
+  if (type.isUnion()) return type.types.some((part) => isAdapterType(checker, part));
+  if (['ExpressAdapter', 'FastifyAdapter', 'AbstractHttpAdapter'].includes(type.symbol?.name)) return true;
+  return Boolean(type.isClassOrInterface() && checker.getBaseTypes(type).some((base) => isAdapterType(checker, base)));
+}
+
+/** An adapter chosen when the application starts: `flag ? new ExpressAdapter() : new FastifyAdapter()`, `x ?? new FastifyAdapter()`. */
+export function choosesAdapter(checker, node) {
+  node = unwrap(node);
+  const chosen = ts.isConditionalExpression(node) || (ts.isBinaryExpression(node) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(node.operatorToken.kind));
+  return chosen && isAdapterType(checker, checker.getTypeAtLocation(node));
 }
 
 /** Every property name of a `FastifyRequest` without plugins (own and inherited). */
