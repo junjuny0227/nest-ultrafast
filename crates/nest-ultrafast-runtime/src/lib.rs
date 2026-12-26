@@ -22,6 +22,8 @@
 //!   `StandardSchemaSerializerInterceptor` with zod and valibot schemas.
 //! - [`exception`]: Nest's `HttpException` bodies and the built-in exception filter.
 //! - [`express`]: `res.send` semantics (headers, weak ETag, freshness/304, HEAD).
+//! - [`fastify`]: the same for `@nestjs/platform-fastify`: its router, body parsers,
+//!   query string, replies and listen addresses.
 //! - [`middleware`]: Express layers that modules mount after the routes;
 //!   [`packages`]: what official Nest packages do at run time, one module each.
 //! - `server`: the hyper HTTP/1.1 listener; `signal`: `enableShutdownHooks()` signals.
@@ -36,6 +38,7 @@ mod dispatch;
 pub mod env;
 pub mod exception;
 pub mod express;
+pub mod fastify;
 pub mod io;
 pub mod js;
 pub mod log;

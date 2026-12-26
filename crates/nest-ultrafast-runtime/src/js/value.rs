@@ -214,8 +214,9 @@ impl<T: Holder + fmt::Debug> fmt::Debug for Shared<T> {
 pub struct Object {
     properties: Vec<(JsString, Value)>,
     /// `Object.create(null)` (Node's query string, Express route params): it has no
-    /// `toString`, so converting it to a string throws.
-    null_prototype: bool,
+    /// `toString`, so converting it to a string throws. The text is what `console.log`
+    /// prints before the braces.
+    null_prototype: Option<&'static str>,
     /// An instance of a class of the application: `console.log` prints the class name
     /// before the braces.
     class: Option<ClassRef>,
@@ -269,8 +270,18 @@ impl Object {
     pub fn with_null_prototype() -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: true,
+            null_prototype: Some("[Object: null prototype]"),
             class: None,
+        }
+    }
+
+    /// An instance of a function whose `prototype` has none itself, as fast-querystring
+    /// and find-my-way make theirs: like [`Object::with_null_prototype`], but printed
+    /// with the function's `name`.
+    pub fn with_null_prototype_of(name: &'static str) -> Self {
+        Object {
+            null_prototype: Some(name),
+            ..Object::with_null_prototype()
         }
     }
 
@@ -278,7 +289,7 @@ impl Object {
     pub fn instance_of(name: &str) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Named(Arc::from(name))),
         }
     }
@@ -287,7 +298,7 @@ impl Object {
     pub fn of_function(function: super::function::Function) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Function(function)),
         }
     }
@@ -304,7 +315,7 @@ impl Object {
     pub fn instance_of_class(class: &'static Class) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Class(class)),
         }
     }
@@ -333,7 +344,7 @@ impl Object {
     pub fn caught(thrown: Arc<crate::exception::Thrown>) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Thrown(thrown)),
         }
     }
@@ -342,7 +353,7 @@ impl Object {
     pub fn caught_stack(thrown: Arc<crate::exception::Thrown>) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Stack(thrown)),
         }
     }
@@ -351,7 +362,7 @@ impl Object {
     pub fn date(time: f64) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Date(time)),
         }
     }
@@ -380,7 +391,7 @@ impl Object {
     pub fn new_collection(set: bool) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Collection {
                 set,
                 table: super::collections::Table::default(),
@@ -392,7 +403,7 @@ impl Object {
     pub fn iterator(cursor: super::collections::Cursor) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Iterator(cursor)),
         }
     }
@@ -401,7 +412,7 @@ impl Object {
     pub fn node_object(node: super::node::NodeObject) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Node(node)),
         }
     }
@@ -488,7 +499,7 @@ impl Object {
     pub fn response(request: Arc<crate::request::Request>) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Response(crate::request::ResponseRef(request))),
         }
     }
@@ -528,7 +539,7 @@ impl Object {
     pub fn app() -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::App { selected: false }),
         }
     }
@@ -537,7 +548,7 @@ impl Object {
     pub fn selected_context() -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::App { selected: true }),
         }
     }
@@ -551,7 +562,7 @@ impl Object {
     pub fn injected(injected: crate::di::Injected) -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: false,
+            null_prototype: None,
             class: Some(ClassRef::Injected(injected)),
         }
     }
@@ -596,6 +607,11 @@ impl Object {
     }
 
     pub fn has_null_prototype(&self) -> bool {
+        self.null_prototype.is_some()
+    }
+
+    /// What `console.log` prints before the braces of an object without a prototype.
+    pub fn null_prototype_name(&self) -> Option<&'static str> {
         self.null_prototype
     }
 
@@ -787,7 +803,7 @@ impl Value {
             // `Array.prototype.toString` is `join(',')`; null and undefined are empty,
             // and so is an array already being joined (a cycle).
             Value::Array(items) => join_array(items, &JsString::from(","))?,
-            Value::Object(object) if object.borrow().null_prototype => {
+            Value::Object(object) if object.borrow().has_null_prototype() => {
                 return Err(TypeError(
                     "Cannot convert object to primitive value".to_owned(),
                 ));

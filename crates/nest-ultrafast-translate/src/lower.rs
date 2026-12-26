@@ -220,6 +220,50 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
     Ok(Ok(lowered))
 }
 
+/// Routes of one method whose paths differ in parameter names at most: find-my-way
+/// throws for the second, which ends the start, where Express takes the first match.
+fn declared_twice(mapped: &[crate::nest::MappedRoute<'_>]) -> Vec<Diagnostic> {
+    let mut seen: HashMap<(String, String), &str> = HashMap::new();
+    let mut out = Vec::new();
+    for route in mapped {
+        let pattern: Vec<&str> = route
+            .path
+            .split('/')
+            .map(|segment| {
+                if segment.starts_with(':') {
+                    ":"
+                } else {
+                    segment
+                }
+            })
+            .collect();
+        let method = format!("{:?}", route.route.http_method).to_uppercase();
+        match seen.entry((method, pattern.join("/"))) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(&route.path);
+            }
+            std::collections::hash_map::Entry::Occupied(entry) => out.push(Diagnostic {
+                code: "NU0002",
+                message: format!(
+                    "the route `{} {}` is declared twice for Fastify's router (as `{}` before): Nest's start fails there (`Method '{}' already declared for route ...`)",
+                    entry.key().0,
+                    route.path,
+                    entry.get(),
+                    entry.key().0
+                ),
+                help: Some(
+                    "Fastify takes one route per method and path, whatever the names of the parameters"
+                        .to_owned(),
+                ),
+                file: route.route.source.file.clone(),
+                line: route.route.source.line,
+                column: route.route.source.column,
+            }),
+        }
+    }
+    out
+}
+
 /// The zstd frame of the Swagger UI files the frontend read (base64 in the IR).
 fn swagger_blob(program: &Program) -> Result<Vec<u8>, String> {
     use base64::Engine;
@@ -976,6 +1020,9 @@ impl<'a> Lowering<'a> {
             module_order,
             program.bootstrap.global_prefix.as_ref(),
         );
+        if program.bootstrap.fastify.is_some() {
+            self.diagnostics.extend(declared_twice(&mapped));
+        }
         let global_guards = self.global_enhancers(EnhancerKind::Guard, module_order)?;
         let global_interceptors = self.global_enhancers(EnhancerKind::Interceptor, module_order)?;
         let global_pipes = self.global_enhancers(EnhancerKind::Pipe, module_order)?;
@@ -1297,6 +1344,7 @@ impl<'a> Lowering<'a> {
                 assets_size: s.assets_size,
             }),
             context: b.context,
+            fastify: b.fastify,
             route_lines: if b.app_logger {
                 crate::nest::route_lines(self.wiring, modules, b.global_prefix.as_ref())
                     .into_iter()

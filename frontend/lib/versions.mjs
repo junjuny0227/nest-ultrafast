@@ -230,6 +230,10 @@ export const MODELLED_IN = {
   // W3 (M22) hbs lib/hbs.js: a `settings` in the view's data without a views directory is
   // an error with a message of its own; before, the `TypeError` of using it.
   viewSettingsChecked: { specifier: 'hbs', version: '4.4.0' },
+  // F1 (M23) fastify lib/content-type.js: a `Content-Type` whose parameters do not parse
+  // (`application/json; a`) is not valid (415); before, what does not parse is skipped.
+  // @nestjs/platform-fastify pins it from 12.7.2 on. Carried by the IR's `fastify`.
+  fastifyMediaType: { specifier: 'fastify', version: '5.12.10' },
   // M17b (D2): cron's `time.js`, the two DST changes after 4.4.0, carried per `CronTime`
   // (`cronReleaseOf`, crates/nest-ultrafast-runtime/src/packages/schedule/cron.rs
   // `CronRelease`) since an application's own cron and the one @nestjs/schedule loads
@@ -333,6 +337,28 @@ export const NEST_CORE = {
   ],
 };
 
+/** Nest core of an application on Fastify: nothing of Express. */
+export const NEST_CORE_FASTIFY = { ...NEST_CORE, runtime: NEST_CORE.runtime.filter(([name]) => name !== '@nestjs/platform-express' && name !== 'express') };
+
+/**
+ * What `new FastifyAdapter()` runs (M23). @nestjs/platform-fastify pins fastify,
+ * find-my-way and fast-querystring exactly. Its floor is measured: every release from
+ * 12.0.0 to 12.7.6 was probed over raw sockets, and up to 12.6.1 the subset answers
+ * differently in the not-found router (12.0.2), empty parameters (12.1.3), router errors
+ * (12.2.0), `__proto__` in a form (12.5.0), absolute-form targets (12.6.0) and a 205
+ * (12.6.2).
+ */
+export const PLATFORM_FASTIFY = {
+  specifier: '@nestjs/platform-fastify',
+  versions: ['>=12.6.2 <13.0.0'],
+  runtime: [
+    ['fastify', '>=5.12.8 <6.0.0', '@nestjs/platform-fastify'],
+    ['find-my-way', '>=9.10.2 <10.0.0', 'fastify'],
+    ['secure-json-parse', '>=4.1.1 <5.0.0', 'fastify'],
+    ['fast-querystring', '>=1.1.2 <2.0.0', '@nestjs/platform-fastify'],
+  ],
+};
+
 /**
  * What Nest's `ValidationPipe` loads from `@nestjs/common` (`loadPackage`): the runtime
  * reproduces class-validator's rules and class-transformer's `plainToInstance`.
@@ -375,7 +401,7 @@ export const CLASS_SERIALIZER = {
   runtime: [['class-transformer', '>=0.5.1 <0.6.0', '@nestjs/common']],
 };
 
-export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.2.1 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
+export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.2.1 <6.0.0 (or @nestjs/platform-fastify >=12.6.2 <13.0.0 on fastify >=5.12.8 <6.0.0) and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 

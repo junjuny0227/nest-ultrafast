@@ -1022,6 +1022,14 @@ fn entry_main(
         ),
     );
     line(w, &format!("        context: {},", bootstrap.context));
+    let fastify = match bootstrap.fastify {
+        None => "None".to_owned(),
+        Some(options) => format!(
+            "Some(nest_ultrafast_runtime::fastify::Options {{ strict_media_type: {} }})",
+            options.strict_media_type
+        ),
+    };
+    line(w, &format!("        fastify: {fastify},"));
     line(w, "    });");
     line(w, &format!("    // {}", functions.doc(entry)));
     line(w, "    let outcome = {");

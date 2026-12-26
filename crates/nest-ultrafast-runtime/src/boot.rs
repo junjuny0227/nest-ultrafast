@@ -95,6 +95,8 @@ pub struct Plan {
     /// and the process ends once the entry's code settled and nothing is pending
     /// ([`finish`]).
     pub context: bool,
+    /// `new FastifyAdapter()` given to `NestFactory.create()`.
+    pub fastify: Option<crate::fastify::Options>,
 }
 
 /// The `SwaggerModule` calls of the bootstrap's code ([`Call::SwaggerDocument`],
@@ -131,6 +133,8 @@ struct State {
     static_assets: Vec<serve_static::Options>,
     serve_files: bool,
     swagger: SwaggerPlan,
+    /// [`Plan::fastify`]
+    fastify: Option<crate::fastify::Options>,
     /// What `app.getUrl()` resolves to, once the server listens.
     url: Option<String>,
 }
@@ -179,6 +183,7 @@ pub fn plan(plan: Plan) {
         static_assets: plan.static_assets,
         serve_files: plan.serve_files,
         swagger: plan.swagger,
+        fastify: plan.fastify,
         url: None,
         context: plan.context,
         closing: false,
@@ -867,7 +872,7 @@ pub fn listen(
     host: Option<Value>,
     callback: Option<js::function::Function>,
 ) -> Result<Value, Thrown> {
-    let (container, stages, signals) = with(|state| {
+    let (container, stages, signals, fastify) = with(|state| {
         if state.url.is_some() {
             return Err(Thrown::unsupported("a second `app.listen()`".to_owned()));
         }
@@ -893,7 +898,12 @@ pub fn listen(
                 }
             }
         }
-        Ok((container, stages, state.shutdown_signals.take()))
+        Ok((
+            container,
+            stages,
+            state.shutdown_signals.take(),
+            state.fastify,
+        ))
     })?;
     let routes = hook(|hooks| hooks.1.take(), "`app.listen()`")?;
     let cors = stages
@@ -913,9 +923,14 @@ pub fn listen(
     }
     let mut app = routes(&container)
         .map_err(Thrown::unsupported)?
-        .stages(stages);
+        .stages(stages)
+        .fastify(fastify);
     // As the statement form: the line, then the start fails.
-    let port = match Port::value(port).resolve() {
+    let port = match fastify {
+        Some(_) => crate::fastify::listen::port(&port),
+        None => Port::value(port).resolve(),
+    };
+    let port = match port {
         Ok(port) => port,
         Err(message) => return Err(exit(failed(&message))),
     };

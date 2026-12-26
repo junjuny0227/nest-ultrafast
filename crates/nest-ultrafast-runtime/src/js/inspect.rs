@@ -510,9 +510,9 @@ impl Ctx {
                         pairs: cursor.yields_entries(),
                         items: cursor.remaining(),
                     };
-                } else if object.has_null_prototype() {
-                    braces.0 = "[Object: null prototype] {".to_owned();
-                    constructor_name = "[Object: null prototype]".to_owned();
+                } else if let Some(name) = object.null_prototype_name() {
+                    braces.0 = format!("{name} {{");
+                    constructor_name = name.to_owned();
                 } else if let Some(name) = object.class_name() {
                     braces.0 = format!("{name} {{");
                     constructor_name = name.to_owned();

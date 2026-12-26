@@ -374,6 +374,9 @@ pub struct App {
     /// What Express runs before the router, when the bootstrap's code mounted it
     /// ([`crate::boot`]); else [`crate::dispatch::default_stages`] of `cors`.
     pub(crate) stages: Option<Vec<crate::dispatch::Stage>>,
+    /// `new FastifyAdapter()`: what answers instead of Express (whose `cors`, `layers`,
+    /// `stages` and `not_found` are then unused).
+    pub(crate) fastify: Option<crate::fastify::Options>,
 }
 
 /// `app.enableShutdownHooks()`: the container whose hooks run, and the signals.
@@ -398,7 +401,14 @@ impl App {
             not_found: NotFound::Nest,
             layers: Vec::new(),
             stages: None,
+            fastify: None,
         }
+    }
+
+    /// The application runs on Fastify.
+    pub(crate) fn fastify(mut self, options: Option<crate::fastify::Options>) -> Self {
+        self.fastify = options;
+        self
     }
 
     /// What runs before the router, in order (the bootstrap's code mounted it).

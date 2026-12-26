@@ -5,6 +5,7 @@ import { posix } from 'node:path';
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
+import { FASTIFY_HELP, onFastify } from './fastify.mjs';
 import {
   classChain,
   compileConstructor,
@@ -2164,6 +2165,10 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
       if (header) headers.push(header);
     } else if (decorator.nest?.name === 'Render') {
       // The top one wins: decorators run bottom up, and each replaces the metadata.
+      if (onFastify()) {
+        bag.at(decorator.node, Code.DECORATOR, '`@Render()` is not supported on Fastify yet: views through @fastify/view are not reproduced', { help: FASTIFY_HELP });
+        continue;
+      }
       const view = readRender(decorator, bag);
       if (view) render ??= view;
     } else {
@@ -2178,6 +2183,10 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
   }
   const decorator = routeDecorators[0];
   const sse = decorator.nest.name === 'Sse';
+  if (sse && onFastify()) {
+    bag.at(decorator.node, Code.DECORATOR, '`@Sse()` is not supported on Fastify yet', { help: FASTIFY_HELP });
+    return null;
+  }
   if (sse) {
     // `@Sse(path, { maxPendingDataLength })` (12.2.0+): the limit only acts on a client
     // that stops reading, which is not reproduced.
@@ -2275,7 +2284,7 @@ function readHeader(decorator, bag) {
   }
   if (RESERVED_HEADERS.has(name.toLowerCase())) {
     bag.at(args[0], Code.DECORATOR, `\`@Header('${name}', ...)\` is not supported yet`, {
-      help: 'Express sets or reads this header itself; M1 translates other response headers',
+      help: `${onFastify() ? 'Fastify' : 'Express'} sets or reads this header itself; M1 translates other response headers`,
     });
     return null;
   }
@@ -2408,6 +2417,10 @@ function readRequestParam(reader, parameter, decorator) {
     return null;
   };
   const kind = REQUEST_DECORATORS.get(decorator.nest.name);
+  if (kind === 'Res' && onFastify()) {
+    bag.at(decorator.node, Code.HANDLER_PARAMETERS, `\`@${decorator.text}()\` is not supported on Fastify yet: what a handler does with Fastify's reply is not reproduced`, { help: FASTIFY_HELP });
+    return null;
+  }
   if (decorator.args === null) return fail(decorator.node, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``);
   if (parameter.dotDotDotToken || parameter.initializer || !ts.isIdentifier(parameter.name)) {
     return fail(parameter.name, `the parameter of \`@${decorator.text}()\` must be a plain name here (no default, rest or destructuring)`);

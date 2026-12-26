@@ -18,7 +18,7 @@ use hyper::{Request, Response, body::Incoming, server::conn::http1, service::ser
 use hyper_util::rt::TokioIo;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
 };
 
 use tokio::{sync::watch, task::JoinSet};
@@ -30,6 +30,7 @@ use crate::{
     di::ShutdownPhase,
     dispatch::{self, Dispatched, NotFound, Stage},
     express::RequestHead,
+    fastify,
     js::JsString,
     middleware::Layer,
     signal,
@@ -43,7 +44,7 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Opt
         return Ok(Some(status));
     }
     crate::io::runtime().block_on(async move {
-        let listener = bind(port, host.as_deref()).await?;
+        let listeners = bind(&app, port, host.as_deref()).await?;
         eprintln!("nest-ultrafast: listening on port {port}");
         // Before @nestjs/core 12.1.1, the server's `listen()` callback flushes the lines
         // `bufferLogs` kept: a throw there is an uncaught exception (status 1).
@@ -60,7 +61,7 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Opt
             return Ok(Some(1));
         }
         if let Some(listening) = app.listening {
-            let url = format!("http://{}", url_host(listener.local_addr()?));
+            let url = format!("http://{}", url_host(listeners[0].local_addr()?));
             let _realm = crate::realm::enter();
             let outcome = listening(&url);
             crate::js::run_microtasks();
@@ -81,15 +82,15 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Opt
                 }
             }
         }
-        let stages = app
-            .stages
-            .unwrap_or_else(|| dispatch::default_stages(app.cors));
-        accept_loop(
-            Arc::new((app.routes, app.layers, app.not_found, stages)),
-            listener,
-            app.shutdown,
-        )
-        .await
+        let adapter = Adapter::new(
+            app.fastify,
+            app.routes,
+            app.layers,
+            app.not_found,
+            app.stages,
+            app.cors,
+        );
+        accept_loop(Arc::new(adapter), listeners, app.shutdown).await
     })
 }
 
@@ -111,17 +112,18 @@ static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<Option
 /// `server.listen(port, host)` from `app.listen()` in bootstrap code: binds, then serves
 /// on the runtime while that code goes on. The URL `app.getUrl()` resolves to.
 pub(crate) fn start(app: App, port: u16, host: Option<String>) -> io::Result<String> {
-    let listener = crate::io::block_on(bind(port, host.as_deref()))?;
+    let listeners = crate::io::block_on(bind(&app, port, host.as_deref()))?;
     eprintln!("nest-ultrafast: listening on port {port}");
-    let url = format!("http://{}", url_host(listener.local_addr()?));
-    let stages = app
-        .stages
-        .unwrap_or_else(|| dispatch::default_stages(app.cors));
-    let task = crate::io::runtime().spawn(accept_loop(
-        Arc::new((app.routes, app.layers, app.not_found, stages)),
-        listener,
-        app.shutdown,
-    ));
+    let url = format!("http://{}", url_host(listeners[0].local_addr()?));
+    let adapter = Adapter::new(
+        app.fastify,
+        app.routes,
+        app.layers,
+        app.not_found,
+        app.stages,
+        app.cors,
+    );
+    let task = crate::io::runtime().spawn(accept_loop(Arc::new(adapter), listeners, app.shutdown));
     *SERVED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(task);
@@ -144,15 +146,64 @@ pub(crate) fn served() -> Option<io::Result<()>> {
     )
 }
 
-type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound, Vec<Stage>);
+/// Nest's HTTP adapter: what answers the requests. This is the one place where the server
+/// tells Express ([`dispatch`]) from Fastify ([`fastify`]).
+enum Adapter {
+    Express {
+        routes: Vec<Route>,
+        layers: Vec<Box<dyn Layer>>,
+        not_found: NotFound,
+        stages: Vec<Stage>,
+    },
+    Fastify(fastify::Service),
+}
+
+impl Adapter {
+    fn new(
+        fastify: Option<fastify::Options>,
+        routes: Vec<Route>,
+        layers: Vec<Box<dyn Layer>>,
+        not_found: NotFound,
+        stages: Option<Vec<Stage>>,
+        cors: Option<cors::Cors>,
+    ) -> Adapter {
+        match fastify {
+            Some(options) => Adapter::Fastify(fastify::Service::new(options, routes)),
+            None => Adapter::Express {
+                routes,
+                layers,
+                not_found,
+                stages: stages.unwrap_or_else(|| dispatch::default_stages(cors)),
+            },
+        }
+    }
+
+    /// The reply, and the headers the `cors` middleware adds to it.
+    fn start(&self, head: &RequestHead, body: &Bytes) -> (Dispatched, Vec<(String, String)>) {
+        match self {
+            Adapter::Express {
+                routes,
+                layers,
+                not_found,
+                stages,
+            } => dispatch::start(routes, layers, not_found, stages, head, body),
+            Adapter::Fastify(service) => (service.start(head, body), Vec::new()),
+        }
+    }
+
+    /// Express writes header names as they are set (`Content-Type`), Fastify lower-cased.
+    fn title_case(&self) -> bool {
+        matches!(self, Adapter::Express { .. })
+    }
+}
 
 /// Serves until a shutdown signal (`Ok(None)`, after the shutdown hooks; the signal is
 /// raised again) or until the process ends on its own: `Ok(Some(status))` at once, as
 /// Node exits on an uncaught exception without closing anything
 /// ([`crate::boot::ended`]).
 async fn accept_loop(
-    routes: Arc<Routes>,
-    listener: TcpListener,
+    adapter: Arc<Adapter>,
+    listeners: Vec<TcpListener>,
     shutdown: Option<Shutdown>,
 ) -> io::Result<Option<u8>> {
     let mut signals = match &shutdown {
@@ -163,27 +214,28 @@ async fn accept_loop(
     let mut connections = JoinSet::new();
     let received = loop {
         tokio::select! {
-            accepted = listener.accept() => {
+            accepted = accept(&listeners) => {
                 let (stream, peer) = accepted?;
                 // `req.socket.remoteAddress`: Node writes an IPv4-mapped peer of a
                 // dual-stack socket as `::ffff:a.b.c.d`, as Rust does.
                 let remote = peer.ip().to_string();
-                let routes = Arc::clone(&routes);
+                let adapter = Arc::clone(&adapter);
+                let title_case = adapter.title_case();
                 let mut closed = closed.clone();
                 connections.spawn(async move {
                     let armed = Arc::new(AtomicBool::new(false));
-                    let stream = ZeroLength::new(stream, Arc::clone(&armed));
+                    let stream = ZeroLength::new(stream, Arc::clone(&armed), title_case);
                     let service = service_fn(move |request| {
-                        let routes = Arc::clone(&routes);
+                        let adapter = Arc::clone(&adapter);
                         let armed = Arc::clone(&armed);
                         let remote = remote.clone();
                         async move {
-                            Ok::<_, Infallible>(respond(&routes, request, &armed, remote).await)
+                            Ok::<_, Infallible>(respond(&adapter, request, &armed, remote).await)
                         }
                     });
                     // A broken connection only ends that connection, as in Node.
                     let connection = http1::Builder::new()
-                        .title_case_headers(true)
+                        .title_case_headers(title_case)
                         .serve_connection(TokioIo::new(stream), service);
                     tokio::pin!(connection);
                     tokio::select! {
@@ -210,7 +262,7 @@ async fn accept_loop(
     // waits for its connections), then `onApplicationShutdown`.
     container.shutdown_hooks(ShutdownPhase::Destroy, Some(received));
     container.shutdown_hooks(ShutdownPhase::BeforeShutdown, Some(received));
-    drop(listener);
+    drop(listeners);
     if FORCE_CLOSE.load(Ordering::Relaxed) {
         connections.abort_all();
     } else {
@@ -231,14 +283,32 @@ async fn next_signal(signals: &mut Option<signal::Listener>) -> &'static str {
 
 /// `app.listen(port)` binds every interface; prefer dual-stack IPv6 like Node.
 /// `app.listen(port, host)` binds the host's address (the first one it resolves to).
-async fn bind(port: u16, host: Option<&str>) -> io::Result<TcpListener> {
+/// Fastify binds other addresses ([`fastify::listen::bind`]).
+async fn bind(app: &App, port: u16, host: Option<&str>) -> io::Result<Vec<TcpListener>> {
+    if app.fastify.is_some() {
+        return fastify::listen::bind(port, host).await;
+    }
     if let Some(host) = host {
-        return TcpListener::bind((host, port)).await;
+        return Ok(vec![TcpListener::bind((host, port)).await?]);
     }
-    match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
-        Ok(listener) => Ok(listener),
-        Err(_) => TcpListener::bind(SocketAddr::from(([0u8; 4], port))).await,
-    }
+    let listener = match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
+        Ok(listener) => listener,
+        Err(_) => TcpListener::bind(SocketAddr::from(([0u8; 4], port))).await?,
+    };
+    Ok(vec![listener])
+}
+
+/// The next connection of any listener.
+async fn accept(listeners: &[TcpListener]) -> io::Result<(TcpStream, SocketAddr)> {
+    std::future::poll_fn(|cx| {
+        for listener in listeners {
+            if let Poll::Ready(accepted) = listener.poll_accept(cx) {
+                return Poll::Ready(accepted);
+            }
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// `NestApplication.getUrl()`'s host and port: `[::1]` for the IPv6 wildcard,
@@ -254,7 +324,7 @@ fn url_host(address: SocketAddr) -> String {
 }
 
 async fn respond(
-    routes: &Routes,
+    adapter: &Adapter,
     request: Request<Incoming>,
     armed: &AtomicBool,
     remote: String,
@@ -267,8 +337,7 @@ async fn respond(
         Ok(collected) => collected.to_bytes(),
         Err(_) => Bytes::new(),
     };
-    let (dispatched, set_by_cors) =
-        dispatch::start(&routes.0, &routes.1, &routes.2, &routes.3, &head, &body);
+    let (dispatched, set_by_cors) = adapter.start(&head, &body);
     let (mut outgoing, body) = match dispatched {
         Dispatched::Ready(outgoing) => (outgoing, None),
         // The handler waits for a timer; the realm is free meanwhile.
@@ -396,26 +465,40 @@ fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
     }
 }
 
-/// The header that stands for `Content-Length` on a 204 or 304 response: as hyper writes
-/// it (title case), as long as `Content-Length`, so renaming it changes no length.
+/// The header that stands for `Content-Length` on a 204 or 304 response, as long as
+/// `Content-Length`, so renaming it changes no length; and both names as hyper writes
+/// them, in title case (Express) or lower case (Fastify).
 const LENGTH_MARKER: &str = "x-nu-zero-len0";
-const MARKER_WRITTEN: &[u8] = b"X-Nu-Zero-Len0: ";
-const LENGTH_WRITTEN: &[u8] = b"Content-Length: ";
+const TITLE_CASE: Written = Written {
+    marker: b"X-Nu-Zero-Len0: ",
+    length: b"Content-Length: ",
+};
+const LOWER_CASE: Written = Written {
+    marker: b"x-nu-zero-len0: ",
+    length: b"content-length: ",
+};
+
+struct Written {
+    marker: &'static [u8],
+    length: &'static [u8],
+}
 
 /// The connection's stream, which writes [`LENGTH_MARKER`] as `Content-Length`. It only
 /// looks at what it writes while a response with the marker is on its way (`armed`).
 struct ZeroLength<S> {
     inner: S,
     armed: Arc<AtomicBool>,
+    written: &'static Written,
     /// How much of the renamed header a partial write already sent.
     sent: usize,
 }
 
 impl<S> ZeroLength<S> {
-    fn new(inner: S, armed: Arc<AtomicBool>) -> Self {
+    fn new(inner: S, armed: Arc<AtomicBool>, title_case: bool) -> Self {
         ZeroLength {
             inner,
             armed,
+            written: if title_case { &TITLE_CASE } else { &LOWER_CASE },
             sent: 0,
         }
     }
@@ -443,19 +526,19 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ZeroLength<S> {
         }
         // The rest of a renamed header a partial write cut.
         if this.sent > 0 {
-            let rest = &LENGTH_WRITTEN[this.sent..];
+            let rest = &this.written.length[this.sent..];
             let n = ready!(Pin::new(&mut this.inner).poll_write(cx, rest))?;
             this.finish(n);
             return Poll::Ready(Ok(n));
         }
         match buf
-            .windows(MARKER_WRITTEN.len())
-            .position(|window| window == MARKER_WRITTEN)
+            .windows(this.written.marker.len())
+            .position(|window| window == this.written.marker)
         {
             // Up to the marker first, so that it starts a write of its own.
             Some(at) if at > 0 => Pin::new(&mut this.inner).poll_write(cx, &buf[..at]),
             Some(_) => {
-                let n = ready!(Pin::new(&mut this.inner).poll_write(cx, LENGTH_WRITTEN))?;
+                let n = ready!(Pin::new(&mut this.inner).poll_write(cx, this.written.length))?;
                 this.finish(n);
                 Poll::Ready(Ok(n))
             }
@@ -477,7 +560,7 @@ impl<S> ZeroLength<S> {
     /// looking.
     fn finish(&mut self, n: usize) {
         self.sent += n;
-        if self.sent >= LENGTH_WRITTEN.len() {
+        if self.sent >= self.written.length.len() {
             self.sent = 0;
             self.armed.store(false, Ordering::Relaxed);
         }

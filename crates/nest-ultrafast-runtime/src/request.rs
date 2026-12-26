@@ -55,6 +55,8 @@ pub struct Request {
     /// (`whole`), so that removing `X-Powered-By` (helmet) sticks.
     express: bool,
     whole: AtomicBool,
+    /// On Fastify: `request.query`, a plain property the router set once.
+    fastify_query: Option<Value>,
 }
 
 /// What multer set on the request.
@@ -140,7 +142,21 @@ impl Request {
             response: Mutex::new(response::State::default()),
             express: false,
             whole: AtomicBool::new(false),
+            fastify_query: None,
         }
+    }
+
+    /// The request of a route on Fastify: a `FastifyRequest` where the application sees
+    /// it ([`Request::js_object`]).
+    pub(crate) fn fastify(
+        head: RequestHead,
+        params: Vec<(String, JsString)>,
+        query: Value,
+        body: Value,
+    ) -> Self {
+        let mut request = Request::new(head, params, body);
+        request.fastify_query = Some(query);
+        request
     }
 
     /// The request before the router, as `app.use()` middleware gets it: no route
@@ -236,6 +252,9 @@ impl Request {
 
     /// `@Ip()`: `req.ip` under the `trust proxy` setting.
     pub fn ip(&self) -> Value {
+        if self.fastify_query.is_some() {
+            return self.fastify_ip();
+        }
         crate::settings::ip(&self.head)
     }
 
@@ -396,6 +415,9 @@ impl Request {
             .js_object
             .get_or_init(|| {
                 created = true;
+                if let Some(query) = &self.fastify_query {
+                    return self.fastify_object(query);
+                }
                 let mut object = Object::new();
                 let url = Value::String(JsString::from(self.head.original_url.as_str()));
                 object.set(JsString::from("method"), Value::str(&self.head.method));
@@ -438,6 +460,43 @@ impl Request {
         object
     }
 
+    /// Fastify's request as far as translated code may see it: the frontend lets it read
+    /// these properties and the ones the application sets.
+    fn fastify_object(&self, query: &Value) -> Value {
+        let host = self
+            .head
+            .header("host")
+            .map(|host| host.to_string_lossy())
+            .unwrap_or_default();
+        let hostname = if host.starts_with('[') {
+            host.find(']').map_or("", |end| &host[..=end])
+        } else {
+            host.split(':').next().unwrap_or_default()
+        };
+        let url = Value::str(&self.head.original_url);
+        Value::object(vec![
+            ("params", self.params()),
+            ("query", query.clone()),
+            ("body", self.body.clone()),
+            ("url", url.clone()),
+            ("originalUrl", url),
+            ("method", Value::str(&self.head.method)),
+            ("headers", self.headers()),
+            ("ip", self.fastify_ip()),
+            ("host", Value::str(&host)),
+            ("hostname", Value::str(hostname)),
+            ("protocol", Value::str("http")),
+        ])
+    }
+
+    /// `request.ip` on Fastify: the socket's address.
+    fn fastify_ip(&self) -> Value {
+        self.head
+            .remote_address
+            .as_deref()
+            .map_or(Value::Undefined, Value::str)
+    }
+
     /// The router's request: from now on its request object (`req` of guards, `@Req()`)
     /// leads back to it ([`of_object`]), for package code that answers through the
     /// response the way `res.header()` does (`@nestjs/throttler`'s headers).
@@ -453,7 +512,13 @@ impl Request {
     pub fn params(&self) -> Value {
         self.params_object
             .get_or_init(|| {
-                let mut object = Object::with_null_prototype();
+                let mut object = match self.fastify_query {
+                    // find-my-way's `new NullObject()`.
+                    Some(_) => {
+                        Object::with_null_prototype_of("NullObject <[Object: null prototype] {}>")
+                    }
+                    None => Object::with_null_prototype(),
+                };
                 for (name, value) in &self.params {
                     object.set(JsString::from(name.as_str()), Value::String(value.clone()));
                 }
@@ -472,6 +537,9 @@ impl Request {
     /// `@Query()`: `req.query`, an Express getter that parses the query string again on
     /// every read, so each read is a new object.
     pub fn query(&self) -> Value {
+        if let Some(query) = &self.fastify_query {
+            return query.clone();
+        }
         // `query parser` off: no parser, `{}`.
         if !crate::settings::query_parser() {
             return Value::from_object(Object::new());

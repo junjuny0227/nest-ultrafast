@@ -1828,6 +1828,7 @@ mod tests {
                 route_lines: Vec::new(),
                 releases: lir::Releases::LATEST,
                 context: false,
+                fastify: None,
             },
             graph: lir::Graph {
                 classes: vec![],

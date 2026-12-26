@@ -1,0 +1,22 @@
+[
+  {"name": "GET list, wrapped by the interceptors", "method": "GET", "path": "/cats"},
+  {"name": "HEAD list", "method": "HEAD", "path": "/cats"},
+  {"name": "GET one, an undefined reply", "method": "GET", "path": "/cats/1"},
+  {"name": "HEAD one", "method": "HEAD", "path": "/cats/1"},
+  {"name": "GET one, the pipe refuses", "method": "GET", "path": "/cats/x"},
+  {"name": "GET one, a partial number", "method": "GET", "path": "/cats/12abc"},
+  {"name": "POST without a user is forbidden", "method": "POST", "path": "/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\":\"Tom\",\"age\":3,\"breed\":\"x\"}"},
+  {"name": "POST malformed JSON", "method": "POST", "path": "/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\":"},
+  {"name": "POST empty JSON", "method": "POST", "path": "/cats", "headers": {"content-type": "application/json"}},
+  {"name": "POST a type without a parser", "method": "POST", "path": "/cats", "headers": {"content-type": "application/xml"}, "body": "<a/>"},
+  {"name": "POST a form", "method": "POST", "path": "/cats", "headers": {"content-type": "application/x-www-form-urlencoded"}, "body": "name=Tom&age=3"},
+  {"name": "POST without a body", "method": "POST", "path": "/cats"},
+  {"name": "a trailing slash", "method": "GET", "path": "/cats/"},
+  {"name": "another case", "method": "GET", "path": "/CATS"},
+  {"name": "no route", "method": "GET", "path": "/nope?x=1"},
+  {"name": "another method", "method": "DELETE", "path": "/cats/1"},
+  {"name": "OPTIONS", "method": "OPTIONS", "path": "/cats"},
+  {"name": "a malformed URL", "method": "GET", "path": "/cats/%FF"},
+  {"name": "a parameter too long", "method": "GET", "path": "/cats/11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"},
+  {"name": "a parameter of the longest length", "method": "GET", "path": "/cats/1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"}
+]

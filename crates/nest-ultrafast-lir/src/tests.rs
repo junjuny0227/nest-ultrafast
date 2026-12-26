@@ -92,6 +92,7 @@ fn program() -> Program {
             route_lines: Vec::new(),
             releases: Releases::LATEST,
             context: false,
+            fastify: None,
         },
         graph: Graph {
             classes: vec![ClassDef {

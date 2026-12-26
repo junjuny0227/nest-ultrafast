@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 35;
+pub const IR_VERSION: u32 = 36;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -295,6 +295,10 @@ pub struct Bootstrap {
     /// `NestFactory.createApplicationContext()` (M19): a standalone application context.
     #[serde(default)]
     pub context: bool,
+    /// `new FastifyAdapter()` (M23), with the installed Fastify's switches (the LIR's
+    /// shape).
+    #[serde(default)]
+    pub fastify: Option<nest_ultrafast_lir::Fastify>,
 }
 
 /// What the frontend computed for the `SwaggerModule` calls: the LIR's

@@ -13,6 +13,7 @@ import ts from 'typescript';
 
 import { Code, DiagnosticBag } from './diagnostics.mjs';
 import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
+import { checkFastifyCall, checkFastifyHost, checkFastifyOptions, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { VIEW_HELP, hbsProblem } from './packages/hbs.mjs';
@@ -20,7 +21,7 @@ import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, followConst, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { ClassRef, RequestMethodRef, SWAGGER_HELP, exportedName } from './swagger-capture.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
-import { FIXED_IN, MODELLED_IN, NEST_CORE, NEST_HELP, checkVersions, installedBefore, loadedPackageDir, packageDirOf, releasesOf, resolvePackageDir } from './versions.mjs';
+import { FIXED_IN, MODELLED_IN, NEST_CORE, NEST_CORE_FASTIFY, NEST_HELP, checkVersions, installedBefore, loadedPackageDir, packageDirOf, releasesOf, resolvePackageDir } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
   'bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
@@ -712,7 +713,7 @@ const APP_METHODS = {
   getHttpAdapter: 'the Express instance (`app.getHttpAdapter()`) is not exposed: nest-ultrafast reproduces what Nest does with it, not Express itself',
   getHttpServer: 'the HTTP server (`app.getHttpServer()`) is not exposed',
   useSecurityHeaders: '`app.useSecurityHeaders()` is not supported yet',
-  register: 'Fastify plugins (`app.register()`) are not supported: nest-ultrafast reproduces Nest on Express',
+  register: '`app.register()` is a method of Fastify\'s application, and this one runs on Express',
   init: '`app.init()` before `app.listen()` is not supported yet',
   close: '`app.close()` in the bootstrap is not supported yet',
 };
@@ -1869,6 +1870,8 @@ function readBootstrapCode(project, bag) {
     swagger: { configs: [], configOf: new Map(), documents: [], documentOf: new Map(), setups: [], setupOf: new Map() },
     // `NestFactory.createApplicationContext()` (M19): a standalone application context.
     context: false,
+    // `new FastifyAdapter()` (M23): the IR's `fastify`.
+    fastify: null,
     // Its `app.select(module)` calls: `{ node, key, name, ir }`, `ir` the boot call the
     // module graph completes (`resolveContext`).
     selects: [],
@@ -1977,6 +1980,7 @@ function readBootstrapCode(project, bag) {
     ...(serveFiles(state) ? { serveFiles: true } : {}),
     releases: releasesOf(state.coreDir),
     ...(state.context ? { context: true, selects: state.selects } : {}),
+    ...(state.fastify ? { fastify: state.fastify } : {}),
     ...(state.appLogger ? { appLogger: state.appLogger } : {}),
     ...(state.swagger.setups.length > 0 || state.swagger.documents.length > 0 ? { swagger: swaggerRequest(project, bag, state) } : {}),
   };
@@ -2685,7 +2689,7 @@ function bootRegistry(project, bag, state) {
       const receiver = unwrap(node.expression.expression);
       const coreDir = packageDirOf(resolveSymbol(checker, receiver).declarations[0].getSourceFile().fileName, '@nestjs/core');
       state.coreDir = coreDir;
-      const versionProblem = checkVersions(NEST_CORE, coreDir);
+      const versionProblem = checkVersions(onFastify() ? NEST_CORE_FASTIFY : NEST_CORE, coreDir);
       // Reported, and the rest still read (its own diagnostics count too).
       if (versionProblem) bag.at(node, Code.PACKAGE, versionProblem, { help: NEST_HELP });
       if (context) return createContext(compiler, node);
@@ -2694,11 +2698,15 @@ function bootRegistry(project, bag, state) {
       if (second && isExpressAdapter(checker, second)) {
         options = third;
         third = undefined;
+      } else if (second && isFastifyAdapter(checker, second)) {
+        state.fastify = readFastifyAdapter(checker, second, refuse, (at, problem) => bag.at(at, Code.PACKAGE, problem, { help: NEST_HELP }));
+        options = third;
+        third = undefined;
       }
       if (!moduleArg || third || extra.length > 0 || (options && ts.isNewExpression(unwrap(options)))) {
         throw refuse(node, (options && ts.isNewExpression(unwrap(options))) || third
-          ? 'an HTTP adapter other than `new ExpressAdapter()` (`NestFactory.create(AppModule, adapter, options)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter'
-          : '`NestFactory.create()` takes the root module and, optionally, `new ExpressAdapter()` and options here', OPTIONS_HELP);
+          ? 'an HTTP adapter other than `new ExpressAdapter()` or `new FastifyAdapter()` written here (`NestFactory.create(AppModule, adapter, options)`) is not supported'
+          : '`NestFactory.create()` takes the root module and, optionally, `new ExpressAdapter()` or `new FastifyAdapter()` and options here', OPTIONS_HELP);
       }
       const rootModule = classDeclarationOf(checker, moduleArg);
       if (!rootModule || isFromPackage(rootModule)) throw refuse(moduleArg, 'the root module must be a class declared in this application, known when the application is built');
@@ -2707,6 +2715,7 @@ function bootRegistry(project, bag, state) {
       if (options) {
         const read = readCreateOptions(project, options, bag, { dynamicCors: true });
         if (!read) throw BOOT_REPORTED;
+        if (state.fastify) checkFastifyOptions(options, read, refuse);
         state.instrument = read.instrument;
         state.logger = read.logger;
         state.bufferLogs = read.bufferLogs;
@@ -2724,6 +2733,7 @@ function bootRegistry(project, bag, state) {
      */
     expressCall(compiler, node, receiver, method) {
       const app = method === 'getInstance' ? adapterOfApp(receiver) : null;
+      if (onFastify() && (app || adapterOfApp(receiver))) checkFastifyCall(node, 'getHttpAdapter', refuse);
       if (app) {
         if (node.arguments.length > 0) throw refuse(node.arguments[0], '`getInstance()` takes no arguments', EXPRESS_HELP);
         // Where the instance goes: a call's receiver, a `const`, or an `Express` parameter.
@@ -2768,6 +2778,7 @@ function bootRegistry(project, bag, state) {
         const read = contextMethod(compiler, node, receiver, method, boot);
         if (read) return read;
       }
+      if (onFastify()) checkFastifyCall(node, method, refuse);
       if (GLOBALS[method]) {
         for (const arg of args) {
           if (!ts.isNewExpression(unwrap(arg))) throw refuse(arg, `\`app.${method}()\` takes \`new X(...)\` here: what it registers is fixed when the application is built`);
@@ -2818,6 +2829,7 @@ function bootRegistry(project, bag, state) {
           const last = rest.at(-1) && unwrap(rest.at(-1));
           const callback = last && (ts.isArrowFunction(last) || ts.isFunctionExpression(last)) ? rest.pop() : null;
           if (rest.length > 1) throw refuse(rest[1], '`app.listen()` takes a port, a host and a callback here', PORT_HELP);
+          if (onFastify() && rest[0]) checkFastifyHost(rest[0], constantString(checker, rest[0]), refuse);
           const values = [compiler.expression(port)];
           if (rest[0]) values.push(compiler.expression(rest[0]));
           if (callback) values.push(compiler.functionValue(callback, { maxParams: 0, what: 'the callback of `app.listen()`' }));

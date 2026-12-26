@@ -42,6 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isBuiltinDeclaration, isCollectionType, isLoadTimePure, isWin32Path, LOAD_TIME_CALLS, LOAD_TIME_FRESH, LOAD_TIME_MUTATES, loadTimeBuiltin, loadTimeBuiltinOf, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
+import { FASTIFY_REQUEST_HELP, fastifyRequestProblem, onFastify } from './fastify.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
@@ -404,12 +405,13 @@ export function hiddenParameter(parameter, index) {
 
 /**
  * Whether a method parameter is a plain name typed with Express's `Request`
- * (`import { Request } from 'express'`): the method reads it as the request.
+ * (`import { Request } from 'express'`) or, on Fastify, with `FastifyRequest`: the method reads it as the request.
  */
 export function isExpressRequestParameter(checker, parameter) {
   if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.questionToken) return false;
   const typeName = parameter.type && ts.isTypeReferenceNode(parameter.type) ? parameter.type.typeName : null;
   const symbol = typeName && resolveSymbol(checker, typeName);
+  if (symbol?.name === 'FastifyRequest' && onFastify()) return symbol.declarations?.some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/fastify/')) ?? false;
   if (symbol?.name !== 'Request') return false;
   return (symbol.declarations ?? []).some((d) => /\/node_modules\/@types\/express(-serve-static-core)?\//.test(d.getSourceFile().fileName.split('\\').join('/')));
 }
@@ -2287,6 +2289,11 @@ class Compiler {
 
   requestMember(node, request, property, write = false) {
     if (property.startsWith('\0') || property === '__proto__') throw new Unsupported(node, 'this request property is not supported');
+    if (onFastify()) {
+      const problem = INHERITED_NAMES.has(property) ? `\`request.${property}\` is not supported yet` : fastifyRequestProblem(property, write);
+      if (problem) throw new Unsupported(node, problem, FASTIFY_REQUEST_HELP);
+      return { kind: 'member', object: request, property };
+    }
     if (EXPRESS_REQUEST_NAMES.has(property) || INHERITED_NAMES.has(property)) {
       if (write || !MODELED_REQUEST_NAMES.has(property)) {
         throw new Unsupported(
@@ -2309,6 +2316,7 @@ class Compiler {
     if (local?.kind !== 'request' && !this.isGetRequest(object)) return null;
     const name = callee.name.text;
     if (name !== 'get' && name !== 'header') return null;
+    if (onFastify()) throw new Unsupported(node, `\`request.${name}()\` is Express's: Fastify's request has no such method (read \`request.headers\`)`, FASTIFY_REQUEST_HELP);
     const key = node.arguments.length === 1 ? stringLiteral(unwrap(node.arguments[0])) : null;
     if (!key) {
       throw new Unsupported(node, `\`request.${name}()\` takes a header name as a string literal here`, REQUEST_HELP);
@@ -4755,7 +4763,7 @@ function describeStatement(node) {
 }
 
 /**
- * Whether `node` is Nest's application (`INestApplication`, `NestExpressApplication`, the
+ * Whether `node` is Nest's application (`INestApplication`, `NestExpressApplication`, `NestFastifyApplication`, the
  * value `NestFactory.create()` resolves to, or `INestApplicationContext`, what
  * `NestFactory.createApplicationContext()` and `app.select()` resolve to), by its
  * declared type.
@@ -4763,7 +4771,7 @@ function describeStatement(node) {
 export function isNestApplication(checker, node) {
   const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
   const symbol = type.aliasSymbol ?? type.getSymbol();
-  if (!symbol || !['INestApplication', 'NestExpressApplication', 'NestApplication', 'INestApplicationContext'].includes(symbol.name)) return false;
+  if (!symbol || !['INestApplication', 'NestExpressApplication', 'NestFastifyApplication', 'NestApplication', 'INestApplicationContext'].includes(symbol.name)) return false;
   return (symbol.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/'));
 }
 

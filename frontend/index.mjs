@@ -18,13 +18,14 @@ import { appGetProviders, checkAppLogger, readBootstrap, resolveContext } from '
 import { collectApp } from './lib/collect.mjs';
 import { checkEnvFileLoads, checkModuleStatements, compileEntities, moduleScope, setAppDirectory } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
+import { readAdapter } from './lib/fastify.mjs';
 import { checkViews } from './lib/packages/hbs.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 import { schemasOf } from './lib/standard-schema.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 35;
+export const IR_VERSION = 36;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -34,6 +35,7 @@ function main() {
   const project = loadProject(appDir, bag);
   setAppDirectory(appDir);
   if (project && !bag.hasErrors()) {
+    readAdapter(project, bag);
     const bootstrap = readBootstrap(project, bag);
     checkTopLevelPackageCalls(project, bag);
     if (bootstrap) {
@@ -82,6 +84,7 @@ function main() {
               ...(bootstrap.staticAssets?.length > 0 ? { staticAssets: bootstrap.staticAssets } : {}),
               ...(bootstrap.serveFiles ? { serveFiles: true } : {}),
               ...(bootstrap.context ? { context: true } : {}),
+              ...(bootstrap.fastify ? { fastify: bootstrap.fastify } : {}),
               // The installed Nest's releases (versions.mjs `releasesOf`).
               releases: bootstrap.releases,
               ...(swagger ? { swagger } : {}),

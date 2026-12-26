@@ -185,6 +185,11 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
             &program.blob,
         ),
         context: bootstrap.context,
+        fastify: bootstrap
+            .fastify
+            .map(|options| nest_ultrafast_runtime::fastify::Options {
+                strict_media_type: options.strict_media_type,
+            }),
     });
     let outcome = {
         let _realm = nest_ultrafast_runtime::realm::enter();
@@ -1261,6 +1266,7 @@ mod tests {
                 route_lines: Vec::new(),
                 releases: lir::Releases::LATEST,
                 context: false,
+                fastify: None,
             },
             graph: lir::Graph {
                 classes: vec![

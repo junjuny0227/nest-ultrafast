@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 30;
+pub const LIR_VERSION: u32 = 31;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -250,6 +250,20 @@ pub struct Bootstrap {
     /// process ends once the entry's code settled and no timer or I/O is pending.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context: bool,
+    /// `new FastifyAdapter()` given to `NestFactory.create()` (M23): the application runs
+    /// on `@nestjs/platform-fastify`. Only with [`Bootstrap::entry`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fastify: Option<Fastify>,
+}
+
+/// The installed Fastify, as switches of what changed inside the supported range
+/// (`nest_ultrafast_runtime::fastify::Options`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Fastify {
+    /// fastify 5.12.10 or later: a `Content-Type` with parameters that do not parse is
+    /// not valid (415).
+    pub strict_media_type: bool,
 }
 
 /// The installed Nest's releases, as switches of what changed below Nest core 12.5.0
