@@ -24,7 +24,9 @@
 //
 // A case with `"write": { "views/a.hbs": "text", "views/b.hbs": null }` changes files of the
 // app before its request (null: removes the file), for both servers at once: views are read
-// while the application runs. They are put back after the last case.
+// while the application runs. They are put back after the last case. A value may also be
+// `{ "text": "...", "mtime": "2026-01-02T03:04:05.678Z", "mode": "000" }`, each optional, for
+// a file (or, without `text`, a directory) that has to have that time or those permissions.
 //
 // A case with `"sse": { "ms": n, "closeAfterMs": m, "bucketMs": b }` reads an event stream
 // (M20) over a raw socket for `ms` milliseconds (closing it after `closeAfterMs`, if set,
@@ -207,6 +209,7 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
 /** The files of `write` cases: `write()` changes them, `restore()` puts them back. */
 function appFiles(appDir) {
   const before = new Map();
+  const modes = new Map();
   const put = (file, text) => {
     if (text === null) return fs.rmSync(file, { force: true });
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -216,11 +219,20 @@ function appFiles(appDir) {
     write(changes = {}) {
       for (const [name, text] of Object.entries(changes)) {
         const file = path.join(appDir, name);
-        if (!before.has(file)) before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
-        put(file, text);
+        const change = typeof text === 'object' && text !== null ? text : { text };
+        if (change.text !== undefined) {
+          if (!before.has(file)) before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+          put(file, change.text);
+        }
+        if (change.mtime) fs.utimesSync(file, new Date(change.mtime), new Date(change.mtime));
+        if (change.mode) {
+          if (!modes.has(file)) modes.set(file, fs.statSync(file).mode);
+          fs.chmodSync(file, parseInt(change.mode, 8));
+        }
       }
     },
     restore() {
+      for (const [file, mode] of modes) if (fs.existsSync(file)) fs.chmodSync(file, mode);
       for (const [file, content] of before) {
         put(file, content);
         // A directory only a case made.

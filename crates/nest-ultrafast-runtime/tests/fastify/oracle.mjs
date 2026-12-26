@@ -48,9 +48,12 @@ const routers = Array.from({ length: 1500 }, () => {
   const routes = [];
   for (let i = 0; i < 1 + below(6); i++) {
     let names = 0;
-    const text = '/' + many(4, () => (random() < 0.4 ? `:p${names++}${pick(['', 'x'])}` : pick(LITERALS))).join('/');
+    // One in five is the route of a static mount: `/a/b/*`, whose match is not kept.
+    const mount = random() < 0.2;
+    const segments = many(mount ? 2 : 4, () => (!mount && random() < 0.4 ? `:p${names++}${pick(['', 'x'])}` : pick(LITERALS.slice(0, mount ? 5 : undefined))));
+    const text = '/' + [...segments, ...(mount ? ['*'] : [])].join('/');
     try {
-      router.on('GET', text, {}, (_req, _res, params) => (found = { index: i, params: Object.entries(params) }));
+      router.on('GET', text, {}, (_req, _res, params) => (found = { index: i, params: mount ? [] : Object.entries(params) }));
       routes.push([i, text]);
     } catch (error) {
       if (!/already declared/.test(error.message)) throw error;
@@ -61,7 +64,7 @@ const routers = Array.from({ length: 1500 }, () => {
     let url;
     if (random() < 0.7) {
       // Near a route: its literals kept most of the time.
-      url = pick(routes)[1].split('/').map((segment, i) => (i === 0 ? '' : segment.startsWith(':') || random() < 0.15 ? pick(SEGMENTS) : segment)).join('/');
+      url = pick(routes)[1].split('/').map((segment, i) => (i === 0 ? '' : segment.startsWith(':') || segment === '*' || random() < 0.15 ? pick(SEGMENTS) : segment)).join('/');
     } else url = '/' + many(4, () => pick(SEGMENTS)).join('/');
     url += pick(['', '', '', '/', '?q=1&%FF', '#h', '?', '%', '%2F']);
     found = undefined;

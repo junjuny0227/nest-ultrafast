@@ -70,7 +70,11 @@ fn the_ported_parts_answer_as_the_installed_packages() {
         let mut router = Router::default();
         for route in case["routes"].as_array().unwrap() {
             let index = route[0].as_u64().unwrap() as usize;
-            router.on("GET", route[1].as_str().unwrap(), index);
+            let path = route[1].as_str().unwrap();
+            match path.strip_suffix('*') {
+                Some(prefix) => router.on_prefix("GET", prefix, index),
+                None => router.on("GET", path, index),
+            }
         }
         for find in case["finds"].as_array().unwrap() {
             finds += 1;

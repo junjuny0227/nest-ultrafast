@@ -338,7 +338,7 @@ impl Mount {
             match send::read_slice(full, offset, length) {
                 Ok(body) => body,
                 // The stream fails before its first byte: the headers it was sent with
-                // stay on Nest's reply, but for the type and the length.
+                // stay on Nest's reply, but for the length and the type, now the error's.
                 Err(error) => {
                     if !content_type.starts_with("application/json") {
                         log::nest(
@@ -347,6 +347,8 @@ impl Mount {
                             "Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses",
                         );
                     }
+                    let json = "application/json; charset=utf-8".to_owned();
+                    headers.push(("content-type".to_owned(), json));
                     headers.extend(content_range.map(|range| ("content-range".to_owned(), range)));
                     return Served::Error(fs_error(&error, "open", Some(full)), headers);
                 }
