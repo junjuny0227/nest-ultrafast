@@ -2371,7 +2371,11 @@ Postgres in some other valid way:
   queue before the next one starts; completions run in the order the work ended, whichever
   thread gets the realm first; and a reply is read one turn after its query was sent even
   when it is already there, so a Prisma `join`'s other children are queued before the
-  first child's own children ask for the connection. Running the client on one thread
+  first child's own children ask for the connection. The first rule needs only the
+  connection: the work leaves the caller before it writes to the socket (`io::started()`),
+  since a write with the realm held keeps every other request's JavaScript waiting (0.17.1
+  did that, and an INSERT route served 12 to 15% fewer requests per second). Queries on
+  different connections have no order to keep: on Node, too, the server decides. Running the client on one thread
   would give the same order, but every query's encoding and decoding would then share it.
 
 **2. TypeORM's SQL, ported** (`runtime/src/packages/typeorm/`). The frontend reads the
