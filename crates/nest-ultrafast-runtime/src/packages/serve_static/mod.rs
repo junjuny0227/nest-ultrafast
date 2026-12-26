@@ -85,6 +85,29 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// What `send` (and `@fastify/send`) reads of them, for the files under `root`.
+    pub(crate) fn send_options(&self, root: String) -> SendOptions {
+        SendOptions {
+            accept_ranges: self.accept_ranges,
+            cache_control: self.cache_control,
+            etag: self.etag,
+            dotfiles: self.dotfiles,
+            extensions: self.extensions.clone(),
+            immutable: self.immutable,
+            index: self.index.clone(),
+            last_modified: self.last_modified,
+            max_age: if self.max_age.is_nan() {
+                0.0
+            } else {
+                self.max_age.clamp(0.0, 60.0 * 60.0 * 24.0 * 365.0 * 1000.0)
+            },
+            root,
+            files: None,
+        }
+    }
+}
+
 /// `ExpressLoader.register(httpAdapter, config, optionsArr)`: the layers, with
 /// `global_prefix` as `app.setGlobalPrefix()` set it (`""` for none).
 pub fn register(options: Vec<Options>, global_prefix: &str) -> Vec<Box<dyn Layer>> {
@@ -158,25 +181,7 @@ impl Static {
             plain_paths_only: false,
             fallthrough: options.fallthrough,
             redirect: options.redirect,
-            send: SendOptions {
-                accept_ranges: options.accept_ranges,
-                cache_control: options.cache_control,
-                etag: options.etag,
-                dotfiles: options.dotfiles,
-                extensions: options.extensions.clone(),
-                immutable: options.immutable,
-                index: options.index.clone(),
-                last_modified: options.last_modified,
-                max_age: if options.max_age.is_nan() {
-                    0.0
-                } else {
-                    options
-                        .max_age
-                        .clamp(0.0, 60.0 * 60.0 * 24.0 * 365.0 * 1000.0)
-                },
-                root,
-                files: None,
-            },
+            send: options.send_options(root),
         }
     }
 

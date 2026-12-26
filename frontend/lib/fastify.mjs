@@ -16,7 +16,7 @@ import { FIXED_IN, MODELLED_IN, PLATFORM_FASTIFY, checkVersions, installedBefore
 const SPECIFIER = '@nestjs/platform-fastify';
 
 export const FASTIFY_HELP =
-  'on Fastify, nest-ultrafast supports `NestFactory.create(AppModule, new FastifyAdapter(), options)` with the adapter\'s defaults; routes with guards, interceptors and pipes; `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix()`, `app.get()`, `app.useLogger()`, `app.listen(port, address)` and `app.getUrl()`';
+  'on Fastify, nest-ultrafast supports `NestFactory.create(AppModule, new FastifyAdapter(), options)` with the adapter\'s defaults; routes with guards, interceptors and pipes; `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix()`, `app.get()`, `app.useLogger()`, `app.useStaticAssets({ root, prefix })`, `app.setViewEngine({ engine: { handlebars }, templates })`, `app.listen(port, address)` and `app.getUrl()`';
 export const FASTIFY_REQUEST_HELP =
   'nest-ultrafast models `method`, `url`, `originalUrl`, `headers`, `params`, `query`, `body`, `ip`, `host`, `hostname` and `protocol` of Fastify\'s request, and properties the application sets itself';
 
@@ -162,15 +162,13 @@ export function checkFastifyOptions(options, read, refuse) {
 }
 
 /** Methods of the application that mean the same on both adapters. */
-const SHARED = new Set(['useGlobalPipes', 'useGlobalGuards', 'useGlobalInterceptors', 'useGlobalFilters', 'setGlobalPrefix', 'get', 'resolve', 'getUrl', 'listen', 'useLogger', 'flushLogs', 'select', 'init', 'close', 'enableVersioning', 'useWebSocketAdapter', 'connectMicroservice', 'startAllMicroservices', 'getHttpServer']);
+const SHARED = new Set(['useGlobalPipes', 'useGlobalGuards', 'useGlobalInterceptors', 'useGlobalFilters', 'setGlobalPrefix', 'get', 'resolve', 'getUrl', 'listen', 'useLogger', 'flushLogs', 'select', 'init', 'close', 'enableVersioning', 'useWebSocketAdapter', 'connectMicroservice', 'startAllMicroservices', 'getHttpServer', 'useStaticAssets', 'setViewEngine']);
 const WHY = {
   register: 'Fastify plugins run code of npm packages that nest-ultrafast does not translate',
   inject: 'Fastify\'s `inject()` is for tests',
   use: 'middleware on Fastify runs through @fastify/middie on Node\'s own request and response, which is not reproduced',
   enableCors: 'CORS is reproduced as the `cors` package of Express answers, not as @fastify/cors does',
   useBodyParser: 'only the body parsers Nest registers on Fastify itself are reproduced',
-  useStaticAssets: 'static files through @fastify/static are not reproduced yet',
-  setViewEngine: 'views through @fastify/view are not reproduced yet',
   getHttpAdapter: 'the adapter and the Fastify instance (`getInstance()`, its hooks, decorators and plugins) are not exposed',
   enableShutdownHooks: 'how Fastify closes its connections is not reproduced',
 };

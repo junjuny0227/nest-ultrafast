@@ -3,7 +3,8 @@
 //! `maxParamLength` 100), for paths made of literal segments and whole-segment `:name`
 //! parameters. The radix tree there tries the literal text first, then the parameter,
 //! and goes back to the last untried parameter when a branch ends: for such paths, the
-//! tree of segments below visits the same routes in the same order.
+//! tree of segments below visits the same routes in the same order. A wildcard after a
+//! prefix (`/public/*`, the route of @fastify/static) comes last at its place.
 
 use crate::js::{JsString, uri};
 
@@ -21,6 +22,8 @@ struct Node {
     /// Literal segments as a sanitized path has them.
     literals: Vec<(Vec<u16>, Node)>,
     param: Option<Box<Node>>,
+    /// The route `*` that takes whatever follows here, also nothing.
+    wildcard: Option<(usize, Vec<String>)>,
     /// The route that ends here, and its parameter names in path order.
     route: Option<(usize, Vec<String>)>,
 }
@@ -51,14 +54,7 @@ impl Router {
     /// `router.on(method, path, ...)`. The build refuses two routes of one pattern, for
     /// which find-my-way throws.
     pub fn on(&mut self, method: &str, path: &str, index: usize) {
-        let at = match self.trees.iter().position(|(name, _)| name == method) {
-            Some(at) => at,
-            None => {
-                self.trees.push((method.to_owned(), Node::default()));
-                self.trees.len() - 1
-            }
-        };
-        let mut node = &mut self.trees[at].1;
+        let mut node = self.tree(method);
         let mut names = Vec::new();
         for segment in path.strip_prefix('/').unwrap_or(path).split('/') {
             node = match segment.strip_prefix(':') {
@@ -66,19 +62,32 @@ impl Router {
                     names.push(name.to_owned());
                     node.param.get_or_insert_default()
                 }
-                None => {
-                    let text = JsString::from(segment.replace('%', "%25").as_str());
-                    let units = text.units();
-                    let found = node.literals.iter().position(|(l, _)| l == units);
-                    let at = found.unwrap_or_else(|| {
-                        node.literals.push((units.to_vec(), Node::default()));
-                        node.literals.len() - 1
-                    });
-                    &mut node.literals[at].1
-                }
+                None => node.literal(segment),
             };
         }
         node.route = Some((index, names));
+    }
+
+    /// `router.on(method, prefix + '*', ...)`, `prefix` being literal segments with a
+    /// slash on both ends (or `/` alone). The match has no parameters: what the wildcard
+    /// took is not kept.
+    pub fn on_prefix(&mut self, method: &str, prefix: &str, index: usize) {
+        let mut node = self.tree(method);
+        for segment in prefix.split('/').filter(|segment| !segment.is_empty()) {
+            node = node.literal(segment);
+        }
+        node.wildcard = Some((index, Vec::new()));
+    }
+
+    fn tree(&mut self, method: &str) -> &mut Node {
+        let at = match self.trees.iter().position(|(name, _)| name == method) {
+            Some(at) => at,
+            None => {
+                self.trees.push((method.to_owned(), Node::default()));
+                self.trees.len() - 1
+            }
+        };
+        &mut self.trees[at].1
     }
 
     /// `router.find(method, url)`, and for a request without a route the not-found
@@ -117,6 +126,20 @@ impl Router {
     }
 }
 
+impl Node {
+    /// The node of a literal segment, made when it is new.
+    fn literal(&mut self, segment: &str) -> &mut Node {
+        let text = JsString::from(segment.replace('%', "%25").as_str());
+        let units = text.units();
+        let found = self.literals.iter().position(|(l, _)| l == units);
+        let at = found.unwrap_or_else(|| {
+            self.literals.push((units.to_vec(), Node::default()));
+            self.literals.len() - 1
+        });
+        &mut self.literals[at].1
+    }
+}
+
 struct Walk {
     decode: bool,
     params: Vec<JsString>,
@@ -137,22 +160,23 @@ impl Walk {
         {
             return Some(found);
         }
-        let next = node.param.as_deref()?;
-        let value = if self.decode {
-            decode_reserved(segment)
-        } else {
-            JsString::from_units(segment.to_vec())
-        };
-        if value.units().len() > MAX_PARAM_LENGTH {
-            self.too_long = true;
-            return None;
+        if let Some(next) = node.param.as_deref() {
+            let value = if self.decode {
+                decode_reserved(segment)
+            } else {
+                JsString::from_units(segment.to_vec())
+            };
+            if value.units().len() > MAX_PARAM_LENGTH {
+                self.too_long = true;
+            } else {
+                self.params.push(value);
+                if let Some(found) = self.descend(next, rest) {
+                    return Some(found);
+                }
+                self.params.pop();
+            }
         }
-        self.params.push(value);
-        let found = self.descend(next, rest);
-        if found.is_none() {
-            self.params.pop();
-        }
-        found
+        node.wildcard.as_ref()
     }
 }
 

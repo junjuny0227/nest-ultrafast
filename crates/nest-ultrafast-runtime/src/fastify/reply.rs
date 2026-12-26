@@ -4,11 +4,12 @@
 use crate::{
     exception::{Thrown, caught_error},
     express::{Outgoing, RequestHead},
-    js::{Value, json, node},
+    js::{JsString, Value, json, node},
     middleware::status_text,
 };
 
 const JSON: &str = "application/json; charset=utf-8";
+const HTML: &str = "text/html; charset=utf-8";
 const PLAIN: &str = "text/plain; charset=utf-8";
 const OCTET: &str = "application/octet-stream";
 
@@ -56,6 +57,21 @@ pub(super) fn send(
         }
     };
     Ok(finish(request, status, headers, payload))
+}
+
+/// `reply.view()`'s `reply.send(html)`: Nest's own reply, which empties a 205, has no part
+/// in it.
+pub(super) fn html(
+    request: &RequestHead,
+    status: u16,
+    preset: &[(String, String)],
+    html: JsString,
+) -> Outgoing {
+    let mut headers = Vec::new();
+    for (name, value) in preset {
+        set(&mut headers, name, value.clone());
+    }
+    finish(request, status, headers, Some((HTML, html.to_utf8())))
 }
 
 /// `onSendEnd()`, after the `onSend` hook of the `HEAD` routes Fastify adds (which

@@ -376,7 +376,7 @@ pub struct App {
     pub(crate) stages: Option<Vec<crate::dispatch::Stage>>,
     /// `new FastifyAdapter()`: what answers instead of Express (whose `cors`, `layers`,
     /// `stages` and `not_found` are then unused).
-    pub(crate) fastify: Option<crate::fastify::Options>,
+    pub(crate) fastify: Option<crate::fastify::Setup>,
 }
 
 /// `app.enableShutdownHooks()`: the container whose hooks run, and the signals.
@@ -406,8 +406,8 @@ impl App {
     }
 
     /// The application runs on Fastify.
-    pub(crate) fn fastify(mut self, options: Option<crate::fastify::Options>) -> Self {
-        self.fastify = options;
+    pub(crate) fn fastify(mut self, setup: Option<crate::fastify::Setup>) -> Self {
+        self.fastify = setup;
         self
     }
 

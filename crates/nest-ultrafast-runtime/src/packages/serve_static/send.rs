@@ -67,7 +67,7 @@ impl SendOptions {
 }
 
 /// What `fs.stat()` found.
-enum Found {
+pub(crate) enum Found {
     Dir,
     /// A file: its size, `mtime` in milliseconds, and where its bytes are in packed files.
     File {
@@ -78,13 +78,13 @@ enum Found {
 }
 
 /// Why `fs.stat()` failed: Node's error, or a path the binary refuses to answer.
-enum NotFound {
+pub(crate) enum NotFound {
     Io(io::Error),
     Refused(String),
 }
 
 /// `fs.stat(full)`, on the disk or in the packed files.
-fn stat(options: &SendOptions, full: &str) -> Result<Found, NotFound> {
+pub(crate) fn stat(options: &SendOptions, full: &str) -> Result<Found, NotFound> {
     match &options.files {
         None => fs::metadata(full)
             .map(|meta| {
@@ -262,7 +262,7 @@ fn stat_error(error: &io::Error, full: &str) -> Sent {
 }
 
 /// The `code` Node gives a file system error.
-fn node_error_code(error: &io::Error) -> String {
+pub(crate) fn node_error_code(error: &io::Error) -> String {
     match error.kind() {
         io::ErrorKind::NotFound => "ENOENT".to_owned(),
         io::ErrorKind::NotADirectory => "ENOTDIR".to_owned(),
@@ -274,7 +274,7 @@ fn node_error_code(error: &io::Error) -> String {
 }
 
 /// libuv's description of an error code.
-fn node_error_text(code: &str, error: &io::Error) -> String {
+pub(crate) fn node_error_text(code: &str, error: &io::Error) -> String {
     match code {
         "ENOENT" => "no such file or directory".to_owned(),
         "ENOTDIR" => "not a directory".to_owned(),
@@ -282,6 +282,31 @@ fn node_error_text(code: &str, error: &io::Error) -> String {
         "EACCES" => "permission denied".to_owned(),
         "EISDIR" => "illegal operation on a directory".to_owned(),
         _ => error.to_string(),
+    }
+}
+
+/// Node's error of a file system call without a JavaScript stack, which `util.inspect` puts
+/// in brackets; `file` is its `path` when it has one.
+pub(crate) fn fs_error(error: &io::Error, call: &str, file: Option<&str>) -> crate::Thrown {
+    let code = node_error_code(error);
+    if code == "EIO" {
+        return crate::Thrown::unsupported(format!(
+            "the error `{error}` of a file system call (`{call}` of `{}`)",
+            file.unwrap_or_default()
+        ));
+    }
+    let quoted = |text: &str| js::inspect::inspect(&js::Value::str(text)).to_string_lossy();
+    let place = file.map(|file| format!(" '{file}'")).unwrap_or_default();
+    let shown = crate::Thrown::exact_error(format!(
+        "[Error: {code}: {}, {call}{place}]",
+        node_error_text(&code, error)
+    ))
+    .showing("errno", format!("-{}", error.raw_os_error().unwrap_or(0)))
+    .showing("code", quoted(&code))
+    .showing("syscall", quoted(call));
+    match file {
+        Some(file) => shown.showing("path", quoted(file)),
+        None => shown,
     }
 }
 
@@ -418,7 +443,7 @@ fn outgoing(status: u16, headers: Headers, body: Vec<u8>) -> Outgoing {
     }
 }
 
-fn read_slice(full: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_slice(full: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(full)?;
     file.seek(SeekFrom::Start(offset))?;
@@ -446,7 +471,7 @@ fn modified_ms(stat: &fs::Metadata) -> f64 {
 }
 
 /// The `etag` package for a `Stats`: `W/"<size hex>-<mtime hex>"`.
-fn stat_etag(size: u64, mtime: f64) -> String {
+pub(crate) fn stat_etag(size: u64, mtime: f64) -> String {
     let mtime = if mtime < 0.0 {
         format!("-{:x}", (-mtime) as u64)
     } else {
@@ -508,7 +533,7 @@ fn range_fresh(request: &RequestHead, headers: &Headers) -> Result<bool, String>
 
 /// `parseTokenList` of `send`: split at commas, leading spaces skipped, no empty
 /// tokens.
-fn send_token_list(value: &str) -> Vec<String> {
+pub(crate) fn send_token_list(value: &str) -> Vec<String> {
     let chars: Vec<char> = value.chars().collect();
     let (mut start, mut end) = (0, 0);
     let mut list = Vec::new();
@@ -618,7 +643,7 @@ fn position(text: &str) -> f64 {
 }
 
 /// `String.prototype.trim` for the Latin-1 text of a header.
-fn js_trim(text: &str) -> &str {
+pub(crate) fn js_trim(text: &str) -> &str {
     text.trim_matches(|c: char| {
         matches!(
             c,

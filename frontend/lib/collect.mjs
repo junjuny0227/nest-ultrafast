@@ -34,6 +34,7 @@ import {
 import { LoadOrder } from './loadorder.mjs';
 import { SCHEMA_HELP, readSchema } from './standard-schema.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
+import { FASTIFY_VIEW_HELP } from './packages/fastify-plugins.mjs';
 import { VIEW_HELP } from './packages/hbs.mjs';
 import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageOf, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -2165,10 +2166,6 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
       if (header) headers.push(header);
     } else if (decorator.nest?.name === 'Render') {
       // The top one wins: decorators run bottom up, and each replaces the metadata.
-      if (onFastify()) {
-        bag.at(decorator.node, Code.DECORATOR, '`@Render()` is not supported on Fastify yet: views through @fastify/view are not reproduced', { help: FASTIFY_HELP });
-        continue;
-      }
       const view = readRender(decorator, bag);
       if (view) render ??= view;
     } else {
@@ -2248,9 +2245,11 @@ function readRender(decorator, bag) {
   const args = decorator.args ?? [];
   const name = args.length === 1 ? stringLiteral(args[0]) : null;
   if (!name) {
-    bag.at(args[0] ?? decorator.node, Code.DECORATOR, "`@Render()` takes the name of a view here, a non-empty string literal", { help: VIEW_HELP });
+    bag.at(args[0] ?? decorator.node, Code.DECORATOR, "`@Render()` takes the name of a view here, a non-empty string literal", { help: onFastify() ? FASTIFY_VIEW_HELP : VIEW_HELP });
     return null;
   }
+  // @fastify/view renders a file of any extension with its one engine.
+  if (onFastify()) return { node: args[0], name };
   const extension = posix.extname(name);
   if (extension !== '' && extension !== '.hbs') {
     bag.at(args[0], Code.DECORATOR, `\`@Render('${name}')\`: Express takes the extension \`${extension}\` for the name of another view engine, and only hbs is supported`, { help: VIEW_HELP });

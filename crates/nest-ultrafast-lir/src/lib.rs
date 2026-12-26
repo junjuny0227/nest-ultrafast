@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 31;
+pub const LIR_VERSION: u32 = 32;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -223,7 +223,8 @@ pub struct Bootstrap {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_abort_on_error: bool,
     /// What each `app.useStaticAssets(path, options)` mounts ([`BootCall::Static`]):
-    /// `rootPath` is the path, `serveRoot` the prefix.
+    /// `rootPath` is the path, `serveRoot` the prefix. On Fastify, `useStaticAssets({
+    /// root, prefix, ...options })`: `rootPath` is `root`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_assets: Vec<packages::serve_static::Options>,
     /// The installed `@nestjs/platform-express` is 12.7.0 or later: its
@@ -513,6 +514,9 @@ pub enum BootCall {
     },
     /// `app.setViewEngine('hbs')` (M22): pops the application.
     ViewEngine,
+    /// `app.setViewEngine({ engine: { handlebars }, templates })` on Fastify (M23): pops
+    /// the application.
+    FastifyViews { templates: ViewsDir },
     /// `app.use([path, ]fn)` of a function of the application with `params` parameters
     /// (4: error middleware): pops the function value, the path (with `mounts`) and the
     /// application.
@@ -622,6 +626,7 @@ impl BootCall {
             | BootCall::Static { .. }
             | BootCall::Views { .. }
             | BootCall::ViewEngine
+            | BootCall::FastifyViews { .. }
             | BootCall::SwaggerDocument { .. }
             | BootCall::Swagger { .. } => 1,
             BootCall::EnableCors { options } => 1 + usize::from(options),

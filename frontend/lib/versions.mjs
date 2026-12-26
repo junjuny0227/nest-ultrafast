@@ -301,10 +301,11 @@ export const RELEASES = [
  * `coreDir` (where `NestFactory` is declared): each switch of `RELEASES` is true when
  * every package it names is installed at its fixing release or later, `@nestjs/common`
  * and `@nestjs/platform-express` resolved from `@nestjs/core`, express from
- * `@nestjs/platform-express`, hbs from express and handlebars from hbs, as Nest loads them. A package that is not readable counts
+ * `@nestjs/platform-express`, hbs from express and handlebars from hbs, as Nest loads them,
+ * or `handlebarsDir`, the application's own on Fastify. A package that is not readable counts
  * as fixed: the version policy reports it.
  */
-export function releasesOf(coreDir) {
+export function releasesOf(coreDir, handlebarsDir = null) {
   const from = (start, name) => (start ? resolvePackageDir(realDir(start), name) : null);
   const platform = from(coreDir, '@nestjs/platform-express');
   const express = from(platform, 'express');
@@ -315,7 +316,7 @@ export function releasesOf(coreDir) {
     ['@nestjs/platform-express', platform],
     ['express', express],
     ['hbs', hbs],
-    ['handlebars', from(hbs, 'handlebars')],
+    ['handlebars', handlebarsDir ?? from(hbs, 'handlebars')],
   ]);
   return Object.fromEntries(
     RELEASES.map((name) => {
@@ -365,6 +366,31 @@ export const PLATFORM_FASTIFY = {
     ['fast-querystring', '>=1.1.2 <2.0.0', '@nestjs/platform-fastify'],
   ],
 };
+
+/**
+ * What `app.useStaticAssets()` loads on Fastify (M23). Before 10.1.10 a refused path is a
+ * plain `Error`, which Nest from 12.0.2 on answers with a 500 instead of the 403; what
+ * changed later is in options that are refused (`wildcard: false`, `list`). @fastify/send
+ * 4.2.0 still compares `If-Modified-Since` without `lastModified`. mime stays exact: the
+ * runtime's table is generated from it (docs/architecture.md#version-policy).
+ */
+export const FASTIFY_STATIC = {
+  specifier: '@fastify/static',
+  versions: ['>=10.1.10 <11.0.0'],
+  runtime: [
+    ['@fastify/send', '>=4.2.1 <5.0.0'],
+    ['mime', '3.0.0'],
+  ],
+};
+
+/** What `app.setViewEngine()` loads on Fastify (M23): the majors its peer range takes. */
+export const FASTIFY_VIEW = {
+  specifier: '@fastify/view',
+  versions: ['>=10.0.0 <11.0.0', '>=11.0.0 <12.0.0', '>=12.0.0 <13.0.0'],
+};
+
+/** The application's own handlebars, which it hands to @fastify/view: hbs's range. */
+export const HANDLEBARS = { specifier: 'handlebars', versions: ['>=4.7.6 <5.0.0'] };
 
 /**
  * What Nest's `ValidationPipe` loads from `@nestjs/common` (`loadPackage`): the runtime

@@ -155,12 +155,12 @@ enum Adapter {
         not_found: NotFound,
         stages: Vec<Stage>,
     },
-    Fastify(fastify::Service),
+    Fastify(Arc<fastify::Service>),
 }
 
 impl Adapter {
     fn new(
-        fastify: Option<fastify::Options>,
+        fastify: Option<fastify::Setup>,
         routes: Vec<Route>,
         layers: Vec<Box<dyn Layer>>,
         not_found: NotFound,
@@ -168,7 +168,7 @@ impl Adapter {
         cors: Option<cors::Cors>,
     ) -> Adapter {
         match fastify {
-            Some(options) => Adapter::Fastify(fastify::Service::new(options, routes)),
+            Some(setup) => Adapter::Fastify(Arc::new(fastify::Service::new(setup, routes))),
             None => Adapter::Express {
                 routes,
                 layers,

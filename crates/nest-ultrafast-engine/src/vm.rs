@@ -1034,6 +1034,18 @@ fn boot_call(call: &lir::BootCall, stack: &mut Vec<Value>) -> Result<Value, Thro
     nest_ultrafast_runtime::boot::call(call, args)
 }
 
+/// A views directory of the bootstrap. Its code runs a call site once or a few times: the
+/// path lives as long as the process.
+fn views_dir(dir: &lir::ViewsDir) -> (nest_ultrafast_runtime::views::Base, &'static str) {
+    use nest_ultrafast_runtime::views::Base;
+    let base = match dir.base {
+        lir::ViewsBase::App => Base::App,
+        lir::ViewsBase::Cwd => Base::Cwd,
+        lir::ViewsBase::Given => Base::Given,
+    };
+    (base, Box::leak(dir.path.clone().into_boxed_str()))
+}
+
 /// The runtime's form of a [`lir::BootCall`].
 pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
     use nest_ultrafast_runtime::{body::Kind, boot::Call, settings::Setting};
@@ -1082,26 +1094,16 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
         },
         lir::BootCall::Static { index } => Call::Static { index },
         lir::BootCall::Views { ref dirs, list } => {
-            use nest_ultrafast_runtime::views::Base;
-            // Bootstrap code runs a call site once or a few times: its directories live
-            // as long as the process.
-            let dirs: Vec<(Base, &'static str)> = dirs
-                .iter()
-                .map(|dir| {
-                    let base = match dir.base {
-                        lir::ViewsBase::App => Base::App,
-                        lir::ViewsBase::Cwd => Base::Cwd,
-                        lir::ViewsBase::Given => Base::Given,
-                    };
-                    (base, &*Box::leak(dir.path.clone().into_boxed_str()))
-                })
-                .collect();
+            let dirs: Vec<_> = dirs.iter().map(views_dir).collect();
             Call::Views {
                 dirs: Box::leak(dirs.into_boxed_slice()),
                 list,
             }
         }
         lir::BootCall::ViewEngine => Call::ViewEngine,
+        lir::BootCall::FastifyViews { ref templates } => Call::FastifyViews {
+            templates: views_dir(templates),
+        },
         lir::BootCall::SwaggerDocument { index } => Call::SwaggerDocument { index },
         lir::BootCall::Swagger { index } => Call::Swagger { index },
         lir::BootCall::Use {

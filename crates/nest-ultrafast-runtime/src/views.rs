@@ -31,6 +31,16 @@ pub enum Base {
     Given,
 }
 
+impl Base {
+    /// `path` relative to it.
+    pub(crate) fn path(self, path: &str) -> FsPath {
+        match self {
+            Base::App => FsPath::app(path),
+            Base::Cwd | Base::Given => FsPath::cwd(path),
+        }
+    }
+}
+
 /// Express's settings `views` and `view engine`.
 #[derive(Debug, Default)]
 struct Views {

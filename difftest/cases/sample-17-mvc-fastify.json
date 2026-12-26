@@ -1,0 +1,83 @@
+[
+ {
+  "name": "the rendered page",
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "name": "HEAD of the page",
+  "method": "HEAD",
+  "path": "/"
+ },
+ {
+  "name": "a query string changes nothing",
+  "method": "GET",
+  "path": "/?message=x"
+ },
+ {
+  "name": "the page has no ETag to match",
+  "method": "GET",
+  "path": "/",
+  "headers": {
+   "if-none-match": "*"
+  }
+ },
+ {
+  "name": "a range of a page is the page",
+  "method": "GET",
+  "path": "/",
+  "headers": {
+   "range": "bytes=0-3"
+  }
+ },
+ {
+  "name": "no route takes POST",
+  "method": "POST",
+  "path": "/"
+ },
+ {
+  "name": "an empty dotfile is served",
+  "method": "GET",
+  "path": "/public/.gitkeep"
+ },
+ {
+  "name": "HEAD of it",
+  "method": "HEAD",
+  "path": "/public/.gitkeep"
+ },
+ {
+  "name": "the mount has no index file",
+  "method": "GET",
+  "path": "/public/"
+ },
+ {
+  "name": "the mount without its slash is no route",
+  "method": "GET",
+  "path": "/public"
+ },
+ {
+  "name": "no such file",
+  "method": "GET",
+  "path": "/public/nope"
+ },
+ {
+  "name": "HEAD of no such file",
+  "method": "HEAD",
+  "path": "/public/nope?x=1"
+ },
+ {
+  "name": "the template is not served",
+  "method": "GET",
+  "path": "/public/../views/index.hbs"
+ },
+ {
+  "name": "no route",
+  "method": "GET",
+  "path": "/nope"
+ },
+ {
+  "name": "POST to a file",
+  "method": "POST",
+  "path": "/public/.gitkeep"
+ }
+]

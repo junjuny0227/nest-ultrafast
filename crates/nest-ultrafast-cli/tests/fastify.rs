@@ -210,15 +210,15 @@ fn calls_of_the_application_are_refused() {
         ),
         (
             "static",
-            "app.useStaticAssets({ root: '/x' });",
-            "NU0006 `app.useStaticAssets()` is not supported on Fastify: static files through @fastify/static are not reproduced yet",
-            "src/main.ts:7:3",
+            "app.useStaticAssets({ root: 'public' });",
+            "NU0006 the option `root` of `app.useStaticAssets()` must be an absolute path, without which @fastify/static fails the start, on Fastify here",
+            "src/main.ts:7:31",
         ),
         (
             "views",
             "app.setViewEngine({ engine: {} } as any);",
-            "NU0006 `app.setViewEngine()` is not supported on Fastify: views through @fastify/view are not reproduced yet",
-            "src/main.ts:7:3",
+            "NU0006 the `engine` of `app.setViewEngine()` is empty: `{ handlebars }` is supported",
+            "src/main.ts:7:31",
         ),
         (
             "shutdown",
@@ -289,8 +289,8 @@ fn decorators_and_paths_are_refused() {
             "Get, Render",
             "",
             "  @Get()\n  @Render('index.hbs')\n  a() {\n    return {};\n  }",
-            "NU0001 `@Render()` is not supported on Fastify yet: views through @fastify/view are not reproduced",
-            "src/app.module.ts:6:3",
+            "NU0001 `@Render('index.hbs')` without `app.setViewEngine()` in the bootstrap is not supported on Fastify: Node answers its route with a 500 (Fastify's reply has no `view()` then)",
+            "src/app.module.ts:6:11",
         ),
         (
             "sse",

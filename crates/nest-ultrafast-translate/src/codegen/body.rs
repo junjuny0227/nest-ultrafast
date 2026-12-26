@@ -1296,6 +1296,10 @@ impl<'p> Printer<'p> {
                         format!("Views {{ dirs: &[{}], list: {list} }}", dirs.join(", "))
                     }
                     lir::BootCall::ViewEngine => "ViewEngine".to_owned(),
+                    lir::BootCall::FastifyViews { ref templates } => format!(
+                        "FastifyViews {{ templates: (nest_ultrafast_runtime::views::Base::{:?}, {:?}) }}",
+                        templates.base, templates.path
+                    ),
                     lir::BootCall::SwaggerDocument { index } => {
                         format!("SwaggerDocument {{ index: {index} }}")
                     }

@@ -1,0 +1,27 @@
+{
+  "name": "sample-17-mvc-fastify-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The official nestjs/nest sample 17-mvc-fastify (sample/17-mvc-fastify at Nest 12.6.2: ESM, `app.useStaticAssets({ root, prefix })` and `app.setViewEngine({ engine: { handlebars }, templates })` on `FastifyAdapter`, `@Render('index.hbs')`). src/, views/, public/ and the tsconfig files are the sample's; the one change is `app.listen(process.env.PORT ?? 3000)` for the harness's port. @types/node is the workspace's 24.x; vitest is here because tsconfig.json names its types.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@fastify/static": "10.1.12",
+    "@fastify/view": "12.0.1",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
+    "handlebars": "4.7.10",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

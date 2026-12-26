@@ -16,6 +16,7 @@ import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compile
 import { checkFastifyCall, checkFastifyHost, checkFastifyOptions, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
+import { FASTIFY_VIEW_HELP, readFastifyStatic, readFastifyViews } from './packages/fastify-plugins.mjs';
 import { VIEW_HELP, hbsProblem } from './packages/hbs.mjs';
 import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, followConst, fsPath, literal, objectEntries } from './packages/values.mjs';
@@ -1873,6 +1874,10 @@ function readBootstrapCode(project, bag) {
     context: false,
     // `new FastifyAdapter()` (M23): the IR's `fastify`.
     fastify: null,
+    // Its static mounts and its view engine (packages/fastify-plugins.mjs).
+    fastifyMounts: [],
+    fastifyViews: null,
+    fastifyViewsNode: null,
     // Its `app.select(module)` calls: `{ node, key, name, ir }`, `ir` the boot call the
     // module graph completes (`resolveContext`).
     selects: [],
@@ -1977,9 +1982,9 @@ function readBootstrapCode(project, bag) {
     rawBody: state.rawBody,
     bodyParser: state.bodyParser,
     staticAssets: state.staticAssets,
-    views: state.views,
+    views: onFastify() ? state.fastifyViews : state.views,
     ...(serveFiles(state) ? { serveFiles: true } : {}),
-    releases: releasesOf(state.coreDir),
+    releases: releasesOf(state.coreDir, state.fastifyViews?.handlebarsDir),
     ...(state.context ? { context: true, selects: state.selects } : {}),
     ...(state.fastify ? { fastify: state.fastify } : {}),
     ...(state.appLogger ? { appLogger: state.appLogger } : {}),
@@ -2129,7 +2134,7 @@ const EXPRESS_STATIC = [
  */
 function bootRegistry(project, bag, state) {
   const { checker } = project;
-  const refuse = (node, message, help = APP_HELP) => new Unsupported(node, message, help, Code.BOOTSTRAP);
+  const refuse = (node, message, help = APP_HELP, code = Code.BOOTSTRAP) => new Unsupported(node, message, help, code);
   const site = (node, call) => {
     if (!state.siteOf.has(node)) {
       const at = bag.source(node);
@@ -2501,6 +2506,11 @@ function bootRegistry(project, bag, state) {
   /** `app.useStaticAssets(path, options)`: its index in `state.staticAssets`. */
   const staticAssets = (node) => {
     if (state.staticOf.has(node)) return state.staticOf.get(node);
+    if (onFastify()) {
+      state.staticAssets.push(readFastifyStatic(project, node, state.fastifyMounts, refuse));
+      state.staticOf.set(node, state.staticAssets.length - 1);
+      return state.staticAssets.length - 1;
+    }
     const [pathNode, optionsNode, ...more] = node.arguments;
     if (!pathNode || more.length > 0) throw refuse(more[0] ?? node, '`app.useStaticAssets()` takes a path and an options object here', STATIC_HELP);
     if (ts.isObjectLiteralExpression(unwrap(pathNode))) {
@@ -2887,6 +2897,14 @@ function bootRegistry(project, bag, state) {
         case 'setBaseViewsDir':
           return boot({ kind: 'views', ...viewsDirs(node) }, []);
         case 'setViewEngine': {
+          if (onFastify()) {
+            if (state.fastifyViewsNode && state.fastifyViewsNode !== node) {
+              throw refuse(node, "a second `app.setViewEngine()` is not supported on Fastify: @fastify/view decorates the reply once (`The decorator 'view' has already been added!`)", FASTIFY_VIEW_HELP);
+            }
+            state.fastifyViewsNode = node;
+            state.fastifyViews ??= readFastifyViews(project, node, refuse);
+            return boot({ kind: 'fastifyViews', templates: state.fastifyViews.templates }, []);
+          }
           const [engineNode, ...more] = args;
           const engine = engineNode && more.length === 0 ? constantString(checker, engineNode) : null;
           if (engine !== 'hbs') {

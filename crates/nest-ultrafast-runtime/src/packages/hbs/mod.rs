@@ -9,6 +9,9 @@
 //! Handlebars' compiled template does with hbs's options (`allowProtoMethodsByDefault`,
 //! `allowProtoPropertiesByDefault`): a value a built-in prototype would give (a function
 //! Handlebars calls) is a refusal, never `undefined`.
+//!
+//! @fastify/view calls Handlebars itself, with none of that ([`Template::render_direct`],
+//! used by [`crate::fastify`]): only own properties are read, and every name is data.
 
 mod template;
 
@@ -24,6 +27,7 @@ pub use template::{Refused, Template};
 use crate::{
     Thrown,
     js::{self, JsString, Object, Value, path},
+    packages::serve_static::send::fs_error,
     releases,
 };
 
@@ -160,19 +164,12 @@ fn read(file: &str) -> io::Result<String> {
 
 /// The error of `fs.readFile()`, which has no stack: `util.inspect` puts it in brackets.
 fn unreadable(file: &str, error: &io::Error) -> Thrown {
-    let (code, text, call) = match error.kind() {
-        io::ErrorKind::NotFound => ("ENOENT", "no such file or directory", "open"),
-        io::ErrorKind::PermissionDenied => ("EACCES", "permission denied", "open"),
-        _ => {
-            return Thrown::unsupported(format!("reading the view `{file}` ({error})"));
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => {
+            fs_error(error, "open", Some(file))
         }
-    };
-    let quoted = |text: &str| js::inspect::inspect(&Value::str(text)).to_string_lossy();
-    Thrown::exact_error(format!("[Error: {code}: {text}, {call} '{file}']"))
-        .showing("errno", format!("-{}", error.raw_os_error().unwrap_or(0)))
-        .showing("code", quoted(code))
-        .showing("syscall", quoted(call))
-        .showing("path", quoted(file))
+        _ => Thrown::unsupported(format!("reading the view `{file}` ({error})")),
+    }
 }
 
 fn load(file: &str, source: &str, cache: bool) -> Result<Arc<Template>, Thrown> {
@@ -211,6 +208,8 @@ struct Frame {
 struct Renderer<'a> {
     /// The render options, whose `settings` and `_locals` are Express's.
     root: &'a Value,
+    /// Handlebars without hbs: its default runtime options.
+    direct: bool,
     /// `container.nullContext`: `this` of a helper whose context is `null` or `undefined`.
     null_context: Value,
 }
@@ -218,8 +217,19 @@ struct Renderer<'a> {
 impl Template {
     /// The compiled template called with `locals` (an object).
     pub fn render(&self, locals: &Value) -> Result<JsString, Thrown> {
+        self.render_as(locals, false)
+    }
+
+    /// `handlebars.compile(source)(data)`: a property that is not the object's own reads as
+    /// `undefined`, and the first read of each such name writes Handlebars' notice.
+    pub fn render_direct(&self, data: &Value) -> Result<JsString, Thrown> {
+        self.render_as(data, true)
+    }
+
+    fn render_as(&self, locals: &Value, direct: bool) -> Result<JsString, Thrown> {
         let renderer = Renderer {
             root: locals,
+            direct,
             null_context: Value::from_object(Object::new()),
         };
         let out = renderer.program(&self.program, locals, std::slice::from_ref(locals), None)?;
@@ -373,7 +383,7 @@ impl Renderer<'_> {
                 .map(|(i, item)| (Value::Number(i as f64), item.clone()))
                 .collect(),
             Value::Object(object) => {
-                if value.strict_equals(self.root) {
+                if !self.direct && value.strict_equals(self.root) {
                     return Err(Thrown::unsupported(
                         "`{{#each}}` over all of a view's data, which has Express's settings"
                             .to_owned(),
@@ -440,8 +450,48 @@ impl Renderer<'_> {
         Ok(value)
     }
 
+    /// `container.lookupProperty(parent, name)` with Handlebars' own options.
+    fn own_property(&self, parent: &Value, name: &JsString) -> Result<Value, Thrown> {
+        let inherited = |names: &[&str]| names.iter().any(|n| name.eq_str(n));
+        let found = match parent {
+            Value::Object(object) => {
+                let object = object.borrow();
+                if let Some(own) = object.get(name) {
+                    return Ok(own.clone());
+                }
+                let modelled = object.is_plain()
+                    || object.class().is_some()
+                    || object.class_name().is_some()
+                    || (object.collection().is_some() && name.eq_str("size"));
+                if !modelled {
+                    return Err(Thrown::unsupported(format!(
+                        "a view reading `{name}` of an object of a built-in class"
+                    )));
+                }
+                drop(object);
+                !js::get(parent, &name.to_string_lossy())?.is_nullish()
+            }
+            Value::String(_) if inherited(STRING_NAMES) => true,
+            Value::Array(_) if inherited(ARRAY_NAMES) => true,
+            Value::Number(_) if inherited(NUMBER_NAMES) => true,
+            Value::Promise(_) | Value::Observable(_) => {
+                return Err(Thrown::unsupported(format!(
+                    "a view reading `{name}` of a promise or an Observable"
+                )));
+            }
+            _ => return Ok(parent.get(name)?),
+        };
+        if found {
+            denied(name);
+        }
+        Ok(Value::Undefined)
+    }
+
     /// `container.lookupProperty(parent, name)` with hbs's options.
     fn property(&self, parent: &Value, name: &JsString) -> Result<Value, Thrown> {
+        if self.direct {
+            return self.own_property(parent, name);
+        }
         let refuse = |what: &str| {
             Err(Thrown::unsupported(format!(
                 "a view reading `{name}` of {what} (its prototype's, which hbs lets it read)"
@@ -479,6 +529,18 @@ impl Renderer<'_> {
             Value::Promise(_) | Value::Observable(_) => refuse("a promise or an Observable"),
             _ => Ok(parent.get(name)?),
         }
+    }
+}
+
+/// `logUnexpecedPropertyAccessOnce(name)`: once per name while the process runs.
+fn denied(name: &JsString) {
+    static LOGGED: Mutex<Vec<JsString>> = Mutex::new(Vec::new());
+    let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !logged.contains(name) {
+        logged.push(name.clone());
+        eprintln!(
+            "Handlebars: Access has been denied to resolve the property \"{name}\" because it is not an \"own property\" of its parent.\nYou can add a runtime option to disable the check or this warning:\nSee https://handlebarsjs.com/api-reference/runtime-options.html#options-to-control-prototype-access for details"
+        );
     }
 }
 

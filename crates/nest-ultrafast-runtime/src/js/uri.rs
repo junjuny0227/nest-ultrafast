@@ -45,6 +45,33 @@ pub fn decode_uri_component(s: &JsString) -> Option<JsString> {
     Some(JsString::from_units(out))
 }
 
+/// `decodeURI(s)`: `None` where it throws. The escapes of `; / ? : @ & = + $ , #` stay.
+pub fn decode_uri(s: &JsString) -> Option<JsString> {
+    let units = s.units();
+    let (mut out, mut plain, mut i) = (Vec::with_capacity(units.len()), Vec::new(), 0);
+    while i < units.len() {
+        let escape = match &units[i..] {
+            [percent, high, low, ..] if *percent == u16::from(b'%') => hex_digit(*high)
+                .zip(hex_digit(*low))
+                .map(|(h, l)| h << 4 | l),
+            _ => None,
+        };
+        // No character's bytes go on across an escape that stays.
+        if escape.is_some_and(|byte| b";/?:@&=+$,#".contains(&byte)) {
+            out.extend_from_slice(
+                decode_uri_component(&JsString::from_units(std::mem::take(&mut plain)))?.units(),
+            );
+            out.extend_from_slice(&units[i..i + 3]);
+            i += 3;
+        } else {
+            plain.push(units[i]);
+            i += 1;
+        }
+    }
+    out.extend_from_slice(decode_uri_component(&JsString::from_units(plain))?.units());
+    Some(JsString::from_units(out))
+}
+
 /// `encodeURIComponent(s)`; `None` where JavaScript throws `URIError` (a lone
 /// surrogate). Everything but `A-Z a-z 0-9 - _ . ! ~ * ' ( )` becomes `%XX` escapes of
 /// its UTF-8 bytes, upper-case.

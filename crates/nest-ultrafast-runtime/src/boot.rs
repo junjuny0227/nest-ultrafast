@@ -133,8 +133,10 @@ struct State {
     static_assets: Vec<serve_static::Options>,
     serve_files: bool,
     swagger: SwaggerPlan,
-    /// [`Plan::fastify`]
-    fastify: Option<crate::fastify::Options>,
+    /// The application runs on Fastify, also once `fastify` was taken by `app.listen()`.
+    on_fastify: bool,
+    /// [`Plan::fastify`], and what the bootstrap registered on it.
+    fastify: Option<crate::fastify::Setup>,
     /// What `app.getUrl()` resolves to, once the server listens.
     url: Option<String>,
 }
@@ -183,7 +185,8 @@ pub fn plan(plan: Plan) {
         static_assets: plan.static_assets,
         serve_files: plan.serve_files,
         swagger: plan.swagger,
-        fastify: plan.fastify,
+        on_fastify: plan.fastify.is_some(),
+        fastify: plan.fastify.map(crate::fastify::Setup::new),
         url: None,
         context: plan.context,
         closing: false,
@@ -772,8 +775,30 @@ pub(crate) fn run_middleware(
     }
 }
 
-/// `app.useStaticAssets(path, options)` (the build read it: `index`).
+/// What the bootstrap registers on the Fastify instance (`what`), before it listens.
+fn on_fastify(
+    what: &str,
+    register: impl FnOnce(&mut crate::fastify::Setup) -> Result<(), Thrown>,
+) -> Result<Value, Thrown> {
+    with(|state| match &mut state.fastify {
+        Some(setup) => {
+            register(setup)?;
+            // Nest's application hands back Fastify's instance: only a statement calls it.
+            Ok(Value::Undefined)
+        }
+        None => Err(Thrown::unsupported(format!(
+            "{what} after `app.listen()` (Fastify registers no plugin then)"
+        ))),
+    })
+}
+
+/// `app.useStaticAssets(path, options)` (the build read it: `index`), or
+/// `app.useStaticAssets({ root, prefix })` on Fastify.
 pub fn static_assets(index: u32) -> Result<Value, Thrown> {
+    if with(|state| Ok(state.on_fastify))? {
+        let options = with(|state| Ok(state.static_assets[index as usize].clone()))?;
+        return on_fastify("`app.useStaticAssets()`", |setup| setup.mount(&options));
+    }
     let (options, serve_files) = with(|state| {
         Ok((
             state.static_assets[index as usize].clone(),
@@ -902,7 +927,7 @@ pub fn listen(
             container,
             stages,
             state.shutdown_signals.take(),
-            state.fastify,
+            state.fastify.take(),
         ))
     })?;
     let routes = hook(|hooks| hooks.1.take(), "`app.listen()`")?;
@@ -921,14 +946,16 @@ pub fn listen(
         Err(crate::di::InitError::Hook(message)) => return Err(Thrown::error(message)),
         Err(crate::di::InitError::Logger(thrown)) => return Err(thrown),
     }
+    // As the statement form: the line, then the start fails.
+    let on_fastify = fastify.is_some();
     let mut app = routes(&container)
         .map_err(Thrown::unsupported)?
         .stages(stages)
         .fastify(fastify);
-    // As the statement form: the line, then the start fails.
-    let port = match fastify {
-        Some(_) => crate::fastify::listen::port(&port),
-        None => Port::value(port).resolve(),
+    let port = if on_fastify {
+        crate::fastify::listen::port(&port)
+    } else {
+        Port::value(port).resolve()
     };
     let port = match port {
         Ok(port) => port,
@@ -1118,6 +1145,10 @@ pub enum Call {
     },
     /// `app.setViewEngine('hbs')`
     ViewEngine,
+    /// `app.setViewEngine({ engine: { handlebars }, templates })` on Fastify.
+    FastifyViews {
+        templates: (crate::views::Base, &'static str),
+    },
     /// `app.use([path, ]fn)` of a function of the application taking `params`
     /// parameters (4: error middleware).
     Use {
@@ -1173,6 +1204,7 @@ impl Call {
             | Call::Static { .. }
             | Call::Views { .. }
             | Call::ViewEngine
+            | Call::FastifyViews { .. }
             | Call::SwaggerDocument { .. }
             | Call::Swagger { .. } => 1,
             Call::EnableCors { options } => 1 + usize::from(options),
@@ -1273,6 +1305,13 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
         Call::ViewEngine => {
             crate::views::set_engine();
             Ok(next())
+        }
+        Call::FastifyViews { templates } => {
+            next();
+            let templates = templates.0.path(templates.1);
+            zoned(on_fastify("`app.setViewEngine()`", |setup| {
+                setup.view_engine(&templates)
+            }))
         }
         Call::Use {
             mounts,

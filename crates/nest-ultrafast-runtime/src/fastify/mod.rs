@@ -10,6 +10,8 @@
 //! - [`body`]: the content type parsers and their errors;
 //! - [`query`]: fast-querystring, for `request.query` and form bodies;
 //! - [`reply`]: `reply.send()` (content types, lengths, `HEAD`);
+//! - [`files`]: `app.useStaticAssets()`, a route of @fastify/static;
+//! - [`views`]: `app.setViewEngine()` and `@Render()`, @fastify/view on Handlebars;
 //! - [`listen`]: the port and the addresses `app.listen()` binds.
 //!
 //! The rows were measured on `@nestjs/platform-fastify` 12.6.2 to 12.7.6 (fastify 5.12.8
@@ -25,15 +27,21 @@ use crate::{
     exception::Thrown,
     express::{Outgoing, RequestHead},
     js::{self, Value, promise::Settled},
-    log, realm,
+    log,
+    packages::{FsPath, serve_static},
+    realm,
     request::Request,
 };
 
 pub mod body;
+pub mod files;
 pub(crate) mod listen;
+pub mod mime;
+mod mime_table;
 pub mod query;
 mod reply;
 pub mod router;
+pub(crate) mod views;
 
 /// The installed Fastify, as switches of what changed inside the supported range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,15 +52,63 @@ pub struct Options {
     pub strict_media_type: bool,
 }
 
+/// What the bootstrap registers on the Fastify instance before it listens.
+pub(crate) struct Setup {
+    pub(crate) options: Options,
+    mounts: Vec<files::Mount>,
+    views: Option<views::Views>,
+}
+
+impl Setup {
+    pub(crate) fn new(options: Options) -> Setup {
+        Setup {
+            options,
+            mounts: Vec::new(),
+            views: None,
+        }
+    }
+
+    /// `app.useStaticAssets(options)`
+    pub(crate) fn mount(&mut self, options: &serve_static::Options) -> Result<(), Thrown> {
+        let mount = files::Mount::new(options)?;
+        if self.mounts.iter().any(|m| m.prefix() == mount.prefix()) {
+            return Err(Thrown::unsupported(format!(
+                "a second `app.useStaticAssets()` with the prefix `{}` (Fastify declares its route once)",
+                mount.prefix()
+            )));
+        }
+        self.mounts.push(mount);
+        Ok(())
+    }
+
+    /// `app.setViewEngine({ engine: { handlebars }, templates })`
+    pub(crate) fn view_engine(&mut self, templates: &FsPath) -> Result<(), Thrown> {
+        if self.views.is_some() {
+            return Err(Thrown::unsupported(
+                "a second `app.setViewEngine()` (Fastify decorates its reply once)".to_owned(),
+            ));
+        }
+        self.views = Some(views::Views::new(templates));
+        Ok(())
+    }
+}
+
 /// The routes of an application on Fastify.
 pub(crate) struct Service {
     options: Options,
+    mounts: Vec<files::Mount>,
+    views: Option<views::Views>,
     routes: Vec<Route>,
     router: router::Router,
 }
 
 impl Service {
-    pub(crate) fn new(options: Options, routes: Vec<Route>) -> Service {
+    pub(crate) fn new(setup: Setup, routes: Vec<Route>) -> Service {
+        let Setup {
+            options,
+            mounts,
+            views,
+        } = setup;
         let mut router = router::Router::default();
         for (index, route) in routes.iter().enumerate() {
             router.on(route.method.as_str(), &route.path, index);
@@ -61,8 +117,16 @@ impl Service {
                 router.on("HEAD", &route.path, index);
             }
         }
+        // The routes of the mounts come after the application's in the numbering.
+        for (index, mount) in mounts.iter().enumerate() {
+            for method in ["HEAD", "GET"] {
+                router.on_prefix(method, mount.prefix(), routes.len() + index);
+            }
+        }
         Service {
             options,
+            mounts,
+            views,
             routes,
             router,
         }
@@ -70,7 +134,7 @@ impl Service {
 
     /// Handles one request the way the Nest application on Fastify would: the router,
     /// the content type parser, then the route, or Nest's not-found handler.
-    pub(crate) fn start(&self, request: &RequestHead, raw: &[u8]) -> Dispatched {
+    pub(crate) fn start(self: &Arc<Self>, request: &RequestHead, raw: &[u8]) -> Dispatched {
         let request_log = log::start_request(request);
         let _scope = log::scope(request_log.clone());
         if request.absolute.is_some() {
@@ -105,6 +169,19 @@ impl Service {
                 ));
             }
         };
+        let mount = found
+            .as_ref()
+            .and_then(|found| self.mounts.get(found.index.checked_sub(self.routes.len())?));
+        if let Some(mount) = mount {
+            return Dispatched::Ready(match mount.answer(request) {
+                files::Served::Reply(outgoing) => outgoing,
+                files::Served::NotFound => not_found(request),
+                files::Served::Error(thrown, headers) => reply_thrown(request, &headers, &thrown),
+                files::Served::ServerError(thrown) => {
+                    reply_thrown(request, &[], &files::server_error(&thrown, request))
+                }
+            });
+        }
         let body = match body::read(request, raw, found.is_none(), self.options) {
             Ok(body) => body,
             Err(body::Refused { thrown, close }) => {
@@ -125,12 +202,7 @@ impl Service {
             query,
         }) = found
         else {
-            let message = format!("Cannot {} {}", request.method, request.original_url);
-            return Dispatched::Ready(reply_thrown(
-                request,
-                &[],
-                &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
-            ));
+            return Dispatched::Ready(not_found(request));
         };
         let route = &self.routes[index];
         let input = Arc::new(
@@ -152,12 +224,19 @@ impl Service {
             let (request, status, route_headers) =
                 (request.clone(), route.status, route.headers.clone());
             let path = route.path.clone();
+            let view = route.render.clone();
+            let service = Arc::clone(self);
             move |settled: Settled| {
                 let _scope = log::scope(request_log.clone());
                 let headers = input.reply_headers(&route_headers);
                 let outgoing = match settled {
-                    Ok(value) => reply::send(&request, status, &headers, &value)
-                        .unwrap_or_else(|thrown| reply_thrown(&request, &headers, &thrown)),
+                    Ok(value) => match &view {
+                        None => reply::send(&request, status, &headers, &value),
+                        Some(view) => service
+                            .render(view, &value)
+                            .map(|html| reply::html(&request, status, &headers, html)),
+                    }
+                    .unwrap_or_else(|thrown| reply_thrown(&request, &headers, &thrown)),
                     Err(thrown) => reply_thrown(&request, &headers, &thrown),
                 };
                 if let Some(request_log) = &request_log {
@@ -184,6 +263,26 @@ impl Service {
             other => Dispatched::Ready(answer(other)),
         }
     }
+
+    /// `reply.view(view, value)`
+    fn render(&self, view: &str, value: &Value) -> Result<js::JsString, Thrown> {
+        match &self.views {
+            Some(views) => views.render(view, value),
+            None => Err(Thrown::unsupported(format!(
+                "the view `{view}` without `app.setViewEngine()`, which did not run,"
+            ))),
+        }
+    }
+}
+
+/// Nest's not-found handler.
+fn not_found(request: &RequestHead) -> Outgoing {
+    let message = format!("Cannot {} {}", request.method, request.original_url);
+    reply_thrown(
+        request,
+        &[],
+        &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
+    )
 }
 
 /// `BaseExceptionFilter.catch(exception)` through `FastifyAdapter.reply()`: the filter's
