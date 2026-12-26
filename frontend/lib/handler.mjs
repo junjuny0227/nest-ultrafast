@@ -4998,7 +4998,7 @@ export function checkEnvFileLoads(project, bag) {
  * order of `loadorder.mjs`; every file when it is unknown) and those a package loads
  * ([`loadedByPackage`]).
  */
-function filesNodeLoads(project) {
+export function filesNodeLoads(project) {
   const { program } = project;
   const loads = project.loads ?? null;
   return program.getSourceFiles().filter((file) => {
