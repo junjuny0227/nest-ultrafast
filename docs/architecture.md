@@ -265,6 +265,16 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   if they throw (an ES module's `module.hot`), it prints the error and exits with 1, as
   Node does for the rejected `bootstrap()`, or with the status of the bootstrap's
   `.catch()` handler ([The bootstrap](#the-bootstrap-maints)).
+- `wire.rs`: the connection's stream, between the socket and hyper. It follows the bytes
+  as Node's parser reads them; at the first one Node refuses, and at an end inside a
+  request, hyper sees the end of the stream and the client Node's own answer. hyper is
+  more lenient in places, and tells the service only that a body failed, so checks in the
+  service would come too late.
+- `payload.rs`: the one owner of a request's body. An adapter runs until something wants
+  the body (a parser, multer) and says up to which limit; `payload.rs` reads that much and
+  drops the rest. What nobody asked for is dropped after the answer. Rejected: reading the
+  body first with a limit per route, since guards, middleware and 404s answer before a
+  body arrives, and the limit is the parser's, not the route's.
 - `io.rs` (M13): the process's one tokio runtime, which the HTTP server runs on too, and
   the I/O translated code waits for outside the realm. `io::spawn(work, complete)` runs a
   database round trip as a task without the realm; its completion is one event-loop

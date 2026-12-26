@@ -15,7 +15,9 @@ use std::{
 
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
+use hyper::{
+    Request, Response, body::Incoming, ext::ReasonPhrase, server::conn::http1, service::service_fn,
+};
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpListener, TcpStream};
 
@@ -33,7 +35,7 @@ use crate::{
     middleware::Layer,
     payload::{Broken, Payload, Read, Unread},
     signal,
-    wire::{self, LENGTH_MARKER, Talk},
+    wire::{self, Change, LENGTH_MARKER, Talk},
 };
 
 /// Listens and serves until the process is stopped (`Ok(None)`), or, when the code after
@@ -226,21 +228,6 @@ impl Adapter {
         .into_bytes()
     }
 
-    /// The answer to a request target Node's parser refuses, in hyper's words.
-    fn client_error(&self, main: bool) -> crate::express::Outgoing {
-        let mut headers = vec![("connection".to_owned(), "close".to_owned())];
-        let mut body = Vec::new();
-        if main && matches!(self, Adapter::Fastify(_)) {
-            headers.push(("content-type".to_owned(), "application/json".to_owned()));
-            body = br#"{"error":"Bad Request","message":"Client Error","statusCode":400}"#.to_vec();
-        }
-        crate::express::Outgoing {
-            status: 400,
-            headers,
-            body,
-        }
-    }
-
     /// Express writes header names as they are set (`Content-Type`), Fastify lower-cased.
     fn title_case(&self) -> bool {
         matches!(self, Adapter::Express { .. })
@@ -258,10 +245,10 @@ impl Exchange<'_> {
         match self {
             Exchange::Express(exchange) => exchange.run(read),
             Exchange::Fastify(exchange) => match exchange.run(read) {
-                Ok(dispatched) => Step::Answer {
+                Ok((dispatched, routed)) => Step::Answer {
                     dispatched,
                     set_by_cors: Vec::new(),
-                    routed: false,
+                    routed,
                 },
                 Err(wanted) => Step::Read(wanted),
             },
@@ -293,51 +280,62 @@ async fn accept_loop(
                 let remote = peer.ip().to_string();
                 let adapter = Arc::clone(&adapter);
                 let title_case = adapter.title_case();
+                let express = matches!(*adapter, Adapter::Express { .. });
                 let mut closed = closed.clone();
                 connections.spawn(async move {
                     let talk = Arc::new(Talk::new());
-                    let stream = wire::Connection::new(stream, Arc::clone(&talk), title_case);
-                    let service = service_fn({
+                    let mut stream = wire::Connection::new(stream, Arc::clone(&talk), title_case);
+                    let mut service = service_fn({
                         let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
                         move |request| {
                             let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
                             let remote = remote.clone();
                             async move {
                                 talk.asked();
-                                let response = respond(&adapter, request, &talk, remote, main).await;
+                                let response = respond(&adapter, request, &talk, remote).await;
                                 talk.answered();
                                 Ok::<_, Infallible>(response)
                             }
                         }
                     });
-                    let mut connection = http1::Builder::new()
-                        .title_case_headers(title_case)
-                        .serve_connection(TokioIo::new(stream), service);
-                    let mut closing = false;
+                    let mut http = http1::Builder::new();
+                    http.title_case_headers(title_case);
                     let mut checks = tokio::time::interval(wire::CHECK_INTERVAL);
+                    let mut slow = None;
+                    let mut closing = false;
                     loop {
-                        // A broken connection only ends that connection, as in Node, which
-                        // also drops a request whose body breaks off.
-                        let served = std::future::poll_fn(|cx| {
-                            let over = Pin::new(&mut connection).poll(cx).map(drop);
-                            if talk.gave_up() { Poll::Ready(()) } else { over }
-                        });
-                        tokio::select! {
-                            () = served => break,
-                            _ = checks.tick() => {
-                                if talk.timed_out() {
-                                    break;
+                        let mut connection = http.serve_connection(TokioIo::new(stream), service);
+                        loop {
+                            // A broken connection only ends that connection, as in Node,
+                            // which also drops a request whose body breaks off.
+                            let served = std::future::poll_fn(|cx| {
+                                let over = Pin::new(&mut connection).poll(cx).map(drop);
+                                if talk.gave_up() { Poll::Ready(()) } else { over }
+                            });
+                            tokio::select! {
+                                () = served => break,
+                                // Fastify sets `requestTimeout: 0`.
+                                _ = checks.tick(), if express => {
+                                    if talk.timed_out(&mut slow) {
+                                        break;
+                                    }
+                                }
+                                _ = closed.changed(), if !closing => {
+                                    // `server.close()`: an idle connection closes now, a
+                                    // busy one after its response.
+                                    closing = true;
+                                    Pin::new(&mut connection).graceful_shutdown();
                                 }
                             }
-                            _ = closed.changed(), if !closing => {
-                                // `server.close()`: an idle connection closes now, a busy
-                                // one after its response.
-                                closing = true;
-                                Pin::new(&mut connection).graceful_shutdown();
-                            }
                         }
+                        let parts = connection.into_parts();
+                        stream = parts.io.into_inner();
+                        if closing || !stream.widen(&parts.read_buf) {
+                            break;
+                        }
+                        http.max_headers(wire::MAX_HEADERS);
+                        service = parts.service;
                     }
-                    let stream = connection.into_parts().io.into_inner();
                     stream.finish(|status| adapter.last_word(main, status)).await;
                 });
             }
@@ -437,25 +435,31 @@ async fn respond(
     request: Request<Incoming>,
     talk: &Arc<Talk>,
     remote: String,
-    main: bool,
 ) -> Response<Body> {
     let (parts, incoming) = request.into_parts();
-    // hyper takes raw UTF-8 in a target, Node's parser no byte above 0x7F.
-    if parts
-        .uri
-        .path_and_query()
-        .is_some_and(|target| !target.as_str().is_ascii())
-    {
-        return response(adapter.client_error(main), talk);
+    let http_1_0 = parts.version == hyper::Version::HTTP_10;
+    if http_1_0 {
+        talk.change(Change::Version);
+    }
+    if !http_1_0 && !parts.headers.contains_key(hyper::header::HOST) {
+        return without_body(400, true);
+    }
+    let mut payload = Payload::new(incoming, talk);
+    // `Expect`, before the application sees the request.
+    if !http_1_0 && parts.headers.contains_key(hyper::header::EXPECT) {
+        if !expects_continue(&parts) {
+            if let Some(rest) = payload {
+                drop_rest(rest, closes(&parts, &[]));
+            }
+            return without_body(417, closes(&parts, &[]));
+        }
+        match &mut payload {
+            Some(payload) => payload.expected().await,
+            None => talk.change(Change::Continue),
+        }
     }
     let mut head = request_head(&parts);
     head.remote_address = Some(remote);
-    let mut payload = Payload::new(incoming, talk);
-    if let Some(payload) = &mut payload
-        && parts.headers.contains_key(hyper::header::EXPECT)
-    {
-        payload.expected().await;
-    }
     let unread = payload.map(Unread::new);
     let mut exchange = adapter.exchange(&head, unread.clone());
     let mut read = None;
@@ -480,13 +484,14 @@ async fn respond(
         }
     };
     drop(exchange);
-    if talk.refused_early() && matches!(adapter, Adapter::Express { .. }) {
+    if talk.refused_early() {
         // Bytes Node refuses right behind the head: it comes to them before the microtask
-        // in which a route answers, but after what Express answers at once.
+        // in which a route answers, but after what the framework answers at once. Express
+        // then leaves the socket to Node, which sees an answer and adds nothing.
         if routed {
             return std::future::pending().await;
         }
-        talk.silence(true);
+        talk.silence(matches!(adapter, Adapter::Express { .. }));
     }
     let (mut outgoing, body) = match dispatched {
         Dispatched::Ready(outgoing) => (outgoing, None),
@@ -518,10 +523,14 @@ async fn respond(
     }
     // Node reads and drops what is left of a body before the connection's next request;
     // a connection that closes after this answer closes without.
-    if let Some(mut rest) = unread.as_ref().and_then(Unread::take)
-        && !closes(&parts, &outgoing)
-    {
-        tokio::spawn(async move { rest.drop_rest().await });
+    let last = closes(&parts, &outgoing.headers);
+    if let Some(rest) = unread.as_ref().and_then(Unread::take) {
+        drop_rest(rest, last);
+    }
+    if http_1_0 && last && !has_connection(&outgoing.headers) {
+        outgoing
+            .headers
+            .push(("Connection".to_owned(), "close".to_owned()));
     }
     let mut response = response(outgoing, talk);
     if let Some(body) = body {
@@ -540,6 +549,8 @@ pub(crate) enum Body {
         _streaming: Streaming,
     },
     Head,
+    /// Nothing, in the chunked encoding.
+    Empty,
 }
 
 /// While a response's body streams, Node's answer to refused bytes cannot follow.
@@ -558,9 +569,65 @@ impl Drop for Streaming {
     }
 }
 
+fn drop_rest(mut rest: Payload, closes: bool) {
+    if !closes {
+        tokio::spawn(async move { rest.drop_rest().await });
+    }
+}
+
+fn has_connection(headers: &[(String, String)]) -> bool {
+    headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("connection"))
+}
+
+/// Node's `continueExpression`, `/(?:^|\W)100-continue(?:$|\W)/i`, over the joined values.
+fn expects_continue(request: &hyper::http::request::Parts) -> bool {
+    const EXPECTED: &[u8] = b"100-continue";
+    let word = |byte: Option<&u8>| byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    request
+        .headers
+        .get_all(hyper::header::EXPECT)
+        .iter()
+        .any(|value| {
+            let value = value.as_bytes();
+            value
+                .windows(EXPECTED.len())
+                .enumerate()
+                .any(|(at, window)| {
+                    window.eq_ignore_ascii_case(EXPECTED)
+                        && !word(at.checked_sub(1).and_then(|at| value.get(at)))
+                        && !word(value.get(at + EXPECTED.len()))
+                })
+        })
+}
+
+/// What Node's HTTP server answers itself, `res.writeHead(status); res.end()`: chunked,
+/// and empty.
+fn without_body(status: u16, close: bool) -> Response<Body> {
+    let mut response = Response::builder().status(status);
+    if close {
+        response = response.header(hyper::header::CONNECTION, "close");
+    }
+    response
+        .body(Body::Empty)
+        .expect("a status and one header are valid")
+}
+
+/// Node's `http.STATUS_CODES` where hyper writes another reason phrase, or none.
+fn reason(status: hyper::StatusCode) -> Option<&'static str> {
+    match status.as_u16() {
+        203 => Some("Non-Authoritative Information"),
+        418 => Some("I'm a Teapot"),
+        509 => Some("Bandwidth Limit Exceeded"),
+        _ if status.canonical_reason().is_none() => Some("unknown"),
+        _ => None,
+    }
+}
+
 /// Whether the connection ends with this answer: `Connection: close` of either side, or
 /// HTTP/1.0 without `Connection: keep-alive`.
-fn closes(request: &hyper::http::request::Parts, answer: &crate::express::Outgoing) -> bool {
+fn closes(request: &hyper::http::request::Parts, answer: &[(String, String)]) -> bool {
     let has = |value: &str, token: &str| {
         value
             .split(',')
@@ -578,7 +645,6 @@ fn closes(request: &hyper::http::request::Parts, answer: &crate::express::Outgoi
     };
     of_request
         || answer
-            .headers
             .iter()
             .any(|(name, value)| name.eq_ignore_ascii_case("connection") && has(value, "close"))
 }
@@ -596,14 +662,14 @@ impl hyper::body::Body for Body {
             Body::Stream { chunks, .. } => chunks
                 .poll_recv(cx)
                 .map(|chunk| chunk.map(|bytes| Ok(hyper::body::Frame::data(bytes)))),
-            Body::Head => Poll::Ready(None),
+            Body::Head | Body::Empty => Poll::Ready(None),
         }
     }
 
     fn is_end_stream(&self) -> bool {
         match self {
             Body::Full(full) => full.is_end_stream(),
-            Body::Stream { .. } => false,
+            Body::Stream { .. } | Body::Empty => false,
             Body::Head => true,
         }
     }
@@ -611,7 +677,7 @@ impl hyper::body::Body for Body {
     fn size_hint(&self) -> hyper::body::SizeHint {
         match self {
             Body::Full(full) => full.size_hint(),
-            Body::Stream { .. } | Body::Head => hyper::body::SizeHint::default(),
+            Body::Stream { .. } | Body::Head | Body::Empty => hyper::body::SizeHint::default(),
         }
     }
 }
@@ -624,16 +690,22 @@ fn response(outgoing: crate::express::Outgoing, talk: &Talk) -> Response<Body> {
     let no_length = matches!(outgoing.status, 204 | 304);
     for (name, value) in &outgoing.headers {
         let name = if no_length && name.eq_ignore_ascii_case("content-length") {
-            talk.marked.store(true, Ordering::Relaxed);
+            talk.change(Change::Length);
             LENGTH_MARKER
         } else {
             name.as_str()
         };
         response = response.header(name, value.as_str());
     }
-    response
+    let mut response = response
         .body(Body::Full(Full::new(Bytes::from(outgoing.body))))
-        .expect("status and headers come from the dispatcher and are valid")
+        .expect("status and headers come from the dispatcher and are valid");
+    if let Some(reason) = reason(response.status()) {
+        response
+            .extensions_mut()
+            .insert(ReasonPhrase::from_static(reason.as_bytes()));
+    }
+    response
 }
 
 fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {

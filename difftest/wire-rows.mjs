@@ -90,6 +90,78 @@ function uploads() {
   ];
 }
 
+const MANY = Array.from({ length: 150 }, (_, i) => `x${i}: y`);
+
+/** Request heads: what Node's HTTP parser refuses, and what it lets through. */
+function heads() {
+  const raw = (name, ...steps) => ({ name: `head: ${name}`, steps: [...steps, NEXT] });
+  const get = (...headers) => head('GET', '/', ...headers);
+  const line = (requestLine) => `${requestLine}\r\nHost: a\r\n\r\n`;
+  const body = (...headers) => `${post('/body', 'text/plain', ...headers)}`;
+  // `/?row=ROW` counts as well, whose length depends on the row: rows near a limit use `/`.
+  // Known differences (docs/diagnostics.md, "Heads hyper refuses"): the binary answers 400.
+  const known = (row) => ({ ...row, known: true });
+  const sized = (size) => `GET / HTTP/1.1\r\nHost: a\r\nX: ${'x'.repeat(size - 7)}\r\n\r\n`;
+  return [
+    raw('no Host', 'GET /?row=ROW HTTP/1.1\r\n\r\n'),
+    raw('no Host, a body', `POST /body?row=ROW HTTP/1.1\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nhi`),
+    raw('an empty Host', 'GET /?row=ROW HTTP/1.1\r\nHost:\r\n\r\n'),
+    raw('two Hosts', get('Host: b')),
+    raw('Content-Length, then Transfer-Encoding', `${body(length(2), CHUNKED)}2\r\nhi\r\n0\r\n\r\n`),
+    raw('Transfer-Encoding, then Content-Length', `${body(CHUNKED, length(2))}2\r\nhi\r\n0\r\n\r\n`),
+    raw('Content-Length twice', `${body(length(2), length(2))}hi`),
+    raw('two values of Content-Length', `${body(length(2), length(3))}hi`),
+    ...['2, 2', '+2', '-2', '0x2', '2 2', '', 'a', '2a', '99999999999999999999', '02', '\t2 '].map((value) => raw(`Content-Length: ${JSON.stringify(value)}`, `${body(`Content-Length: ${value}`)}hi`)),
+    ...['gzip', 'gzip, chunked', 'chunked, gzip', 'Chunked', 'chunked, chunked', 'chunked,', 'xchunked', ''].map((value) => raw(`Transfer-Encoding: ${JSON.stringify(value)}`, `${body(`Transfer-Encoding: ${value}`)}2\r\nhi\r\n0\r\n\r\n`)),
+    raw('Transfer-Encoding: chunked twice', `${body(CHUNKED, CHUNKED)}2\r\nhi\r\n0\r\n\r\n`),
+    known(raw('Transfer-Encoding in HTTP/1.0', 'POST /body?row=ROW HTTP/1.0\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n')),
+    ...['FOO', 'get', 'GETT', 'GE', 'G-T', 'CONNECT', 'PRI', 'SOURCE', 'DESCRIBE', 'FLUSH'].map((method) => raw(`${method} /`, line(`${method} /nope HTTP/1.1`))),
+    ...['ACL', 'BIND', 'CHECKOUT', 'COPY', 'LINK', 'LOCK', 'M-SEARCH', 'MERGE', 'MKACTIVITY', 'MKCALENDAR', 'MKCOL', 'MOVE', 'NOTIFY', 'PROPFIND', 'PROPPATCH', 'PURGE', 'QUERY', 'REBIND', 'REPORT', 'SEARCH', 'SUBSCRIBE', 'TRACE', 'UNBIND', 'UNLINK', 'UNLOCK', 'UNSUBSCRIBE'].map((method) => raw(`${method} /`, line(`${method} /nope HTTP/1.1`))),
+    raw('bare line feeds', 'GET /?row=ROW HTTP/1.1\nHost: a\n\n'),
+    raw('a bare line feed after a header', 'GET /?row=ROW HTTP/1.1\r\nHost: a\nX: y\r\n\r\n'),
+    raw('a bare line feed at the end', 'GET /?row=ROW HTTP/1.1\r\nHost: a\r\n\n'),
+    raw('a bare carriage return in a value', get('X: a\rb')),
+    raw('empty lines before', `\r\n\r\n${get()}`),
+    raw('a space before', ` ${get()}`),
+    ...['GET  / HTTP/1.1', 'GET /  HTTP/1.1', 'GET /', 'GET / HTTP/2.0', 'GET / HTTP/0.9'].map((text) => known(raw(`request line ${JSON.stringify(text)}`, line(text)))),
+    ...['GET / HTTP/1.1 ', 'GET', 'GET / HTTP/1.2', 'GET / http/1.1', 'GET / HTTP/11', 'GET / HTTPS/1.1', 'GET\t/ HTTP/1.1', 'GET nope HTTP/1.1', 'GET * HTTP/1.1', 'OPTIONS * HTTP/1.1', 'GET /\x01 HTTP/1.1', 'GET /\t HTTP/1.1', 'GET /\x7f HTTP/1.1', 'GET /caf\xc3\xa9 HTTP/1.1', 'GET /nope?\xe9 HTTP/1.1'].map((text) => raw(`request line ${JSON.stringify(text)}`, line(text))),
+    ...['a b: c', 'a : c', ': c', 'no colon', 'a\xe9: c', 'a(: c', 'a\x01: c', 'a: \x01', 'a: \x7f', 'a: \xe9', 'a:', 'a: b\r\n c', 'a: b\r\n\tc', 'a: \0'].map((text) => raw(`header ${JSON.stringify(text)}`, get(text))),
+    raw('a folded first header', 'GET /?row=ROW HTTP/1.1\r\n a: b\r\nHost: a\r\n\r\n'),
+    raw('a value of 16,000 bytes', get(`X: ${'x'.repeat(16000)}`)),
+    raw('a value of 17,000 bytes', get(`X: ${'x'.repeat(17000)}`)),
+    ...[16382, 16383, 16384, 16385].map((size) => raw(`${size} bytes of target, names and values`, sized(size))),
+    raw('a target of 17,000 bytes', line(`GET /${'x'.repeat(17000)} HTTP/1.1`)),
+    raw('a name of 17,000 bytes', get(`${'x'.repeat(17000)}: x`)),
+    raw('a head over the limit that does not end', `GET / HTTP/1.1\r\nX: ${'x'.repeat(20000)}`),
+    ...[98, 99, 100, 150, 998, 999, 1990].map((count) => raw(`${count} headers`, get(...Array.from({ length: count }, (_, i) => `x${i}:`)))),
+    raw('150 headers behind a request, in one piece', get() + get(...MANY)),
+    raw('150 headers and a body, in pieces', `${body(length(2), ...MANY.slice(0, 120))}`.slice(0, -2), `${MANY.slice(120).join('\r\n')}\r\n\r\nh`, 'i'),
+    raw('150 headers, then a refused one', get(...MANY, 'a b: c')),
+    raw('Expect: tea', get('Expect: tea')),
+    raw('Expect: tea, a body', `${body(length(2), 'Expect: tea')}hi`),
+    raw('Expect: tea, a body not sent', body(length(2), 'Expect: tea'), 'hi'),
+    raw('Expect: 100-Continue', `${body(length(2), 'Expect: 100-Continue')}hi`),
+    raw('Expect without a value', get('Expect:')),
+    raw('Expect: 100-continue, tea', get('Expect: 100-continue, tea')),
+    raw('Expect: x100-continuex', get('Expect: x100-continuex')),
+    raw('Expect in HTTP/1.0', 'POST /body?row=ROW HTTP/1.0\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\nhi'),
+    raw('Connection: close', get('Connection: close')),
+    raw('a refused head behind a request, in one piece', `${get()}BAD\r\n\r\n`),
+    raw('a refused head behind a request without a route, in one piece', `${line('GET /nope HTTP/1.1')}BAD\r\n\r\n`),
+    raw('a refused head behind a body, in one piece', `${body(length(2))}hiBAD\r\n\r\n`),
+    raw('a refused head behind an answer', get(), 'BAD\r\n\r\n'),
+    raw('a refused method that does not end', 'FOO'),
+    raw('a refused request line that does not end', 'FOO / HTTP/1.1\r\n'),
+    raw('a head in pieces', 'GET /?row=ROW HT', 'TP/1.1\r', '\nHost: a\r\n', '\r\n'),
+    { name: 'head: breaks off', steps: ['GET /?row=ROW HTTP/1.1\r\nHost', 'FIN'] },
+    { name: 'head: nothing sent', steps: ['FIN'] },
+    { name: 'head: nothing sent after an answer', steps: [get(), 'FIN'] },
+  ];
+}
+
+/** Statuses whose reason phrase Node writes. */
+const reasons = [203, 218, 299, 413, 418, 425, 499, 509].map((status) => ({ name: `the reason phrase of ${status}`, steps: [head('GET', `/reason/${status}`), NEXT] }));
+
 const express = [
   ...broken('/body'),
   ...broken('/any'),
@@ -104,6 +176,8 @@ const express = [
   ...uploads(),
 ];
 
+const HEADS = [...heads(), ...reasons];
+
 const EARLY = [
   ...unread('middleware that answers', (...headers) => post('/early', JSON_TYPE, ...headers)),
   { name: 'middleware that goes on: json', steps: [post('/early', JSON_TYPE, length(7), 'X-Early: no'), '{"a":1}', NEXT] },
@@ -114,9 +188,10 @@ const EARLY = [
 ];
 
 export const ROWS = {
-  'wire-express': [...express, ...EARLY, ...over('/body', JSON_TYPE, 102400), ...over('/nope', FORM, 102400), ...over('/body', 'text/plain', 10)],
+  'wire-express': [...express, ...HEADS, ...EARLY, ...over('/body', JSON_TYPE, 102400), ...over('/nope', FORM, 102400), ...over('/body', 'text/plain', 10)],
   'wire-mounted': [...express, ...over('/body', JSON_TYPE, 1024)],
   'wire-fastify': [
+    ...HEADS,
     ...broken('/body'),
     ...broken('/nope'),
     ...whole('/body'),

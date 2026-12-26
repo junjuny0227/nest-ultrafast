@@ -306,8 +306,9 @@ impl<'a> Exchange<'a> {
         }
     }
 
-    /// Runs up to the reply, or to the parser that wants the body; `read` is what it gets.
-    pub(crate) fn run(&mut self, read: Option<Read>) -> Result<Dispatched, Wanted> {
+    /// Runs up to the reply (and whether a route gave it), or to the parser that wants the
+    /// body; `read` is what it gets.
+    pub(crate) fn run(&mut self, read: Option<Read>) -> Result<(Dispatched, bool), Wanted> {
         let _scope = log::scope(self.request_log.clone());
         let begun = match (self.waiting.take(), read) {
             (Some((found, parser)), Some(read)) => {
@@ -323,10 +324,12 @@ impl<'a> Exchange<'a> {
             _ => self.service.begin(self.request),
         };
         match begun {
-            Begun::Answer(outgoing) => Ok(Dispatched::Ready(outgoing)),
+            Begun::Answer(outgoing) => Ok((Dispatched::Ready(outgoing), false)),
             Begun::Handle(found, body) => {
                 let request_log = self.request_log.clone();
-                Ok(self.service.handle(self.request, request_log, found, body))
+                let routed = found.is_some();
+                let dispatched = self.service.handle(self.request, request_log, found, body);
+                Ok((dispatched, routed))
             }
             Begun::Read(found, parser) => {
                 self.waiting = Some((found, parser));

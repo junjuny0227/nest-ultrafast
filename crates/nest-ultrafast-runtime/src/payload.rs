@@ -81,6 +81,9 @@ impl Payload {
             return Ok(Some(first));
         }
         loop {
+            if self.incoming.is_end_stream() {
+                return Ok(None);
+            }
             match self.incoming.frame().await {
                 None => return Ok(None),
                 Some(Err(_)) => return Err(Broken),

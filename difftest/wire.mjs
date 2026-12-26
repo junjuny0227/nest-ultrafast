@@ -201,7 +201,10 @@ async function main() {
     }
     let same = 0;
     rows.forEach((row, i) => {
-      if (JSON.stringify(nest[i]) === JSON.stringify(ours[i])) {
+      const equal = JSON.stringify(nest[i]) === JSON.stringify(ours[i]);
+      // A known difference holds as long as the binary refuses what Node answers.
+      const refused = ours[i].ran.length === 0 && ours[i].steps[0].startsWith('HTTP/1.1 400 Bad Request\r\n') && ours[i].steps[0].endsWith('<closed>');
+      if (row.known ? !equal && refused : equal) {
         same += 1;
         if (show) console.log(`ok   ${row.name}${nest[i].ran.length ? ` RAN ${nest[i].ran}` : ''}\n${visible(nest[i].steps)}`);
         return;
@@ -209,7 +212,8 @@ async function main() {
       failed += 1;
       console.log(`FAIL ${row.name}\n     nest: ran ${JSON.stringify(nest[i].ran)}\n${visible(nest[i].steps)}\n     nest-ultrafast: ran ${JSON.stringify(ours[i].ran)}\n${visible(ours[i].steps)}`);
     });
-    console.log(`${app}: ${same}/${rows.length} rows matched (${native ? 'native' : 'engine'})`);
+    const known = rows.filter((row) => row.known).length;
+    console.log(`${app}: ${same}/${rows.length} rows matched (${native ? 'native' : 'engine'}${known > 0 ? `, ${known} of them known differences` : ''})`);
     const grown = Math.round(used.peak - used.before);
     const fine = grown < 32;
     if (!fine) failed += 1;

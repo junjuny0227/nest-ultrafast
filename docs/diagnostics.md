@@ -3321,18 +3321,35 @@ the source code does not show it:
   query and `{`, `}`, `|`, `\`, `^`, `[`, `]` anywhere in the path or query are accepted by
   both and answer the same. In the authority of an absolute-form target, `"`, `<`, `>`,
   `\`, `^`, a backtick, `{`, `|` and `}` get `400` from both, with `Content-Length: 0`
-  from the binary only. A raw control byte (0x01, tab, 0x7F) or a non-ASCII byte (0x80 to 0xFF) gets
-  `400` from both, but the binary adds `Content-Length: 0`, which Node's 400 leaves out.
-  (Raw UTF-8, `/café` as typed, was routed by the binary until 0.17.2.) On Fastify, Node's
-  400 for a target its parser refuses has the body
-  `{"error":"Bad Request","message":"Client Error","statusCode":400}` (on the first address
-  of `localhost`; Fastify's servers for the others send Node's empty one): the binary does
-  the same for raw UTF-8, and sends an empty body for the other bytes.
+  from the binary only. A raw control byte (0x01, tab, 0x7F) or a non-ASCII byte (0x80 to
+  0xFF) gets the same `400` from both, on Fastify with the body of its `clientErrorHandler`
+  (since M23; until 0.17.2 the binary routed raw UTF-8, `/café` as typed).
   Measured at `@nestjs/platform-express` 12.6.3 (engine, Node 26.15.0) and at 12.5.0 and
   12.7.2 in both modes; every release differs so, since the binary has had its HTTP
   layer. Browsers percent-encode these bytes before they send a request; `curl` sends
-  them raw as typed (`curl 'http://h/api/cats?x="a"'`). Accepting them means handling
-  the request line in front of hyper, an HTTP-layer item on the roadmap.
+  them raw as typed (`curl 'http://h/api/cats?x="a"'`). Accepting them means parsing
+  the request line without hyper.
+
+- **Heads hyper refuses and Node accepts, and other differences below the application**
+  (M23, both adapters). The binary checks a request's head and the framing of its body as
+  Node's parser does (`crates/nest-ultrafast-runtime/src/wire.rs`): methods, header names
+  and values, line ends, `Host`, `Content-Length` and `Transfer-Encoding`, chunks, the
+  limits of 16 KiB and 1,000 header lines, `Expect`; what Node refuses gets the same bytes
+  (`400`, `431`, `413`, `417`) and the same close. `difftest/wire.mjs` compares these with
+  Nest at Node 22.24.0, 24.24.0 and 26.15.0. What stays different:
+  - a request line with more than one space between its parts, without a version, or with
+    `HTTP/0.9` or `HTTP/2.0`, and `Transfer-Encoding` in an HTTP/1.0 request: Node answers
+    the request, the binary `400 Bad Request` with `Content-Length: 0`;
+  - Node refuses a head at its first wrong byte, the binary once the line with it is
+    complete (a wrong method and a wrong chunk size at once);
+  - of requests pipelined in front of bytes Node refuses, in one piece, Node starts every
+    handler before it closes the connection; the binary starts the first one;
+  - on Fastify, a request with `Connection: Upgrade` and an `Upgrade` header gets no answer
+    from Node on the first address of `localhost` (Fastify keeps the socket for a handler
+    nobody registered); the binary answers it as any other request;
+  - Node closes a connection that is idle after an answer (5 seconds on Express, 72 on
+    Fastify), and answers 408 to a head that takes longer than 60 seconds; the binary
+    waits. On Express a body has Node's 300 seconds in both; Fastify sets no limit.
 
 - **Swagger UI's files carry the build machine's dates.** The binary serves
   swagger-ui-dist's files as they were when it was built, with the size and modification

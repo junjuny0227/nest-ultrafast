@@ -1,4 +1,4 @@
-import { Body, CanActivate, Controller, Get, Injectable, Post, Query, UseGuards, HttpException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, CanActivate, Controller, Get, HttpCode, HttpException, Injectable, Post, Query, UseGuards, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 
 // Each handler writes one line with the row it ran for, so that a handler that ran, and
@@ -56,5 +56,53 @@ export class WireController {
   @Post('upload-guarded')
   uploadGuarded(@Query('row') row: string): string {
     return ran(row, null);
+  }
+
+  @HttpCode(203)
+  @Get('reason/203')
+  reason203(): string {
+    return 'reason';
+  }
+
+  @HttpCode(218)
+  @Get('reason/218')
+  reason218(): string {
+    return 'reason';
+  }
+
+  @HttpCode(299)
+  @Get('reason/299')
+  reason299(): string {
+    return 'reason';
+  }
+
+  @HttpCode(413)
+  @Get('reason/413')
+  reason413(): string {
+    return 'reason';
+  }
+
+  @HttpCode(418)
+  @Get('reason/418')
+  reason418(): string {
+    return 'reason';
+  }
+
+  @HttpCode(425)
+  @Get('reason/425')
+  reason425(): string {
+    return 'reason';
+  }
+
+  @HttpCode(499)
+  @Get('reason/499')
+  reason499(): string {
+    return 'reason';
+  }
+
+  @HttpCode(509)
+  @Get('reason/509')
+  reason509(): string {
+    return 'reason';
   }
 }
