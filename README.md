@@ -302,8 +302,8 @@ against NestJS 12.6.3 on Express 5.3.0 and match on **5141/5141** cases (the dat
 apps also on every statement and the tables afterwards), **108/108** startup scenarios,
 **16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks, **14/14**
 application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
-`--native`, at `4f8280a` (0.17.1; macOS arm64, Node.js 26.15.0); `cargo test
---workspace` runs **647** tests. CI runs all of it on every push, plus an npm install
+`--native`, at `3937c19` (0.17.2; macOS arm64, Node.js 26.15.0); `cargo test
+--workspace` runs **648** tests. CI runs all of it on every push, plus an npm install
 without Rust (Linux, macOS), the Docker example, a fresh `nest new` app daily, and a daily
 drift workflow with its `floor` job at the oldest Nest core, express, swagger, schedule and throttler:
 [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
