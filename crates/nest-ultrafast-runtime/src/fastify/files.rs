@@ -121,6 +121,10 @@ impl Mount {
                 }
             }
         }
+        // @fastify/send refuses it before it looks at the file.
+        if pathname.contains('\0') {
+            return Served::refused(400);
+        }
         let full = path::normalize(&path::join(&[&self.send.root, pathname]));
         if pathname
             .split('/')
