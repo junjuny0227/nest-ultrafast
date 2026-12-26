@@ -1,0 +1,26 @@
+{
+  "name": "fastify-views-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Handlebars views on the Fastify adapter: `app.setViewEngine({ engine: { handlebars }, templates })` of @fastify/view and `@Render()`, for the rows where it and hbs on Express differ, under a global prefix, with a static mount beside it.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@fastify/static": "10.1.12",
+    "@fastify/view": "12.0.1",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
+    "handlebars": "4.7.10",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

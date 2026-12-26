@@ -462,7 +462,8 @@ impl Renderer<'_> {
                 let modelled = object.is_plain()
                     || object.class().is_some()
                     || object.class_name().is_some()
-                    || (object.collection().is_some() && name.eq_str("size"));
+                    || (object.collection().is_some()
+                        && (name.eq_str("size") || !inherited(COLLECTION_NAMES)));
                 if !modelled {
                     return Err(Thrown::unsupported(format!(
                         "a view reading `{name}` of an object of a built-in class"
@@ -531,6 +532,29 @@ impl Renderer<'_> {
         }
     }
 }
+
+/// What `Map` and `Set` instances inherit from their prototypes, but for `size`.
+const COLLECTION_NAMES: &[&str] = &[
+    "add",
+    "clear",
+    "delete",
+    "difference",
+    "entries",
+    "forEach",
+    "get",
+    "getOrInsert",
+    "getOrInsertComputed",
+    "has",
+    "intersection",
+    "isDisjointFrom",
+    "isSubsetOf",
+    "isSupersetOf",
+    "keys",
+    "set",
+    "symmetricDifference",
+    "union",
+    "values",
+];
 
 /// `logUnexpecedPropertyAccessOnce(name)`: once per name while the process runs.
 fn denied(name: &JsString) {

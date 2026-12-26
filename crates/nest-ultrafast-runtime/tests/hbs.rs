@@ -8,7 +8,8 @@
 //! A generated template must be accepted; a string of random tokens may be refused, and
 //! must render as in Node when it is not. The build's check of the same templates
 //! (frontend/lib/packages/hbs.mjs `templateProblem`) must refuse exactly what the port
-//! refuses. Needs `node` on PATH and the repository's
+//! refuses. The same goes for Handlebars without hbs, as @fastify/view calls it
+//! (`Template::render_direct`). Needs `node` on PATH and the repository's
 //! `node_modules` (hbs, a dependency of `difftest/apps/sample-15-mvc`).
 
 mod schema_oracle;
@@ -33,14 +34,16 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const { templateProblem } = await import(pathToFileURL(resolve(process.cwd(), '../../frontend/lib/packages/hbs.mjs')));
-const { handlebars } = createRequire(resolve(process.cwd(), '../../difftest/apps/sample-15-mvc/package.json'))('hbs');
-const input = JSON.parse(readFileSync(0, 'utf8'));
+const [direct, input] = JSON.parse(readFileSync(0, 'utf8'));
+const app = (name) => createRequire(resolve(process.cwd(), `../../difftest/apps/${name}/package.json`));
+const handlebars = direct ? app('fastify-views')('handlebars') : app('sample-15-mvc')('hbs').handlebars;
+if (direct) handlebars.log = () => {};
 const str = (u) => String.fromCharCode(...u);
 const units = (s) => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
 const dec = (v) => v === null ? null : typeof v === 'boolean' ? v : 'u' in v ? undefined
   : 'n' in v ? Number(v.n) : 's' in v ? str(v.s) : 'a' in v ? v.a.map(dec)
   : Object.assign(v.null ? Object.create(null) : {}, Object.fromEntries(v.o.map(([k, x]) => [str(k), dec(x)])));
-const options = { allowProtoMethodsByDefault: true, allowProtoPropertiesByDefault: true };
+const options = direct ? undefined : { allowProtoMethodsByDefault: true, allowProtoPropertiesByDefault: true };
 const own = new Set(Object.getOwnPropertyNames(Object.prototype));
 const names = (p) => Object.getOwnPropertyNames(p).filter((n) => !own.has(n) && n !== 'length');
 process.stdout.write(JSON.stringify({
@@ -327,6 +330,15 @@ fn item(rng: &mut Rng) -> Value {
 
 #[test]
 fn templates_render_like_the_package() {
+    compare(false);
+}
+
+#[test]
+fn templates_render_like_handlebars_alone() {
+    compare(true);
+}
+
+fn compare(direct: bool) {
     let mut rng = Rng::new(0x15_0e5c);
     let mut cases: Vec<(String, bool, Vec<Value>)> = Vec::new();
     for _ in 0..7_000 {
@@ -345,7 +357,7 @@ fn templates_render_like_the_package() {
             })
         })
         .collect();
-    let answer = node(&json!(input));
+    let answer = node(&json!([direct, input]));
 
     // Node releases add names; the oracle's must all be known.
     for (names, ours) in
@@ -399,7 +411,13 @@ fn templates_render_like_the_package() {
         };
         soups += usize::from(!supported);
         for (context, expected) in contexts.iter().zip(expected.as_array().unwrap()) {
-            let got = releases::with(switches, || parsed.render(context));
+            let got = releases::with(switches, || {
+                if direct {
+                    parsed.render_direct(context)
+                } else {
+                    parsed.render(context)
+                }
+            });
             let same = match (&got, expected.get("text")) {
                 (Err(Thrown::Unsupported(_)), _) => {
                     refused += 1;

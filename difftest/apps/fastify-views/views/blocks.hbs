@@ -1,0 +1,16 @@
+{{! a comment }}
+{{!-- another {{one}} --}}
+<p>{{id}} {{{html}}} {{html}} {{&html}} {{text}}</p>
+{{#if yes}}
+  yes
+{{/if}}
+{{#if no}}no{{else if zero}}zero{{else}}else{{/if}}
+{{#unless none}}none{{/unless}}
+<ul>
+  {{#each list}}
+  <li>{{@index}} {{@first}} {{@last}} {{name}} {{#each tags}}{{this}}{{../name}}{{else}}no tags{{/each}}</li>
+  {{/each}}
+</ul>
+{{#each object}}{{@key}}:{{this}}:{{name}} {{/each}}
+a {{~id~}} b
+\{{id}}
