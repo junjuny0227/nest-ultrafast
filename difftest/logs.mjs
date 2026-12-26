@@ -96,6 +96,7 @@ export const SCENARIOS = [
       [/^(LOG \[Bootstrap\] Application is running on: http:\/\/\[::1\]):\d+$/gm, '$1:<port>'],
     ],
   },
+  { name: "Fastify (M23): what `console.log` prints of its query and parameters, Nest's ExceptionsHandler line", app: 'fastify-prefix' },
 ];
 
 const SETTLE_MS = 150;

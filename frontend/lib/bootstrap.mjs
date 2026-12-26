@@ -13,7 +13,7 @@ import ts from 'typescript';
 
 import { Code, DiagnosticBag } from './diagnostics.mjs';
 import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
-import { checkFastifyCall, checkFastifyHost, checkFastifyOptions, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
+import { checkFastifyCall, checkFastifyHost, checkFastifyOptions, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { VIEW_HELP, hbsProblem } from './packages/hbs.mjs';
@@ -1105,6 +1105,7 @@ function readGlobalPrefix(checker, call, bag, coreDir) {
   if (!plain || /:[^/]*:|[^/]:/.test(prefix)) {
     return fail(prefixNode, 'the global prefix may only have literal segments and whole-segment `:name` parameters here');
   }
+  if (onFastify() && prefix.includes('//')) return fail(prefixNode, 'a global prefix with `//` is not supported on Fastify yet: find-my-way matches both slashes there');
   if (!optionsNode) return { prefix, exclude: null };
   const options = unwrap(optionsNode);
   if (!ts.isObjectLiteralExpression(options)) return fail(optionsNode, 'the options of `app.setGlobalPrefix()` must be an object literal here');
@@ -2703,8 +2704,8 @@ function bootRegistry(project, bag, state) {
         options = third;
         third = undefined;
       }
-      if (!moduleArg || third || extra.length > 0 || (options && ts.isNewExpression(unwrap(options)))) {
-        throw refuse(node, (options && ts.isNewExpression(unwrap(options))) || third
+      if (!moduleArg || third || extra.length > 0 || (options && isAdapterValue(checker, options))) {
+        throw refuse(node, (options && isAdapterValue(checker, options)) || third
           ? 'an HTTP adapter other than `new ExpressAdapter()` or `new FastifyAdapter()` written here (`NestFactory.create(AppModule, adapter, options)`) is not supported'
           : '`NestFactory.create()` takes the root module and, optionally, `new ExpressAdapter()` or `new FastifyAdapter()` and options here', OPTIONS_HELP);
       }
@@ -2757,6 +2758,7 @@ function bootRegistry(project, bag, state) {
         }
         return null;
       }
+      if (onFastify()) checkFastifyCall(node, 'getHttpAdapter', refuse);
       if (['set', 'enable', 'disable'].includes(method)) return setting(compiler, node, method, compiler.expression(receiver), true);
       if (method === 'use') return useCall(compiler, node, compiler.expression(receiver), true);
       throw refuse(node, `the Express instance's \`${method}()\` is not supported: nest-ultrafast reproduces its settings (\`set\`, \`enable\`, \`disable\`) and \`use()\``, EXPRESS_HELP);
@@ -2829,6 +2831,7 @@ function bootRegistry(project, bag, state) {
           const last = rest.at(-1) && unwrap(rest.at(-1));
           const callback = last && (ts.isArrowFunction(last) || ts.isFunctionExpression(last)) ? rest.pop() : null;
           if (rest.length > 1) throw refuse(rest[1], '`app.listen()` takes a port, a host and a callback here', PORT_HELP);
+          if (onFastify() && checker.getTypeAtLocation(port).flags & ts.TypeFlags.Object) throw refuse(port, 'an options object of `app.listen()` is not supported on Fastify yet: it takes a port and a host here', PORT_HELP);
           if (onFastify() && rest[0]) checkFastifyHost(rest[0], constantString(checker, rest[0]), refuse);
           const values = [compiler.expression(port)];
           if (rest[0]) values.push(compiler.expression(rest[0]));

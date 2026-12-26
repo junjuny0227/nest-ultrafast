@@ -571,6 +571,8 @@ impl Ctx {
         for (key, item, enumerable) in &keys {
             let mut entry = if !enumerable {
                 JsString::from(format!("[{key}]").as_str())
+            } else if key.eq_str("__proto__") {
+                JsString::from("['__proto__']")
             } else if is_identifier(key) {
                 key.clone()
             } else {

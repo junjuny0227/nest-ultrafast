@@ -137,7 +137,7 @@ impl Service {
             Request::fastify(
                 request.clone(),
                 params,
-                Value::from_object(query::parse(&query)),
+                Value::from_object(query::of_request(&query)),
                 body,
             )
             .with_route(route.status, &route.headers),

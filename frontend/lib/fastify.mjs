@@ -36,6 +36,11 @@ export function isFastifyAdapter(checker, node) {
   return ts.isNewExpression(node) && packageExport(checker, unwrap(node.expression), [SPECIFIER])?.name === 'FastifyAdapter';
 }
 
+/** An HTTP adapter as the second argument of `NestFactory.create()`, wherever it was made. */
+export function isAdapterValue(checker, node) {
+  return ts.isNewExpression(unwrap(node)) || ['ExpressAdapter', 'FastifyAdapter', 'AbstractHttpAdapter'].includes(checker.getTypeAtLocation(node).symbol?.name);
+}
+
 /** Every property name of a `FastifyRequest` without plugins (own and inherited). */
 const REQUEST_NAMES = new Set([
   'additionalHeaders', 'body', 'compileValidationSchema', 'getDecorator', 'getValidationFunction', 'headers', 'host',
@@ -122,7 +127,7 @@ export function readFastifyAdapter(checker, node, refuse, report) {
     }
     const [property] = object.properties;
     if (property) {
-      const name = property.name?.getText() ?? property.getText();
+      const name = property.name?.text ?? property.getText();
       throw refuse(property, `the option \`${name}\` of \`new FastifyAdapter()\` is not supported yet: Fastify's defaults are reproduced`, FASTIFY_HELP);
     }
   }
@@ -141,7 +146,7 @@ export function checkFastifyOptions(options, read, refuse) {
     return (ts.isObjectLiteralExpression(object) && object.properties.find((p) => p.name?.getText() === name)) || options;
   };
   const no = (name, why) => refuse(at(name), `the option \`${name}\` of \`NestFactory.create()\` is not supported on Fastify yet: ${why}`, FASTIFY_HELP);
-  if (read.corsNode) throw no('cors', 'CORS is reproduced as the `cors` package of Express answers, not as @fastify/cors does');
+  if (read.corsNode && unwrap(read.corsNode).kind !== ts.SyntaxKind.FalseKeyword) throw no('cors', 'CORS is reproduced as the `cors` package of Express answers, not as @fastify/cors does');
   if (read.rawBody) throw no('rawBody', '`request.rawBody` is reproduced for Express\'s body parsers');
   if (read.bodyParser === false) throw no('bodyParser', 'Nest\'s body parsers on Fastify always run');
   if (read.forceCloseConnections) throw no('forceCloseConnections', 'how Fastify closes its connections is not reproduced');

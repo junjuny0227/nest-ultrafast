@@ -191,6 +191,17 @@ const SCENARIOS = [
   { name: 'zone, abortOnError false, no handler: a factory throws in create(): the catch rethrows, status 1', app: 'zone-rethrow-plain', env: { FAIL_CREATE: 'factory' }, fails: true },
   { name: "zone, abortOnError false, no handler: app.set('trust proxy') throws: the unhandled rejection, status 1", app: 'zone-rethrow-plain', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
   { name: 'zone, abortOnError false, no handler: app.useBodyParser() throws: status 1', app: 'zone-rethrow-plain', env: { JSON_LIMIT: 'lots' }, fails: true },
+  // M23: `new FastifyAdapter()`, which listens on `localhost` without a host.
+  { name: 'Fastify: sample 10, `await app.getUrl()` after listen', app: 'sample-10-fastify' },
+  { name: 'Fastify: a leading zero in PORT', app: 'sample-10-fastify', leadingZero: true },
+  { name: 'Fastify: PORT out of range: the start fails with status 1', app: 'sample-10-fastify', port: '70000' },
+  { name: 'Fastify: PORT negative: the start fails with status 1', app: 'sample-10-fastify', port: '-1' },
+  { name: 'Fastify: PORT with a fraction: the start fails with status 1', app: 'sample-10-fastify', port: '80.5' },
+  // macOS lets a server listen on ::1 beside one on every interface; Linux does not, and
+  // may have no ::1 for `localhost`.
+  { name: 'Fastify: the port is taken on the first address of `localhost`: status 1', app: 'sample-10-fastify', taken: process.platform === 'darwin' ? '::1' : true },
+  { name: 'Fastify: bufferLogs, a host, the callback of listen, getUrl', app: 'fastify-prefix' },
+  { name: 'Fastify: the port is taken on 0.0.0.0: no callback, status 1', app: 'fastify-prefix', taken: '0.0.0.0' },
   // M19: standalone application contexts (`NestFactory.createApplicationContext()`), which
   // listen to nothing: the hooks of `init()` at the call, `get()`/`select()`, `close()`'s
   // hooks (signal `undefined`), then the process ends once its timers are done.
@@ -277,7 +288,9 @@ async function observe(appDir, command, args, env, port, { watchPort, binary }) 
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   if (listening) {
-    // What the statements after `app.listen()` print, until stdout is quiet.
+    // What the statements after `app.listen()` print, until stdout is quiet. (Fastify
+    // calls back only once it listens on every address of `localhost`.)
+    out.last = Date.now();
     const stop = Date.now() + 3_000;
     while (Date.now() - out.last < QUIET_MS && Date.now() < stop) {
       await new Promise((resolve) => setTimeout(resolve, 20));

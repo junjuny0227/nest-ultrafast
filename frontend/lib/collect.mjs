@@ -2566,6 +2566,10 @@ function readPathArgument(decorator, bag) {
     bag.at(args[0], Code.ROUTE_PATH, 'only a single string literal path is supported yet');
     return null;
   }
+  if (onFastify() && text.includes('//')) {
+    bag.at(args[0], Code.ROUTE_PATH, 'a route path with `//` is not supported on Fastify yet: find-my-way matches both slashes there', { help: FASTIFY_HELP });
+    return null;
+  }
   const params = [];
   for (const segment of text.split('/')) {
     if (segment.startsWith(':') && /^:[A-Za-z_$][A-Za-z0-9_$]*$/.test(segment)) {

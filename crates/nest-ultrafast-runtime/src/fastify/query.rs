@@ -4,6 +4,16 @@
 
 use crate::js::{JsString, Object, Value, uri};
 
+/// `request.query`: a plain `{}` without a query string, as find-my-way makes it.
+pub fn of_request(input: &JsString) -> Object {
+    if input.units().is_empty() {
+        Object::new()
+    } else {
+        parse(input)
+    }
+}
+
+/// `parse(input)`.
 pub fn parse(input: &JsString) -> Object {
     let mut result = Object::with_null_prototype_of("Empty <[Object: null prototype] {}>");
     let (amp, eq, plus, percent) = (
