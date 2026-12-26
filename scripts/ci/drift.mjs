@@ -4,7 +4,7 @@
 // it, so a release that changes an answer shows up the day it is published.
 //
 //   1. The ranges are read from this checkout's registries, never listed here: `NEST_CORE`,
-//      `VALIDATION_PIPE` and `CLASS_SERIALIZER` of frontend/lib/versions.mjs and every
+//      `VALIDATION_PIPE`, `CLASS_SERIALIZER` and `PLATFORM_FASTIFY` of frontend/lib/versions.mjs and every
 //      package of frontend/lib/packages/index.mjs (`PACKAGES`): each one's `versions` and
 //      the `runtime` dependencies it runs. An exact spec (mime-types, mime-db) is left to
 //      npm's own resolution: today that is the pinned version, and a newer one fails the
@@ -26,7 +26,7 @@
 //      NU0010 allowed; apps without a package.json of their own included), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
 //      observe.mjs, startup.mjs, logs.mjs and schedule.mjs, then `cargo test -p
 //      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
-//      --test file_type_inflate --test cron --test zod --test valibot --test hbs` (the runtime's
+//      --test file_type_inflate --test fastify --test cron --test zod --test valibot --test hbs` (the runtime's
 //      ports of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
 //      strtok3/token-types/@tokenizer/inflate, cron with luxon's zone arithmetic, and zod's
 //      and valibot's schemas with Nest's StandardSchemaValidationPipe messages, and
@@ -58,7 +58,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PACKAGES } from '../../frontend/lib/packages/index.mjs';
-import { CLASS_SERIALIZER, FILE_TYPE_VALIDATOR, FIXED_IN, NEST_CORE, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
+import { CLASS_SERIALIZER, FILE_TYPE_VALIDATOR, FIXED_IN, NEST_CORE, PLATFORM_FASTIFY, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
 import { generatePrisma } from '../../difftest/lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -75,7 +75,7 @@ class Usage extends Error {}
  * no `refusedBefore` of its own (packages/*.mjs carry theirs): under an older release its
  * rows are expected outside their ranges (rule 5 above).
  */
-const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection };
+const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection, FastifyAdapter: FIXED_IN.fastifyAdapter };
 
 /**
  * Registries whose package no application installs itself, by the package that loads it:
@@ -93,6 +93,7 @@ function registries() {
     ['ValidationPipe', VALIDATION_PIPE],
     ['ClassSerializerInterceptor', CLASS_SERIALIZER],
     ['FileTypeValidator', FILE_TYPE_VALIDATOR],
+    ['FastifyAdapter', PLATFORM_FASTIFY],
     ...PACKAGES.map((pkg) => [pkg.specifier, pkg]),
   ];
 }
@@ -560,8 +561,14 @@ async function main() {
     const detection = FIXED_IN.fileTypeDetection;
     const olderDetection = installedBefore(installedDir(resolved, detection.specifier), detection.version);
     const fileType = olderDetection ? [] : ['--test', 'file_type', '--test', 'file_type_inflate'];
-    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', ...fileType, '--test', 'cron', '--test', 'zod', '--test', 'valibot', '--test', 'hbs'];
-    const testsLeftOut = olderDetection ? ` (file_type and file_type_inflate left out: ${detection.specifier} ${olderDetection}, before ${detection.version})` : '';
+    // Fastify's likewise: below the fixing releases the adapter is refused.
+    const olderFastify = fixes.find((fix) => [FIXED_IN.fastifyAdapter, FIXED_IN.fastifyCore, FIXED_IN.fastifyCommon].some((f) => f.specifier === fix.specifier && f.version === fix.version));
+    const fastify = olderFastify ? [] : ['--test', 'fastify'];
+    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', ...fileType, ...fastify, '--test', 'cron', '--test', 'zod', '--test', 'valibot', '--test', 'hbs'];
+    const testsLeftOut = [
+      olderDetection && ` (file_type and file_type_inflate left out: ${detection.specifier} ${olderDetection}, before ${detection.version})`,
+      olderFastify && ` (fastify left out: ${olderFastify.specifier} ${olderFastify.installed}, before ${olderFastify.version})`,
+    ].filter(Boolean).join('');
     steps.push({ label: `cargo ${test.join(' ')}${testsLeftOut}`, ok: sh('cargo', test, work).status === 0 });
   } catch (error) {
     steps.push({ label: `stopped: ${error.message}`, ok: false });

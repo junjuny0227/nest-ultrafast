@@ -2700,7 +2700,7 @@ function bootRegistry(project, bag, state) {
         options = third;
         third = undefined;
       } else if (second && isFastifyAdapter(checker, second)) {
-        state.fastify = readFastifyAdapter(checker, second, refuse, (at, problem) => bag.at(at, Code.PACKAGE, problem, { help: NEST_HELP }));
+        state.fastify = readFastifyAdapter(checker, second, coreDir, refuse, (at, problem) => bag.at(at, Code.PACKAGE, problem, { help: NEST_HELP }));
         options = third;
         third = undefined;
       }

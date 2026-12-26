@@ -1,0 +1,477 @@
+//! Applications on Fastify (M23, frontend/lib/fastify.mjs): the supported forms check, and
+//! what the binary does not reproduce there is a located diagnostic with its exact
+//! message (the negative controls of difftest/apps/sample-10-fastify, fastify-edge and
+//! fastify-prefix).
+//!
+//! These need Node.js and `npm install` at the repository root.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const TSCONFIG: &str = include_str!("fixtures/unsupported-create-options/tsconfig.json");
+const NO_INSTANCE: &str = "NU0006 `app.getHttpAdapter()` is not supported on Fastify: the adapter and the Fastify instance (`getInstance()`, its hooks, decorators and plugins) are not exposed";
+const HOST: &str = "NU0006 the host of `app.listen()` on Fastify must be an IP address or 'localhost' written here (`app.listen(port, '0.0.0.0')`): without one Fastify listens on `localhost` only, so what an unset host means depends on the environment";
+
+/// `src/main.ts` with these arguments of `NestFactory.create()` after the module (line
+/// 6, from column 75) and these statements (from line 7, column 3).
+fn main_ts(create: &str, statements: &str) -> String {
+    format!(
+        "import {{ NestFactory }} from '@nestjs/core';\nimport {{ FastifyAdapter, NestFastifyApplication }} from '@nestjs/platform-fastify';\nimport {{ AppModule }} from './app.module';\n\nasync function bootstrap() {{\n  const app = await NestFactory.create<NestFastifyApplication>(AppModule, {create});\n  {statements}\n}}\nvoid bootstrap();\n"
+    )
+}
+
+/// `src/app.module.ts`: these imports of `@nestjs/common` (line 1), this code (from line
+/// 2) and these routes of a controller.
+fn module_ts(names: &str, code: &str, routes: &str) -> String {
+    format!(
+        "import {{ Controller, Module, {names} }} from '@nestjs/common';\n{code}\n@Controller()\nexport class AppController {{\n{routes}\n}}\n@Module({{ controllers: [AppController] }})\nexport class AppModule {{}}\n"
+    )
+}
+
+fn plain_module() -> String {
+    module_ts("Get", "", "  @Get()\n  index() {\n    return 'x';\n  }")
+}
+
+fn check(app: &Path, main: &str, module: &str) -> Vec<(String, String)> {
+    for (path, text) in [
+        ("tsconfig.json", TSCONFIG),
+        ("src/main.ts", main),
+        ("src/app.module.ts", module),
+    ] {
+        let path = app.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_nest-ultrafast"))
+        .args(["check", "--app", app.to_str().unwrap()])
+        .output()
+        .expect("run nest-ultrafast");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    let mut found = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(rest) = line.strip_prefix("error[") {
+            let (code, message) = rest.split_once("]: ").unwrap();
+            let at = lines[i + 1].trim().trim_start_matches("--> ");
+            found.push((format!("{code} {message}"), at.to_owned()));
+        }
+    }
+    assert_eq!(output.status.success(), found.is_empty(), "{stderr}");
+    found
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fastify-{name}"));
+    let _ = std::fs::remove_dir_all(&app);
+    app
+}
+
+/// Exactly these diagnostics, in this order.
+fn refused(name: &str, main: &str, module: &str, expected: &[(&str, &str)]) {
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(message, at)| ((*message).to_owned(), (*at).to_owned()))
+        .collect();
+    assert_eq!(check(&scratch(name), main, module), expected, "{name}");
+}
+
+#[test]
+fn supported_forms_check() {
+    let module = module_ts(
+        "CanActivate, ExecutionContext, Get, Injectable, Param, Req, UseGuards",
+        "import type { FastifyRequest } from 'fastify';\n@Injectable()\nclass G implements CanActivate {\n  canActivate(context: ExecutionContext): boolean {\n    const request = context.switchToHttp().getRequest<FastifyRequest>();\n    const { url } = request;\n    const other = context.switchToHttp().getRequest();\n    other.user = { url, host: request.hostname, cookies: other.cookies, path: other.path };\n    return context.switchToHttp().getResponse().statusCode === 200;\n  }\n}",
+        "  @UseGuards(G)\n  @Get('a/:id')\n  a(@Param('id') id: string, @Req() request: FastifyRequest) {\n    return [id, request.originalUrl];\n  }",
+    );
+    for (i, create) in [
+        "new FastifyAdapter()",
+        "new FastifyAdapter({}), { logger: ['error'], cors: false, bodyParser: true }",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (j, listen) in [
+            "app.listen(4000)",
+            "app.listen(process.env.PORT ?? 4000, '::')",
+            "app.listen(4000, 'localhost', () => console.log('up'))",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let main = main_ts(
+                create,
+                &format!("app.setGlobalPrefix('api', {{ exclude: ['a'] }});\n  await {listen};"),
+            );
+            refused(&format!("supported-{i}-{j}"), &main, &module, &[]);
+        }
+    }
+}
+
+#[test]
+fn adapter_and_create_options_are_refused() {
+    for (name, create, message, at) in [
+        (
+            "logger",
+            "new FastifyAdapter({ logger: true })",
+            "NU0006 the option `logger` of `new FastifyAdapter()` is not supported yet: Fastify's defaults are reproduced",
+            "src/main.ts:6:96",
+        ),
+        (
+            "quoted",
+            "new FastifyAdapter({ 'trustProxy': true })",
+            "NU0006 the option `trustProxy` of `new FastifyAdapter()` is not supported yet: Fastify's defaults are reproduced",
+            "src/main.ts:6:96",
+        ),
+        (
+            "instance",
+            "new FastifyAdapter(JSON.parse('{}'))",
+            "NU0006 `new FastifyAdapter()` takes no Fastify instance and no options known only at run time here: Fastify's defaults are reproduced",
+            "src/main.ts:6:94",
+        ),
+        (
+            "cors",
+            "new FastifyAdapter(), { cors: true }",
+            "NU0006 the option `cors` of `NestFactory.create()` is not supported on Fastify yet: CORS is reproduced as the `cors` package of Express answers, not as @fastify/cors does",
+            "src/main.ts:6:99",
+        ),
+        (
+            "raw-body",
+            "new FastifyAdapter(), { rawBody: true }",
+            "NU0006 the option `rawBody` of `NestFactory.create()` is not supported on Fastify yet: `request.rawBody` is reproduced for Express's body parsers",
+            "src/main.ts:6:99",
+        ),
+        (
+            "body-parser",
+            "new FastifyAdapter(), { bodyParser: false }",
+            "NU0006 the option `bodyParser` of `NestFactory.create()` is not supported on Fastify yet: Nest's body parsers on Fastify always run",
+            "src/main.ts:6:99",
+        ),
+        (
+            "force-close",
+            "new FastifyAdapter(), { forceCloseConnections: true }",
+            "NU0006 the option `forceCloseConnections` of `NestFactory.create()` is not supported on Fastify yet: how Fastify closes its connections is not reproduced",
+            "src/main.ts:6:99",
+        ),
+    ] {
+        refused(
+            name,
+            &main_ts(create, "await app.listen(4000);"),
+            &plain_module(),
+            &[(message, at)],
+        );
+    }
+    refused(
+        "adapter-variable",
+        &main_ts("adapter", "await app.listen(4000);").replace(
+            "async function",
+            "const adapter: FastifyAdapter = JSON.parse('{}');\nasync function",
+        ),
+        &plain_module(),
+        &[(
+            "NU0006 an HTTP adapter other than `new ExpressAdapter()` or `new FastifyAdapter()` written here (`NestFactory.create(AppModule, adapter, options)`) is not supported",
+            "src/main.ts:7:21",
+        )],
+    );
+}
+
+#[test]
+fn calls_of_the_application_are_refused() {
+    for (name, statement, message, at) in [
+        (
+            "register",
+            "await app.register(null as never);",
+            "NU0006 `app.register()` is not supported on Fastify: Fastify plugins run code of npm packages that nest-ultrafast does not translate",
+            "src/main.ts:7:9",
+        ),
+        (
+            "inject",
+            "await app.inject('/');",
+            "NU0006 `app.inject()` is not supported on Fastify: Fastify's `inject()` is for tests",
+            "src/main.ts:7:9",
+        ),
+        (
+            "use",
+            "app.use((req: any, res: any, next: any) => { next(); });",
+            "NU0006 `app.use()` is not supported on Fastify: middleware on Fastify runs through @fastify/middie on Node's own request and response, which is not reproduced",
+            "src/main.ts:7:3",
+        ),
+        (
+            "enable-cors",
+            "app.enableCors();",
+            "NU0006 `app.enableCors()` is not supported on Fastify: CORS is reproduced as the `cors` package of Express answers, not as @fastify/cors does",
+            "src/main.ts:7:3",
+        ),
+        (
+            "use-body-parser",
+            "app.useBodyParser('application/json');",
+            "NU0006 `app.useBodyParser()` is not supported on Fastify: only the body parsers Nest registers on Fastify itself are reproduced",
+            "src/main.ts:7:3",
+        ),
+        (
+            "static",
+            "app.useStaticAssets({ root: '/x' });",
+            "NU0006 `app.useStaticAssets()` is not supported on Fastify: static files through @fastify/static are not reproduced yet",
+            "src/main.ts:7:3",
+        ),
+        (
+            "views",
+            "app.setViewEngine({ engine: {} } as any);",
+            "NU0006 `app.setViewEngine()` is not supported on Fastify: views through @fastify/view are not reproduced yet",
+            "src/main.ts:7:3",
+        ),
+        (
+            "shutdown",
+            "app.enableShutdownHooks();",
+            "NU0006 `app.enableShutdownHooks()` is not supported on Fastify: how Fastify closes its connections is not reproduced",
+            "src/main.ts:7:3",
+        ),
+        (
+            "instance-hook",
+            "app.getHttpAdapter().getInstance().addHook('onRequest', async () => {});",
+            NO_INSTANCE,
+            "src/main.ts:7:3",
+        ),
+        (
+            "instance-const",
+            "const fastify = app.getHttpAdapter().getInstance();",
+            NO_INSTANCE,
+            "src/main.ts:7:19",
+        ),
+        (
+            "prefix",
+            "app.setGlobalPrefix('api//v1');",
+            "NU0006 a global prefix with `//` is not supported on Fastify yet: find-my-way matches both slashes there",
+            "src/main.ts:7:23",
+        ),
+        (
+            "listen-options",
+            "await app.listen({ port: 4000 });",
+            "NU0006 an options object of `app.listen()` is not supported on Fastify yet: it takes a port and a host here",
+            "src/main.ts:7:20",
+        ),
+        (
+            "host-name",
+            "await app.listen(4000, 'example.com');",
+            HOST,
+            "src/main.ts:7:26",
+        ),
+        (
+            "host-env",
+            "await app.listen(4000, process.env.HOST ?? '0.0.0.0');",
+            HOST,
+            "src/main.ts:7:26",
+        ),
+    ] {
+        refused(
+            name,
+            &main_ts("new FastifyAdapter()", statement),
+            &plain_module(),
+            &[(message, at)],
+        );
+    }
+}
+
+#[test]
+fn decorators_and_paths_are_refused() {
+    let main = main_ts("new FastifyAdapter()", "await app.listen(4000);");
+    for (name, names, code, route, message, at) in [
+        (
+            "res",
+            "Get, Res",
+            "import type { FastifyReply } from 'fastify';",
+            "  @Get()\n  a(@Res() reply: FastifyReply) {\n    reply.send('x');\n  }",
+            "NU0003 `@Res()` is not supported on Fastify yet: what a handler does with Fastify's reply is not reproduced",
+            "src/app.module.ts:6:5",
+        ),
+        (
+            "render",
+            "Get, Render",
+            "",
+            "  @Get()\n  @Render('index.hbs')\n  a() {\n    return {};\n  }",
+            "NU0001 `@Render()` is not supported on Fastify yet: views through @fastify/view are not reproduced",
+            "src/app.module.ts:6:3",
+        ),
+        (
+            "sse",
+            "Sse",
+            "import { of } from 'rxjs';",
+            "  @Sse('events')\n  a() {\n    return of({ data: 1 });\n  }",
+            "NU0001 `@Sse()` is not supported on Fastify yet",
+            "src/app.module.ts:5:3",
+        ),
+        (
+            "route-config",
+            "Get",
+            "import { RouteConfig } from '@nestjs/platform-fastify';",
+            "  @Get()\n  @RouteConfig({ a: 1 })\n  a() {\n    return 'x';\n  }",
+            "NU0001 `@RouteConfig` is not supported yet",
+            "src/app.module.ts:6:3",
+        ),
+        (
+            "route-constraints",
+            "Get",
+            "import { RouteConstraints } from '@nestjs/platform-fastify';",
+            "  @Get()\n  @RouteConstraints({ version: '1' })\n  a() {\n    return 'x';\n  }",
+            "NU0001 `@RouteConstraints` is not supported yet",
+            "src/app.module.ts:6:3",
+        ),
+        (
+            "slashes",
+            "Get",
+            "",
+            "  @Get('a//b')\n  a() {\n    return 'x';\n  }",
+            "NU0002 a route path with `//` is not supported on Fastify yet: find-my-way matches both slashes there",
+            "src/app.module.ts:5:8",
+        ),
+        (
+            "declared-twice",
+            "Get",
+            "",
+            "  @Get('a/:x')\n  a() {\n    return 'x';\n  }\n  @Get('a/:y')\n  b() {\n    return 'x';\n  }",
+            "NU0002 the route `GET /a/:y` is declared twice for Fastify's router (as `/a/:x` before): Nest's start fails there (`Method 'GET' already declared for route ...`)",
+            "src/app.module.ts:10:3",
+        ),
+        (
+            "platform-express",
+            "Get",
+            "import { FileInterceptor } from '@nestjs/platform-express';\nexport const used = FileInterceptor;",
+            "  @Get()\n  a() {\n    return 'x';\n  }",
+            "NU0010 `@nestjs/platform-express` is not supported in an application on Fastify: it is the Express adapter",
+            "src/app.module.ts:2:33",
+        ),
+        (
+            "swagger",
+            "Get",
+            "import { SwaggerModule } from '@nestjs/swagger';\nexport const used = 1;",
+            "  @Get()\n  a() {\n    return 'x';\n  }",
+            "NU0010 `SwaggerModule` of @nestjs/swagger is not supported on Fastify yet: its pages are reproduced as Express serves them",
+            "src/app.module.ts:2:10",
+        ),
+        (
+            "cookie-parser",
+            "Get",
+            "import cookieParser from 'cookie-parser';\nexport const used = 1;",
+            "  @Get()\n  a() {\n    return 'x';\n  }",
+            "NU0010 `cookie-parser` is not supported in an application on Fastify: it works on Express's request and response",
+            "src/app.module.ts:2:26",
+        ),
+    ] {
+        refused(
+            name,
+            &main,
+            &module_ts(names, code, route),
+            &[(message, at)],
+        );
+    }
+}
+
+#[test]
+fn members_of_the_request_are_refused() {
+    let main = main_ts("new FastifyAdapter()", "await app.listen(4000);");
+    for (name, statement, message, at) in [
+        (
+            "raw",
+            "const url = request.raw.url;",
+            "NU0004 `request.raw` of Fastify's request is not supported yet",
+            "src/app.module.ts:7:17",
+        ),
+        (
+            "log",
+            "const { log } = request;",
+            "NU0004 `request.log` of Fastify's request is not supported yet",
+            "src/app.module.ts:7:13",
+        ),
+        (
+            "id",
+            "const id = request.id;",
+            "NU0004 `request.id` of Fastify's request is not supported yet",
+            "src/app.module.ts:7:16",
+        ),
+        (
+            "write",
+            "request.body = {};",
+            "NU0004 assigning `request.body` is not supported",
+            "src/app.module.ts:7:5",
+        ),
+        (
+            "get",
+            "const host = request.get('host');",
+            "NU0004 `request.get()` is Express's: Fastify's request has no such method (read `request.headers`)",
+            "src/app.module.ts:7:18",
+        ),
+    ] {
+        let guard = format!(
+            "@Injectable()\nclass G implements CanActivate {{\n  canActivate(context: ExecutionContext): boolean {{\n    const request = context.switchToHttp().getRequest();\n\n    {statement}\n    return true;\n  }}\n}}"
+        )
+        .replace("getRequest();\n\n", "getRequest();\n");
+        let module = module_ts(
+            "CanActivate, ExecutionContext, Get, Injectable, UseGuards",
+            &format!("\n{guard}").replacen('\n', "", 1),
+            "  @UseGuards(G)\n  @Get()\n  a() {\n    return 'x';\n  }",
+        );
+        refused(
+            name,
+            &main,
+            &module,
+            &[(message, &at.replace(":7:", ":6:"))],
+        );
+    }
+}
+
+/// Nest's packages are copied beside the application, one with another version in its
+/// package.json.
+#[test]
+fn the_adapter_needs_12_6_2_of_nests_packages() {
+    let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/@nestjs");
+    for (package, version, refused) in [
+        ("platform-fastify", "12.6.1", true),
+        ("core", "12.6.1", true),
+        ("common", "12.6.1", true),
+        ("platform-fastify", "12.6.2", false),
+        ("core", "12.6.2", false),
+        ("common", "12.6.2", false),
+    ] {
+        let app = scratch(&format!("floor-{package}-{version}"));
+        for name in ["core", "common", "platform-fastify"] {
+            let to = app.join("node_modules/@nestjs").join(name);
+            copy_dir(&modules.join(name), &to);
+            if name == package {
+                let manifest = to.join("package.json");
+                let mut json: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+                json["version"] = version.into();
+                std::fs::write(&manifest, json.to_string()).unwrap();
+            }
+        }
+        let expected = if refused {
+            vec![(
+                format!(
+                    "NU0010 `new FastifyAdapter()` is not supported with this release: @nestjs/{package} 12.6.1, before 12.6.2, answers malformed URLs, unmatched routes, forms and a 205 in other ways, which nest-ultrafast does not reproduce: update Nest's packages to 12.6.2 or later"
+                ),
+                "src/main.ts:6:75".to_owned(),
+            )]
+        } else {
+            Vec::new()
+        };
+        let main = main_ts("new FastifyAdapter()", "await app.listen(4000);");
+        assert_eq!(
+            check(&app, &main, &plain_module()),
+            expected,
+            "{package} {version}"
+        );
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        if source.is_dir() {
+            copy_dir(&source, &target);
+        } else {
+            std::fs::copy(&source, &target).unwrap();
+        }
+    }
+}

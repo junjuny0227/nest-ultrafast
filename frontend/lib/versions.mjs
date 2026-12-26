@@ -100,6 +100,12 @@ export const FIXED_IN = {
   // option, or one made anew on each call, cannot be told apart that way once the
   // application sets log levels: collect.mjs refuses them.
   loggerInstances: { specifier: '@nestjs/common', version: '12.1.1' },
+  // M23: an application on `new FastifyAdapter()` needs these three (`PLATFORM_FASTIFY`
+  // says what differs before); fastify.mjs refuses the adapter below any of them. Nest's
+  // packages are measured together, at one release.
+  fastifyAdapter: { specifier: '@nestjs/platform-fastify', version: '12.6.2' },
+  fastifyCore: { specifier: '@nestjs/core', version: '12.6.2' },
+  fastifyCommon: { specifier: '@nestjs/common', version: '12.6.2' },
 };
 
 /**

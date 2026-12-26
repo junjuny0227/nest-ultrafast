@@ -11,7 +11,7 @@ import ts from 'typescript';
 import { Code } from './diagnostics.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { packageExport, resolveSymbol } from './symbols.mjs';
-import { MODELLED_IN, checkVersions, installedBefore, loadedPackageDir, packageDirOf, PLATFORM_FASTIFY } from './versions.mjs';
+import { FIXED_IN, MODELLED_IN, PLATFORM_FASTIFY, checkVersions, installedBefore, loadedPackageDir, packageDirOf, resolvePackageDir } from './versions.mjs';
 
 const SPECIFIER = '@nestjs/platform-fastify';
 
@@ -115,9 +115,10 @@ function importsTypesOnly(checker, clause, names) {
 
 /**
  * The adapter given to `NestFactory.create()`: the IR's `fastify`. `refuse(node, message,
- * help)` makes the diagnostic to throw; `report(node, message)` reports a version.
+ * help)` makes the diagnostic to throw; `report(node, message)` reports a version;
+ * `coreDir` is the installed `@nestjs/core`.
  */
-export function readFastifyAdapter(checker, node, refuse, report) {
+export function readFastifyAdapter(checker, node, coreDir, refuse, report) {
   const created = unwrap(node);
   const [options, ...more] = created.arguments ?? [];
   if (options) {
@@ -133,7 +134,14 @@ export function readFastifyAdapter(checker, node, refuse, report) {
   }
   const declaration = resolveSymbol(checker, unwrap(created.expression))?.declarations?.[0];
   const dir = declaration && packageDirOf(declaration.getSourceFile().fileName, SPECIFIER);
-  const problem = checkVersions(PLATFORM_FASTIFY, dir);
+  const older = [
+    [FIXED_IN.fastifyAdapter, dir],
+    [FIXED_IN.fastifyCore, coreDir],
+    [FIXED_IN.fastifyCommon, coreDir && resolvePackageDir(coreDir, '@nestjs/common')],
+  ].map(([fixed, at]) => ({ ...fixed, installed: installedBefore(at, fixed.version) })).find((fixed) => fixed.installed);
+  const problem = older
+    ? `\`new FastifyAdapter()\` is not supported with this release: ${older.specifier} ${older.installed}, before ${older.version}, answers malformed URLs, unmatched routes, forms and a 205 in other ways, which nest-ultrafast does not reproduce: update Nest's packages to ${older.version} or later`
+    : checkVersions(PLATFORM_FASTIFY, dir);
   if (problem) report(node, problem);
   const { version } = MODELLED_IN.fastifyMediaType;
   return { strictMediaType: !installedBefore(dir && loadedPackageDir(dir, 'fastify'), version) };
