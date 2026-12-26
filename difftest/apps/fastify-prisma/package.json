@@ -1,0 +1,27 @@
+{
+  "name": "fastify-prisma-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A Nest application on the Fastify adapter with a Prisma client that is given the body, the parameters and the query object of a request as they are. difftest/cases/fastify-prisma.db.json gives it a database (difftest/db.mjs).",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "prisma": "7.10.1",
+    "typescript": "6.0.3"
+  }
+}
