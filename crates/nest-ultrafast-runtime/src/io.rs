@@ -13,6 +13,7 @@
 //! container's startup and shutdown hooks wait for theirs ([`wait`]).
 
 use std::{
+    cell::Cell,
     collections::VecDeque,
     future::Future,
     pin::pin,
@@ -44,6 +45,37 @@ fn ended() -> MutexGuard<'static, VecDeque<Completion>> {
     ENDED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+thread_local! {
+    /// Whether this thread is in [`spawn`]'s first poll of its work.
+    static STARTING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// [`STARTING`] while it lives.
+struct Starting;
+
+impl Starting {
+    fn enter() -> Starting {
+        STARTING.set(true);
+        Starting
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.set(false);
+    }
+}
+
+/// Ends the part of a [`spawn`]'s work that runs before `spawn` returns; later, and in
+/// any other task, it does nothing. Work calls it once it has its place in the order (its
+/// connection): what comes next, the write to the socket, needs no realm, and with the
+/// realm held it would keep every other request's JavaScript waiting.
+pub async fn started() {
+    if STARTING.get() {
+        tokio::task::yield_now().await;
+    }
+}
+
 fn pending_count() -> MutexGuard<'static, usize> {
     PENDING.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -73,7 +105,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 /// event-loop callback (realm held, then the microtask queue), as part of the request
 /// that started it ([`crate::log`]).
 ///
-/// `work` runs up to its first wait before this returns. Left to the runtime's threads,
+/// `work` runs up to its first wait, or to [`started`], before this returns. Left to the runtime's threads,
 /// two queries started one after the other could take the pool's connection, or a
 /// transaction's, in either order; Node queues them in the order of the calls. For the
 /// same reason the completions run in the order the work ended, not in the order in
@@ -87,6 +119,7 @@ pub fn spawn<T: Send + 'static>(
     let mut work = Box::pin(work);
     let started = {
         let _runtime = runtime().enter();
+        let _starting = Starting::enter();
         // Unconstrained: a task that used up its cooperative budget would be sent away
         // before it is in the queue it waits in. The task below polls again with a waker.
         pin!(tokio::task::unconstrained(work.as_mut()))
@@ -193,5 +226,27 @@ mod tests {
         let expected: Vec<usize> = (0..COUNT).collect();
         assert_eq!(*sent.lock().unwrap(), expected);
         assert_eq!(*completed.lock().unwrap(), expected);
+    }
+
+    /// Work takes its place in the order on the caller's thread and goes on elsewhere, so
+    /// the caller, who holds the realm, does not wait for it.
+    #[test]
+    fn work_leaves_the_callers_thread_once_it_has_started() {
+        let caller = std::thread::current().id();
+        let (done, result) = std::sync::mpsc::channel();
+        spawn(
+            async {
+                let first = std::thread::current().id();
+                started().await;
+                let then = std::thread::current().id();
+                // Not in the first poll any more: this does not wait.
+                started().await;
+                (first, then)
+            },
+            move |threads| done.send(threads).unwrap(),
+        );
+        let (first, then) = result.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(first, caller);
+        assert_ne!(then, caller);
     }
 }

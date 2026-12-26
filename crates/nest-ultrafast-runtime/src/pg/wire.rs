@@ -370,6 +370,7 @@ impl Connection {
     }
 
     async fn send(&mut self, bytes: Vec<u8>) -> Result<(), QueryError> {
+        crate::io::started().await;
         self.stream.write_all(&bytes).await?;
         Ok(())
     }
