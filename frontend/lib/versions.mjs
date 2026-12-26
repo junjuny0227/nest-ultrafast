@@ -356,7 +356,8 @@ export const NEST_CORE_FASTIFY = { ...NEST_CORE, runtime: NEST_CORE.runtime.filt
  */
 export const PLATFORM_FASTIFY = {
   specifier: '@nestjs/platform-fastify',
-  versions: ['>=12.6.2 <13.0.0'],
+  // Nest core's range; `FIXED_IN.fastifyAdapter` refuses the releases below the floor.
+  versions: [NEST],
   runtime: [
     ['fastify', '>=5.12.8 <6.0.0', '@nestjs/platform-fastify'],
     ['find-my-way', '>=9.10.2 <10.0.0', 'fastify'],
@@ -407,7 +408,9 @@ export const CLASS_SERIALIZER = {
   runtime: [['class-transformer', '>=0.5.1 <0.6.0', '@nestjs/common']],
 };
 
-export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.2.1 <6.0.0 (or @nestjs/platform-fastify >=12.6.2 <13.0.0 on fastify >=5.12.8 <6.0.0) and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
+export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.2.1 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
+
+export const NEST_FASTIFY_HELP = `on Fastify, nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-fastify) >=12.6.2 <13.0.0 on fastify >=5.12.8 <6.0.0, find-my-way >=9.10.2 <10.0.0, secure-json-parse >=4.1.1 <5.0.0 and fast-querystring >=1.1.2 <2.0.0, and rxjs >=7.8.2 <8.0.0: the versions it was difftested against, up to the next major`;
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 

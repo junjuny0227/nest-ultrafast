@@ -21,7 +21,7 @@ import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, followConst, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { ClassRef, RequestMethodRef, SWAGGER_HELP, exportedName } from './swagger-capture.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
-import { FIXED_IN, MODELLED_IN, NEST_CORE, NEST_CORE_FASTIFY, NEST_HELP, checkVersions, installedBefore, loadedPackageDir, packageDirOf, releasesOf, resolvePackageDir } from './versions.mjs';
+import { FIXED_IN, MODELLED_IN, NEST_CORE, NEST_CORE_FASTIFY, NEST_FASTIFY_HELP, NEST_HELP, checkVersions, installedBefore, loadedPackageDir, packageDirOf, releasesOf, resolvePackageDir } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
   'bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
@@ -2692,7 +2692,7 @@ function bootRegistry(project, bag, state) {
       state.coreDir = coreDir;
       const versionProblem = checkVersions(onFastify() ? NEST_CORE_FASTIFY : NEST_CORE, coreDir);
       // Reported, and the rest still read (its own diagnostics count too).
-      if (versionProblem) bag.at(node, Code.PACKAGE, versionProblem, { help: NEST_HELP });
+      if (versionProblem) bag.at(node, Code.PACKAGE, versionProblem, { help: onFastify() ? NEST_FASTIFY_HELP : NEST_HELP });
       if (context) return createContext(compiler, node);
       let [moduleArg, second, third, ...extra] = node.arguments;
       let options = second;
@@ -2700,7 +2700,7 @@ function bootRegistry(project, bag, state) {
         options = third;
         third = undefined;
       } else if (second && isFastifyAdapter(checker, second)) {
-        state.fastify = readFastifyAdapter(checker, second, coreDir, refuse, (at, problem) => bag.at(at, Code.PACKAGE, problem, { help: NEST_HELP }));
+        state.fastify = readFastifyAdapter(checker, second, coreDir, refuse, (at, problem) => bag.at(at, Code.PACKAGE, problem, { help: NEST_FASTIFY_HELP }));
         options = third;
         third = undefined;
       }

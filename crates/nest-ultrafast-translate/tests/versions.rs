@@ -172,13 +172,14 @@ fn installed_before_a_fixing_release_in_the_frontend() {
     // Nest's own packages take Nest core's range (`@nestjs/platform-express` is also the
     // specifier of its multer module, whose own floor stays 12.5.0).
     let fixes = frontend(&format!(
-        "async (v) => {{ const {{ PACKAGES, PENDING_PACKAGES }} = await import({:?}); const specs = [v.NEST_CORE, ...PACKAGES, ...PENDING_PACKAGES]; const nest = ['@nestjs/core', '@nestjs/common', '@nestjs/platform-express']; return Object.values(v.FIXED_IN).map((f) => [f.specifier, f.version, nest.includes(f.specifier) ? v.NEST_CORE.versions : specs.find((p) => p.specifier === f.specifier)?.versions ?? null]) }}",
+        "async (v) => {{ const {{ PACKAGES, PENDING_PACKAGES }} = await import({:?}); const specs = [v.NEST_CORE, ...PACKAGES, ...PENDING_PACKAGES]; const nest = ['@nestjs/core', '@nestjs/common', '@nestjs/platform-express', '@nestjs/platform-fastify']; return Object.values(v.FIXED_IN).map((f) => [f.specifier, f.version, nest.includes(f.specifier) ? v.NEST_CORE.versions : specs.find((p) => p.specifier === f.specifier)?.versions ?? null]) }}",
         format!("file://{}", packages.display())
     ));
     let fixes = fixes.as_array().unwrap();
     // Nest core (1, M18's 3 refusals below 12.5.0, and ParseUUIDPipe's versions and the
-    // Logger instances), swagger, and M17's schedule (3) and throttler (4).
-    assert_eq!(fixes.len(), 14, "{fixes:?}");
+    // Logger instances), swagger, M17's schedule (3) and throttler (4), and M23's three
+    // packages of an application on Fastify.
+    assert_eq!(fixes.len(), 17, "{fixes:?}");
     for fix in fixes {
         let (specifier, version) = (fix[0].as_str().unwrap(), fix[1].as_str().unwrap());
         let ranges = fix[2].as_array().expect(specifier);
