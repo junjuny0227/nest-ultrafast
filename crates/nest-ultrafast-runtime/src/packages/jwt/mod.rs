@@ -260,6 +260,7 @@ fn is_plain_object(value: &Value) -> bool {
         Value::Object(object) => {
             let object = object.borrow();
             object.class_name().is_none()
+                && !object.has_bare_prototype()
                 && object.thrown().is_none()
                 && object.response_request().is_none()
         }

@@ -263,6 +263,9 @@ pub enum ClassRef {
 }
 
 impl Object {
+    /// What `console.log` prints before an object made by `Object.create(null)`.
+    const NULL_PROTOTYPE: &'static str = "[Object: null prototype]";
+
     pub fn new() -> Self {
         Object::default()
     }
@@ -270,7 +273,7 @@ impl Object {
     pub fn with_null_prototype() -> Self {
         Object {
             properties: Vec::new(),
-            null_prototype: Some("[Object: null prototype]"),
+            null_prototype: Some(Object::NULL_PROTOTYPE),
             class: None,
         }
     }
@@ -608,6 +611,14 @@ impl Object {
 
     pub fn has_null_prototype(&self) -> bool {
         self.null_prototype.is_some()
+    }
+
+    /// Whether the object's prototype is an object of its own that inherits nothing
+    /// ([`Object::with_null_prototype_of`]), so that neither `Object.prototype` nor `null`
+    /// is its prototype: what lodash's `isPlainObject` refuses.
+    pub fn has_bare_prototype(&self) -> bool {
+        self.null_prototype
+            .is_some_and(|name| name != Object::NULL_PROTOTYPE)
     }
 
     /// What `console.log` prints before the braces of an object without a prototype.

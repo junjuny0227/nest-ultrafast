@@ -285,5 +285,17 @@
   {"name": "request: the status in a guard and an interceptor (@HttpCode)", "method": "GET", "path": "/request/status", "headers": {"Host": "cats.example:81"}},
   {"name": "request: a timer", "method": "GET", "path": "/request/later/1"},
   {"name": "request: a timer, then an error", "method": "GET", "path": "/request/later/x"},
-  {"name": "request: HEAD of a timer", "method": "HEAD", "path": "/request/later/1"}
+  {"name": "request: HEAD of a timer", "method": "HEAD", "path": "/request/later/1"},
+  {"name": "JwtService.sign: a query", "method": "GET", "path": "/jwt/query?a=1"},
+  {"name": "JwtService.sign: no query string", "method": "GET", "path": "/jwt/query"},
+  {"name": "JwtService.sign: an empty query string", "method": "GET", "path": "/jwt/query?"},
+  {"name": "JwtService.sign: parameters", "method": "GET", "path": "/jwt/params/1"},
+  {"name": "JwtService.sign: a form", "method": "POST", "path": "/jwt/body", "headers": {"content-type": "application/x-www-form-urlencoded"}, "body": "a=1&b=2"},
+  {"name": "JwtService.sign: an empty form", "method": "POST", "path": "/jwt/body", "headers": {"content-type": "application/x-www-form-urlencoded"}, "body": ""},
+  {"name": "JwtService.sign: a JSON body", "method": "POST", "path": "/jwt/body", "headers": {"content-type": "application/json"}, "body": "{\"a\":1}"},
+  {"name": "JwtService.sign: text", "method": "POST", "path": "/jwt/body", "headers": {"content-type": "text/plain"}, "body": "hello"},
+  {"name": "JwtService.sign: a copy of a query", "method": "GET", "path": "/jwt/copy?a=1"},
+  {"name": "JwtService.sign: a query, the error caught", "method": "GET", "path": "/jwt/caught?a=1"},
+  {"name": "JwtService.sign: a query as options", "method": "GET", "path": "/jwt/options?noTimestamp=1"},
+  {"name": "JwtService.sign: no query as options", "method": "GET", "path": "/jwt/options", "jwt": {"secret": "fastify-edge"}}
 ]
