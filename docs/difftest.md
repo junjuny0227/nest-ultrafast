@@ -817,7 +817,7 @@ differed), so the ordered per-connection log would flake.
   another method's promise, `ReadCommitted` with `$executeRaw`, `$queryRawUnsafe` and
   `createMany`, P2002 caught outside and uncaught, a synchronous throw, a `timeout` of
   300 ms against a 900 ms delay, a `maxWait` of 200 ms while the only connection is held,
-  and a committed `tx` used again (each P2028); since 0.17.0, 40 methods or transactions
+  and a committed `tx` used again (each P2028); since 0.17.1, 40 methods or transactions
   started with `Promise.all` on one connection, with the ids each one got. The statement log holds every
   `BEGIN`, `SET TRANSACTION`, `COMMIT` and `ROLLBACK`.
 
