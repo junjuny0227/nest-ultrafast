@@ -8,7 +8,7 @@ use bytes::{Buf, Bytes};
 /// ws's `maxFragments` and `maxBufferedChunks`: against a client that sends a message in
 /// tiny pieces.
 const MAX_FRAGMENTS: usize = 16 * 1024;
-const MAX_BUFFERED_CHUNKS: usize = 256 * 1024;
+pub(super) const MAX_BUFFERED_CHUNKS: usize = 256 * 1024;
 
 const TEXT: u8 = 1;
 const BINARY: u8 = 2;
@@ -80,6 +80,7 @@ enum State {
 pub(super) struct Receiver {
     /// The longest message, 0 for any.
     max_payload: u64,
+    max_chunks: usize,
     /// What came and is not consumed, chunk by chunk, since ws limits their number.
     chunks: VecDeque<Bytes>,
     buffered: u64,
@@ -97,9 +98,10 @@ pub(super) struct Receiver {
 }
 
 impl Receiver {
-    pub(super) fn new(max_payload: u64) -> Receiver {
+    pub(super) fn new(max_payload: u64, max_chunks: usize) -> Receiver {
         Receiver {
             max_payload,
+            max_chunks,
             chunks: VecDeque::new(),
             buffered: 0,
             state: State::Info,
@@ -118,7 +120,7 @@ impl Receiver {
     /// error nothing is read any more.
     pub(super) fn write(&mut self, chunk: Bytes) -> (Vec<Event>, Option<ProtocolError>) {
         let mut events = Vec::new();
-        if self.chunks.len() >= MAX_BUFFERED_CHUNKS {
+        if self.chunks.len() >= self.max_chunks {
             let error = ProtocolError::new(
                 "Too many buffered chunks",
                 "WS_ERR_TOO_MANY_BUFFERED_PARTS",
@@ -391,7 +393,7 @@ fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-pub(super) fn message(data: &[u8], binary: bool) -> Vec<u8> {
+pub(crate) fn message(data: &[u8], binary: bool) -> Vec<u8> {
     frame(if binary { BINARY } else { TEXT }, data)
 }
 

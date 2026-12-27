@@ -28,6 +28,7 @@
 //!   [`packages`]: what official Nest packages do at run time, one module each.
 //! - [`ws`]: WebSockets, as `ws` and `@nestjs/platform-ws` run them; [`gateway`]: Nest's
 //!   gateways on them.
+//! - [`socketio`]: Socket.IO, as `socket.io` and `@nestjs/platform-socket.io` run it.
 //! - `server`: the hyper HTTP/1.1 listener; `signal`: `enableShutdownHooks()` signals.
 
 mod app;
@@ -63,6 +64,8 @@ pub mod serializer;
 mod server;
 pub mod settings;
 mod signal;
+#[cfg(feature = "socketio")]
+pub mod socketio;
 mod sse;
 pub mod stack;
 pub mod standard_schema;

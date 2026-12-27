@@ -16,7 +16,7 @@ const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /// The head of a request, as Node's `IncomingMessage` has it; `original_url` is `req.url`,
 /// the target as it came. The connection's gate read the head already, so it is whole and
 /// well-formed but for one thing Node refuses: a space behind the target and no version.
-pub(super) fn request(head: &[u8], remote_address: String) -> Option<RequestHead> {
+pub(crate) fn request(head: &[u8], remote_address: String) -> Option<RequestHead> {
     let mut lines = head
         .split(|&byte| byte == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line));
@@ -71,14 +71,14 @@ pub(super) fn normalize_path(path: &str) -> String {
 
 /// What ws writes when it takes the request.
 #[derive(Debug)]
-pub(super) struct Accepted {
-    pub(super) head: String,
+pub(crate) struct Accepted {
+    pub(crate) head: String,
     /// `client.protocol`
     pub(super) protocol: String,
 }
 
 /// `Err`: the answer after which the connection is closed.
-pub(super) fn accept(request: &RequestHead, releases: Releases) -> Result<Accepted, String> {
+pub(crate) fn accept(request: &RequestHead, releases: Releases) -> Result<Accepted, String> {
     let header = |name| {
         request
             .header(name)
@@ -123,7 +123,7 @@ pub(super) fn accept(request: &RequestHead, releases: Releases) -> Result<Accept
 }
 
 /// ws's `abortHandshake()`.
-pub(super) fn refusal(status: u16, message: &str, headers: &str) -> String {
+pub(crate) fn refusal(status: u16, message: &str, headers: &str) -> String {
     format!(
         "HTTP/1.1 {status} {}\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: {}\r\n{headers}\r\n{message}",
         reason(status),

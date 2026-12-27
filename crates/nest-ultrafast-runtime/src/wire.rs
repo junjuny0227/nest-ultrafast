@@ -157,6 +157,29 @@ pub(crate) enum Change {
     Version = 2,
     /// `100 Continue` comes first, for a request without a body, where hyper has none.
     Continue = 4,
+    /// Header names that engine.io and socket.io write in another case.
+    #[cfg(feature = "socketio")]
+    CacheControl = 8,
+    #[cfg(feature = "socketio")]
+    ContentEncoding = 16,
+    #[cfg(feature = "socketio")]
+    XssProtection = 32,
+    #[cfg(feature = "socketio")]
+    Etag = 64,
+}
+
+#[cfg(feature = "socketio")]
+impl Change {
+    /// The change that writes the header's name as it is given, if hyper would not.
+    pub(crate) fn of_name(name: &str) -> Option<Change> {
+        match name {
+            "cache-control" => Some(Change::CacheControl),
+            "content-encoding" => Some(Change::ContentEncoding),
+            "X-XSS-Protection" => Some(Change::XssProtection),
+            "ETag" => Some(Change::Etag),
+            _ => None,
+        }
+    }
 }
 
 impl Talk {
@@ -268,6 +291,12 @@ impl Talk {
         let _ = self
             .refused
             .compare_exchange(0, status, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// Ends the connection without an answer, or behind the one on its way.
+    #[cfg(feature = "socketio")]
+    pub(crate) fn cut(&self) {
+        self.refuse(WITHOUT_A_WORD);
     }
 
     /// Whether Node gives up on the connection.
@@ -1155,6 +1184,40 @@ const VERSION: Renamed = Renamed {
     from: b"HTTP/1.0 ",
     to: b"HTTP/1.1 ",
 };
+/// What [`Change::of_name`] stands for.
+#[cfg(not(feature = "socketio"))]
+const NAMES: [(Change, &Renamed); 0] = [];
+#[cfg(feature = "socketio")]
+const NAMES: [(Change, &Renamed); 4] = [
+    (
+        Change::Etag,
+        &Renamed {
+            from: b"\r\nEtag: ",
+            to: b"\r\nETag: ",
+        },
+    ),
+    (
+        Change::CacheControl,
+        &Renamed {
+            from: b"\r\nCache-Control: ",
+            to: b"\r\ncache-control: ",
+        },
+    ),
+    (
+        Change::ContentEncoding,
+        &Renamed {
+            from: b"\r\nContent-Encoding: ",
+            to: b"\r\ncontent-encoding: ",
+        },
+    ),
+    (
+        Change::XssProtection,
+        &Renamed {
+            from: b"\r\nX-Xss-Protection: ",
+            to: b"\r\nX-XSS-Protection: ",
+        },
+    ),
+];
 const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
 
 /// Bytes of hyper's and what goes out for them, of the same length.
@@ -1193,6 +1256,7 @@ impl AsyncWrite for Connection {
             }
             let next = [(Change::Version, &VERSION), (Change::Length, this.length)]
                 .into_iter()
+                .chain(NAMES)
                 .filter(|(change, _)| this.talk.changes(*change))
                 .filter_map(|(change, renamed)| {
                     let at = buf

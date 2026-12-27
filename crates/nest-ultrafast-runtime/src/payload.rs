@@ -99,7 +99,7 @@ impl Payload {
     }
 
     /// The next bytes, `None` at the end.
-    async fn next(&mut self) -> Result<Option<Bytes>, Broken> {
+    pub(crate) async fn next(&mut self) -> Result<Option<Bytes>, Broken> {
         self.talk.body(Holder::Reader);
         match self.first.take() {
             Some(Ok(first)) => return Ok(Some(first)),

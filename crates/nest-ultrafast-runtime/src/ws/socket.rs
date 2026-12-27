@@ -124,6 +124,8 @@ struct State {
     broken: bool,
     /// The end of the connection is on its way ([`Client::gone`]).
     leaving: bool,
+    /// What the last [`Client::transmit`] came to, until its callback runs.
+    told: Option<bool>,
 }
 
 /// What Node's socket holds of what was written to it.
@@ -153,6 +155,8 @@ enum Written {
     Reply,
     Close,
     Probe,
+    /// [`Client::transmit`]
+    Told,
 }
 
 /// What a client's task waited for.
@@ -164,6 +168,8 @@ enum Woken {
     Gone,
     /// There is another timer to wait for.
     Timer,
+    /// A frame of [`Client::transmit`] is written, or will never be.
+    Told,
 }
 
 /// The messages of one read from the socket, in order; what the adapter's filters let
@@ -206,7 +212,7 @@ impl Client {
     ) -> Arc<Client> {
         // Else small answers wait for one another; a socket that is gone fails later.
         let _ = socket.set_nodelay(true);
-        let receiver = Receiver::new(server.options.max_payload);
+        let receiver = Receiver::new(server.options.max_payload, server.max_chunks);
         Arc::new(Client {
             server,
             protocol,
@@ -237,6 +243,7 @@ impl Client {
                 task: None,
                 broken: false,
                 leaving: false,
+                told: None,
             }),
         })
     }
@@ -281,6 +288,46 @@ impl Client {
     /// `client.send(data)`
     pub fn send(&self, data: Data<'_>) {
         self.state().send(data, Written::Nobody);
+    }
+
+    /// `client.send(data, callback)`, `data` as a frame of [`super::frame`]: with `tells`
+    /// the callback is [`super::Gateway::transmitted`]. It comes in `process.nextTick()` if
+    /// the system takes the frame at once, else in a turn of its own.
+    #[cfg(feature = "socketio")]
+    pub(crate) fn transmit(self: &Arc<Self>, frame: Vec<u8>, tells: bool) {
+        let told = {
+            let mut state = self.state();
+            if state.ready == ReadyState::Open {
+                let done = if tells {
+                    Written::Told
+                } else {
+                    Written::Nobody
+                };
+                state.write(frame, None, done);
+                state.told.take()
+            } else {
+                state.unsent += frame.len();
+                tells.then_some(false)
+            }
+        };
+        if let Some(written) = told {
+            let client = Arc::clone(self);
+            crate::js::promise::next_tick(move || {
+                client.server.gateway.transmitted(&client, written);
+            });
+        }
+    }
+
+    /// The callback of a frame the system took later.
+    fn tell(self: &Arc<Self>) {
+        let _realm = realm::enter();
+        let told = self.state().told.take();
+        if let Some(written) = told {
+            self.server.gateway.transmitted(self, written);
+        }
+        self.state().written_in_turn();
+        run_microtasks();
+        self.gone();
     }
 
     /// The adapter's `onMessage()`: what a handler returned, serialized. Reading stops
@@ -605,6 +652,7 @@ impl State {
                 self.probing = false;
                 self.update_paused();
             }
+            Written::Told => self.told = Some(true),
         }
     }
 
@@ -620,10 +668,20 @@ impl State {
     fn breaks(&mut self) {
         self.broken = true;
         self.socket = None;
+        self.untold();
         self.replies = 0;
         self.probing = false;
         self.update_paused();
         self.wake();
+    }
+
+    /// The socket is gone: a frame that waits is never written.
+    fn untold(&mut self) {
+        let waits = |batch: &Batch| batch.done.contains(&Written::Told);
+        if waits(&self.out.flight) || waits(&self.out.waiting) {
+            self.told = Some(false);
+            self.out = Out::default();
+        }
     }
 
     /// `socketOnError()`
@@ -742,6 +800,9 @@ impl State {
     /// Goes on with the socket; `timer` is the one the task waits for.
     fn poll(&mut self, timer: Option<Instant>, cx: &mut Context<'_>) -> Poll<Woken> {
         self.task = Some(cx.waker().clone());
+        if self.told.is_some() {
+            return Poll::Ready(Woken::Told);
+        }
         while !self.out.flight.frames.is_empty() {
             let Some(socket) = &self.socket else { break };
             match socket.poll_write_ready(cx) {
@@ -749,6 +810,9 @@ impl State {
                 Poll::Ready(Err(_)) => self.breaks(),
                 Poll::Ready(Ok(())) => self.flush(false),
             }
+        }
+        if self.told.is_some() {
+            return Poll::Ready(Woken::Told);
         }
         if self.ends && !self.end_sent && self.out.flight.frames.is_empty() {
             self.end_sent = true;
@@ -833,6 +897,7 @@ pub(super) async fn run(client: Arc<Client>, mut body: UpgradeBody) {
         };
         match woken {
             Woken::Timer => {}
+            Woken::Told => client.tell(),
             Woken::Read(chunks) => {
                 let chunks = chunks
                     .into_iter()

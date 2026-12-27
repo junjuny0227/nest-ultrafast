@@ -59,24 +59,37 @@ fn enqueue(job: Job) {
     lock(&MICROTASKS).push_back(job);
 }
 
-/// Node's `process.nextTick()` queue, for what the runtime does behind the microtasks of
-/// the code that runs now, but before Node's next event-loop callback.
-static TICKS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
-static TICKING: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn next_tick(job: impl FnOnce() + Send + 'static) {
-    lock(&TICKS).push_back(Box::new(job));
-    TICKING.store(true, Ordering::Release);
+/// `queueMicrotask(job)`
+#[cfg(feature = "socketio")]
+pub(crate) fn queue_microtask(job: impl FnOnce() + Send + 'static) {
+    enqueue(Box::new(job));
 }
 
-fn tick() -> Option<Job> {
-    if !TICKING.load(Ordering::Acquire) {
-        return None;
+/// `process.nextTick()`'s queue. Only the holder of the realm lock touches it.
+static TICKS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+/// Whether it has any, so that [`run_microtasks`] costs no lock more where nobody uses it.
+static TICKING: AtomicBool = AtomicBool::new(false);
+
+/// `process.nextTick(job)`: once the code that runs is done, in front of the microtasks it
+/// queued; from a microtask, behind all of them.
+pub(crate) fn next_tick(job: impl FnOnce() + Send + 'static) {
+    lock(&TICKS).push_back(Box::new(job));
+    TICKING.store(true, Ordering::Relaxed);
+}
+
+/// Runs the ticks, and those they add; whether there were any.
+fn run_ticks() -> bool {
+    if !TICKING.load(Ordering::Relaxed) {
+        return false;
     }
-    let mut ticks = lock(&TICKS);
-    let job = ticks.pop_front();
-    TICKING.store(!ticks.is_empty(), Ordering::Release);
-    job
+    while crate::boot::exiting().is_none() {
+        let Some(tick) = lock(&TICKS).pop_front() else {
+            break;
+        };
+        tick();
+    }
+    TICKING.store(false, Ordering::Relaxed);
+    true
 }
 
 /// Rejections nothing can handle any more (the promise an `async` timer callback of the
@@ -95,13 +108,15 @@ pub fn unhandled(thrown: Thrown) {
 /// nothing handled ([`unhandled`]). None once the process ends
 /// ([`crate::boot::exiting`]): Node runs no JavaScript after `process.exit()`.
 pub fn run_microtasks() {
+    run_ticks();
     loop {
         if crate::boot::exiting().is_some() {
             return;
         }
         let job = lock(&MICROTASKS).pop_front();
-        match job.or_else(tick) {
+        match job {
             Some(job) => job(),
+            None if run_ticks() => {}
             None => {
                 let rejected = lock(&UNHANDLED).pop_front();
                 match rejected {

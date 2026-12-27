@@ -109,6 +109,11 @@ pub fn force_close_connections() {
     FORCE_CLOSE.store(true, Ordering::Relaxed);
 }
 
+#[cfg(feature = "socketio")]
+pub(crate) fn forces_close() -> bool {
+    FORCE_CLOSE.load(Ordering::Relaxed)
+}
+
 /// The application shuts down, and the installed ExpressAdapter closes the connection of
 /// every response from now on (`markShuttingDown()`,
 /// [`crate::releases::Releases::closes_on_shutdown`]).
@@ -356,15 +361,21 @@ async fn serve_connection(
     let title_case = adapter.title_case();
     let timed = !adapter.is_fastify();
     let talk = Arc::new(Talk::new());
-    let stream = wire::Connection::new(stream, Arc::clone(&talk), title_case, upgrades.is_some());
+    let hears = upgrades
+        .as_ref()
+        .is_some_and(|endpoint| endpoint.hears_upgrades());
+    let stream = wire::Connection::new(stream, Arc::clone(&talk), title_case, hears);
     let mut service = service_fn({
         let (adapter, talk, remote) = (Arc::clone(&adapter), Arc::clone(&talk), remote.clone());
+        let upgrades = upgrades.clone();
         move |request| {
             let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
+            let upgrades = upgrades.clone();
             let remote = remote.clone();
             async move {
                 talk.asked();
-                let response = respond(&adapter, main, request, &talk, remote).await;
+                let response =
+                    respond(&adapter, upgrades.as_deref(), main, request, &talk, remote).await;
                 if response.is_err() {
                     // Whoever refused it: Node's answer, and the end.
                     talk.refuse(400);
@@ -664,6 +675,7 @@ fn url_host(address: SocketAddr) -> String {
 
 async fn respond(
     adapter: &Adapter,
+    upgrades: Option<&ws::Endpoint>,
     main: bool,
     request: Request<Incoming>,
     talk: &Arc<Talk>,
@@ -697,6 +709,22 @@ async fn respond(
     }
     let mut head = request_head(&parts);
     head.remote_address = Some(remote);
+    #[cfg(feature = "socketio")]
+    if let Some(servers) = upgrades.and_then(ws::Endpoint::socketio) {
+        if let Some(taken) = servers.takes(&head) {
+            let answer = crate::socketio::respond(taken, head, &mut payload, talk).await?;
+            return Ok(socketio_response(&parts, answer, payload, talk));
+        }
+        if matches!(adapter, Adapter::UpgradesOnly { .. }) {
+            // The server socket.io makes for a port of its own.
+            if let Some(rest) = payload {
+                drop_rest(rest, closes(&parts, &[]));
+            }
+            return Ok(without_body(404, false));
+        }
+    }
+    #[cfg(not(feature = "socketio"))]
+    let _ = upgrades;
     let unread = payload.map(Unread::new);
     let mut exchange = adapter.exchange(&head, unread.clone());
     let mut read = None;
@@ -805,6 +833,59 @@ async fn respond(
     Ok(response)
 }
 
+/// What a Socket.IO server answered, as Node writes it.
+#[cfg(feature = "socketio")]
+fn socketio_response(
+    parts: &hyper::http::request::Parts,
+    answer: crate::socketio::Answer,
+    rest: Option<Payload>,
+    talk: &Arc<Talk>,
+) -> Response<Body> {
+    let crate::socketio::Answer {
+        status,
+        mut headers,
+        body,
+        chunked,
+        cut,
+    } = answer;
+    for (name, _) in &headers {
+        if let Some(change) = Change::of_name(name) {
+            talk.change(change);
+        }
+    }
+    let last = closes(parts, &[]);
+    if cut {
+        // The rest of the body is not waited for.
+        talk.cut();
+    } else if let Some(rest) = rest {
+        drop_rest(rest, last);
+    }
+    let http_1_0 = parts.version == hyper::Version::HTTP_10;
+    // Node ends a body whose length it does not say with the connection, for HTTP/1.0.
+    let ends = last || chunked && !matches!(status, 204 | 304);
+    if http_1_0 && ends {
+        // hyper's own would come behind.
+        let date = crate::js::date::utc_string(crate::js::date::now());
+        headers.push(("Date".to_owned(), date));
+        headers.push(("Connection".to_owned(), "close".to_owned()));
+    }
+    let outgoing = crate::express::Outgoing {
+        status,
+        headers,
+        body: Vec::new(),
+    };
+    let mut response = response(outgoing, talk);
+    if http_1_0 && ends {
+        *response.version_mut() = hyper::Version::HTTP_10;
+    }
+    *response.body_mut() = if chunked {
+        Body::Chunk(Some(body))
+    } else {
+        Body::Full(Full::new(body))
+    };
+    response
+}
+
 /// A response's body: all of it at once, or an event stream's chunks as they are
 /// written (each one chunk of the chunked encoding, as Node writes them); a HEAD
 /// response of an event stream has none, and no length.
@@ -817,6 +898,9 @@ pub(crate) enum Body {
     Head,
     /// Nothing, in the chunked encoding.
     Empty,
+    /// All of it at once, in the chunked encoding.
+    #[cfg(feature = "socketio")]
+    Chunk(Option<Bytes>),
 }
 
 /// While a response's body streams: Node's answer to refused bytes cannot follow, and the
@@ -931,6 +1015,11 @@ impl hyper::body::Body for Body {
                 .poll_recv(cx)
                 .map(|chunk| chunk.map(|bytes| Ok(hyper::body::Frame::data(bytes)))),
             Body::Head | Body::Empty => Poll::Ready(None),
+            #[cfg(feature = "socketio")]
+            Body::Chunk(chunk) => {
+                let chunk = chunk.take().filter(|chunk| !chunk.is_empty());
+                Poll::Ready(chunk.map(|chunk| Ok(hyper::body::Frame::data(chunk))))
+            }
         }
     }
 
@@ -939,6 +1028,8 @@ impl hyper::body::Body for Body {
             Body::Full(full) => full.is_end_stream(),
             Body::Stream { .. } | Body::Empty => false,
             Body::Head => true,
+            #[cfg(feature = "socketio")]
+            Body::Chunk(_) => false,
         }
     }
 
@@ -946,6 +1037,8 @@ impl hyper::body::Body for Body {
         match self {
             Body::Full(full) => full.size_hint(),
             Body::Stream { .. } | Body::Head | Body::Empty => hyper::body::SizeHint::default(),
+            #[cfg(feature = "socketio")]
+            Body::Chunk(_) => hyper::body::SizeHint::default(),
         }
     }
 }

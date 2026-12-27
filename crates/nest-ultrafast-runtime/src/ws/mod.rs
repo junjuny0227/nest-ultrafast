@@ -34,7 +34,11 @@ use crate::{
     wire::Upgraded,
 };
 
+#[cfg(feature = "socketio")]
+pub(crate) use frames::message as frame;
 pub use frames::{Message, ProtocolError};
+#[cfg(feature = "socketio")]
+pub(crate) use handshake::{accept, refusal, request};
 pub use socket::{Batched, Client, CloseError, Data, ReadyState};
 
 /// `normalizePath()` of `@nestjs/common`.
@@ -57,6 +61,10 @@ pub trait Gateway: Send + Sync {
 
     /// What the adapter logs, and the client it is about.
     fn report(&self, client: Option<&Arc<Client>>, report: Report);
+
+    /// The callback of [`Client::transmit`]: whether the frame is written.
+    #[doc(hidden)]
+    fn transmitted(&self, _client: &Arc<Client>, _written: bool) {}
 }
 
 /// What `WsAdapter`'s logger writes.
@@ -139,6 +147,8 @@ impl Default for Options {
 pub struct Server {
     gateway: Arc<dyn Gateway>,
     options: Options,
+    /// ws's `maxBufferedChunks`.
+    max_chunks: usize,
     releases: Releases,
     clients: Mutex<Vec<Arc<Client>>>,
     closed: AtomicBool,
@@ -147,14 +157,49 @@ pub struct Server {
 
 impl Server {
     pub fn new(gateway: Arc<dyn Gateway>, options: Options, releases: Releases) -> Arc<Server> {
+        Server::with_max_chunks(gateway, options, releases, frames::MAX_BUFFERED_CHUNKS)
+    }
+
+    pub(crate) fn with_max_chunks(
+        gateway: Arc<dyn Gateway>,
+        options: Options,
+        releases: Releases,
+        max_chunks: usize,
+    ) -> Arc<Server> {
         Arc::new(Server {
             gateway,
             options,
+            max_chunks,
             releases,
             clients: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
             left: Notify::new(),
         })
+    }
+
+    /// Goes on with a connection whose request was accepted, for as long as it lasts:
+    /// `head` is the answer. For a server that took the request itself (engine.io).
+    #[cfg(feature = "socketio")]
+    pub(crate) async fn serve(
+        self: Arc<Server>,
+        request: &RequestHead,
+        head: String,
+        upgraded: Upgraded,
+    ) {
+        let Upgraded {
+            socket,
+            ended,
+            behind,
+            body,
+            ..
+        } = upgraded;
+        let client = {
+            let _realm = crate::realm::enter();
+            let client = Client::new(self, socket, String::new(), ended);
+            client.connect(request, head, behind);
+            client
+        };
+        socket::run(client, body).await;
     }
 
     fn connected(&self) -> MutexGuard<'_, Vec<Arc<Client>>> {
@@ -217,6 +262,9 @@ pub enum Endpoint {
         servers: Vec<(String, Arc<Server>)>,
         releases: Releases,
     },
+    /// Socket.IO servers, which also answer requests that are no upgrade.
+    #[cfg(feature = "socketio")]
+    SocketIo(crate::socketio::Attached),
 }
 
 impl Endpoint {
@@ -233,6 +281,8 @@ impl Endpoint {
         match self {
             Endpoint::Any(server) => vec![server],
             Endpoint::Paths { servers, .. } => servers.iter().map(|(_, server)| server).collect(),
+            #[cfg(feature = "socketio")]
+            Endpoint::SocketIo(_) => Vec::new(),
         }
     }
 
@@ -241,6 +291,26 @@ impl Endpoint {
         match self {
             Endpoint::Any(_) => true,
             Endpoint::Paths { releases, .. } => releases.answers_426,
+            #[cfg(feature = "socketio")]
+            Endpoint::SocketIo(_) => true,
+        }
+    }
+
+    /// Whether requests for an upgrade are its own.
+    pub(crate) fn hears_upgrades(&self) -> bool {
+        #[cfg(feature = "socketio")]
+        if let Endpoint::SocketIo(attached) = self {
+            return attached.hears_upgrades();
+        }
+        true
+    }
+
+    /// The Socket.IO servers behind this endpoint.
+    #[cfg(feature = "socketio")]
+    pub(crate) fn socketio(&self) -> Option<&crate::socketio::Attached> {
+        match self {
+            Endpoint::SocketIo(attached) => Some(attached),
+            _ => None,
         }
     }
 
@@ -253,6 +323,10 @@ impl Endpoint {
 
     /// Takes a request for an upgrade, for as long as the connection lasts.
     pub(crate) async fn upgrade(&self, upgraded: Upgraded, remote_address: String) {
+        #[cfg(feature = "socketio")]
+        if let Endpoint::SocketIo(attached) = self {
+            return attached.upgrade(upgraded, remote_address).await;
+        }
         let Upgraded {
             head,
             socket,
@@ -276,6 +350,8 @@ impl Endpoint {
                     None => return,
                 }
             }
+            #[cfg(feature = "socketio")]
+            Endpoint::SocketIo(_) => unreachable!("Socket.IO took the request"),
         };
         let accepted = match handshake::accept(&request, server.releases) {
             Ok(accepted) => accepted,
@@ -316,7 +392,7 @@ pub(crate) fn upgrade_required() -> Outgoing {
 }
 
 /// `socket.end(answer)`, and the socket is destroyed when that is written.
-async fn refuse(mut socket: TcpStream, answer: &str) {
+pub(crate) async fn refuse(mut socket: TcpStream, answer: &str) {
     if socket.write_all(answer.as_bytes()).await.is_ok() {
         let _ = socket.shutdown().await;
     }
@@ -359,7 +435,7 @@ impl Setup {
                         let _realm = crate::realm::enter();
                         server.gateway.report(None, Report::Listen(error));
                     }
-                    Endpoint::Paths { .. } => return Err(error),
+                    _ => return Err(error),
                 },
             }
         }
@@ -373,6 +449,17 @@ impl Setup {
         let servers = self.shared.iter().chain(own).flat_map(Endpoint::servers);
         let servers = servers.map(Arc::clone).collect::<Vec<_>>();
         let cut = servers.clone();
+        #[cfg(feature = "socketio")]
+        let attached = {
+            let shared = self.shared.iter().map(|endpoint| (endpoint, true));
+            let own = self.own.iter().map(|own| (&own.endpoint, false));
+            let attached = shared
+                .chain(own)
+                .filter_map(|(endpoint, shared)| Some((endpoint.socketio()?.clone(), shared)));
+            attached.collect::<Vec<_>>()
+        };
+        #[cfg(feature = "socketio")]
+        let cuts = attached.iter().find(|(_, shared)| *shared).cloned();
         let cut = tokio::task::spawn_blocking(move || {
             // One turn, so that nobody's `close` event comes before all are cut off.
             let _realm = crate::realm::enter();
@@ -382,10 +469,27 @@ impl Setup {
                     client.terminate();
                 }
             }
+            #[cfg(feature = "socketio")]
+            {
+                for (attached, shared) in &attached {
+                    if *shared && crate::server::forces_close() {
+                        attached.cut();
+                    } else {
+                        attached.close();
+                    }
+                }
+                crate::js::run_microtasks();
+            }
         });
         cut.await.expect("cutting clients off does not fail");
         for server in servers {
             server.empty().await;
+        }
+        #[cfg(feature = "socketio")]
+        if let Some((attached, _)) = cuts
+            && crate::server::forces_close()
+        {
+            attached.is_cut().await;
         }
     }
 }

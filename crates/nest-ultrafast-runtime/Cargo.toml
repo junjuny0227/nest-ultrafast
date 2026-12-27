@@ -50,7 +50,7 @@ serde_json.workspace = true
 # application that does not use Prisma, so its cargo build never compiles
 # prisma-engines (`nest-ultrafast-cli`'s `build.rs`).
 [features]
-default = ["prisma", "file-type", "schedule"]
+default = ["prisma", "file-type", "schedule", "socketio"]
 prisma = [
     "dep:query-compiler",
     "dep:psl",
@@ -71,4 +71,8 @@ file-type = ["dep:miniz_oxide"]
 # default and always in the prebuilt engine; meant to be turned on for native builds only
 # when the application schedules jobs (`runtime_features`).
 schedule = ["dep:jiff", "dep:jiff-tzdb"]
+# Socket.IO (`socketio`): engine.io and socket.io, with the browser's client a server gives
+# out (0.3 MB, compressed). On by default and always in the prebuilt engine; meant to be
+# turned on for native builds only when a gateway runs on it (`runtime_features`).
+socketio = ["dep:miniz_oxide"]
 
