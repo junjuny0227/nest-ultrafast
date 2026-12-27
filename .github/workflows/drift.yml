@@ -4,7 +4,7 @@
 # ranges from the frontend's registries, installs the NEWEST version inside each one with
 # no lockfile, prints the installed versions against the tested floors (also in the job
 # summary), and runs `nest-ultrafast check` on every difftest app, the difftest in engine
-# and native mode (run, wiring, shutdown, observe, wire) and the runtime's tests that compare its
+# and native mode (run, wiring, shutdown, observe, wire, ws) and the runtime's tests that compare its
 # ports of npm code with the installed packages. Nothing here is pinned to a version, so it
 # runs daily: a release inside a range that answers differently turns it red with no push.
 #
@@ -105,7 +105,8 @@ jobs:
       # @nestjs/core's range, where they would float to the newest 12.x. So is express:
       # drift.mjs turns its range into an npm override, which would install 5.3.0 under
       # platform-express 12.0.1, a pair npm itself never installs (it pins express 5.2.1
-      # until 12.1.3).
+      # until 12.1.3). Gateways are refused before @nestjs/websockets 12.5.0 (FIXED_IN),
+      # with the packages of one release.
       - name: install the floor versions, check, difftest in both modes
         run: >-
           node scripts/ci/drift.mjs --in-place --mode both
@@ -113,3 +114,4 @@ jobs:
           --pin @nestjs/platform-express@12.0.1 --pin express@5.2.1
           --pin @nestjs/swagger@12.1.2 --pin @nestjs/schedule@12.0.0
           --pin @nestjs/throttler@6.6.0
+          --pin @nestjs/websockets@12.0.0 --pin @nestjs/platform-ws@12.0.0

@@ -1536,6 +1536,29 @@ Node answers and builds nothing else. Last, per application, the binary gets fou
 `01c6a6b`): `wire-express` 556, `wire-mounted` 226, `wire-fastify` 447; 16 of them are pinned
 [known differences](diagnostics.md#known-differences).
 
+## WebSockets: `difftest/ws.mjs`
+
+`ws.mjs` drives gateways (M24) over raw TCP. It sends the bytes of `difftest/ws-rows.mjs`
+to real Nest and to the binary, and compares, step by step, every byte each client gets,
+when its connection ends, and what the application prints. Several messages go in one
+packet on purpose: the order of the replies then shows how many microtasks each handler
+takes. The startup lines are one more row per app. The apps:
+
+- `sample-16-gateways-ws`: Nest's official sample, unchanged;
+- `ws-paths`: gateways on the application's port, on their own ports and under paths;
+- `ws-pipeline`: every kind of reply, error, guard, pipe, interceptor and filter, and the
+  queue of 1,000 messages;
+- `ws-logger`: the application's own logger;
+- `ws-shutdown`: clients while the application starts and after a real `SIGTERM`;
+- `ws-forms`: forms of ordinary applications: clients typed `any`, properties set on
+  them, a base class, `useClass`, options of the adapter, `exceptionFactory`.
+
+`node difftest/ws.mjs [--native] [app...] [--only=text] [--show]`. `--oracle-only` runs
+real Nest against itself, and `--controls` breaks real Nest in one way at a time and
+requires exactly the named rows to turn red. Two rows run only from Node.js 26 on, and in
+rows with requests in front of an upgrade the answers to those requests are not compared
+([known differences](diagnostics.md#known-differences)).
+
 ## Scheduled jobs: `difftest/schedule.mjs`
 
 Jobs of `@nestjs/schedule` write lines on their own clock, and the official sample
@@ -1660,12 +1683,14 @@ tests, in the job that caches each difftest app's generated cargo project:
     M17, [above](#scheduled-jobs-difftestschedulemjs)).
 15. `node difftest/wire.mjs --native`: the bytes of connections (since M23,
     [above](#raw-connections-difftestwiremjs)).
+16. `node difftest/ws.mjs --native`: WebSocket gateways (since M24,
+    [above](#websockets-difftestwsmjs)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an
 application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`,
 `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`,
-`node difftest/logs.mjs`, `node difftest/schedule.mjs` and `node difftest/wire.mjs` with no flag. Every app with
+`node difftest/logs.mjs`, `node difftest/schedule.mjs`, `node difftest/wire.mjs` and `node difftest/ws.mjs` with no flag. Every app with
 a cases file runs, so a new app is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
 is, its payload trailer and what it does when started alone.
 
@@ -1777,7 +1802,7 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    than tested` or `OUT OF RANGE`; Express's own dependencies are listed for reference.
 3. `nest-ultrafast check` on every difftest app (any refusal or `NU0010` fails it), then
    per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs`, since
-   M16 `startup.mjs` and `logs.mjs`, since M17 `schedule.mjs` and since M23 `wire.mjs`, then
+   M16 `startup.mjs` and `logs.mjs`, since M17 `schedule.mjs`, since M23 `wire.mjs` and since M24 `ws.mjs`, then
    `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config --test
    jwt --test file_type --test file_type_inflate --test cron` (since M11 also the
    jsonwebtoken and ms ports, since M16b the file-type port and its inflater against the

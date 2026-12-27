@@ -1254,6 +1254,47 @@ sends it) or a framing chosen per Node release: the transcripts under Node 26.15
 the binary runs without Node and so cannot follow the one a user compares with, and a
 client that parses events cannot tell where a chunk ends.
 
+### WebSocket gateways (M24)
+
+Gateways run on `WsAdapter`. Three layers, each of which knows only the one below:
+
+- `ws/` is the transport: a port of what `ws` and the adapter do with a connection
+  (handshake, frames, limits, closing). It knows nothing of Nest and calls a
+  `ws::Gateway` with the realm held.
+- `gateway.rs` is `@nestjs/websockets` and the message half of the adapter: registration,
+  the guards, pipes, interceptors, filters, and what a handler returns.
+- `frontend/lib/gateways.mjs` reads the decorators and knows the objects of `ws`. The class
+  reader treats a gateway as the provider it is; the compiler asks this module about calls
+  and properties. The LIR has `Program.gateways` beside `routes`, and parameters and
+  enhancers use the routes' code in both backends.
+
+*The gate recognises the upgrade.* `wire.rs`, which reads request heads in front of
+hyper, takes an upgrade request out before hyper sees it. Leaving that to the hyper service was tried:
+hyper gives the socket back, but a frame that came in the packet of the head was already
+taken for the next request. Node also upgrades request lines that hyper refuses. The check
+runs only where gateways listen, so an application without one pays nothing else.
+
+*The order of replies is not written down.* A client may send several messages in one
+packet. All handlers start before any promise goes on, so the number of microtasks a
+message takes decides which reply leaves first. `gateway.rs` therefore repeats Nest's
+promise chain: each `async` function is one `js::async_fn`, each `await` one
+`js::await_value`. A table of measured turns was rejected, because every `await` in a
+guard, a pipe or the handler shifts them.
+
+*Releases.* That chain changed in 12.6.0, 12.7.0 and 12.7.2. `gatewayReleasesOf()` in
+`versions.mjs` turns the installed `@nestjs/core`, `websockets`, `platform-ws` and `ws`
+into named booleans, and `gateway::Releases` and `ws::Releases` switch on them. The
+runtime never reads a version. Below 12.5.0 (`FIXED_IN.gateways`) a gateway is refused.
+
+*Turns.* One read of a socket is one turn: every complete frame is decoded and dispatched
+under one hold of the realm, then the microtasks run. `js::next_tick` runs behind them,
+for a paused client that reads on.
+
+Rejected: **a WebSocket crate** for the framing: clients see `ws`'s own choices (which
+frames get which close code, when a ping is answered, what a limit counts), and a crate
+makes its own; **the adapter's options read at build time**: ports and paths come from the
+environment in real applications, so they are functions that run at startup.
+
 ## The language subset (M10)
 
 M10 widened what a method body, a parameter, a class and a module may hold, from what the 7

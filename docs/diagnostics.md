@@ -564,7 +564,7 @@ models own properties only.
 
 Other messages:
 
-- M3b: ``` `context.getType()` is not supported yet ``` (any other `ExecutionContext` or
+- M3b: ``` `context.getArgs()` is not supported yet ``` (any other `ExecutionContext` or
   `CallHandler` method), ``` `context` can only be used for ... here ```,
   ``only the RxJS operators `map(callback)` and `tap(callback)` are supported yet``,
   ``` `map()` takes one arrow function here ```,
@@ -986,6 +986,70 @@ interceptor is not supported yet``) are refused, and that `take()` stays refused
 `intercept()`. Negative control: with `collect.mjs` and `handler.mjs` of `bbd3bc7`
 (before the `@Sse()` work) three of the four fail; the fourth guards a refusal that
 predates M20.
+
+### WebSocket gateways (M24)
+
+A class with `@WebSocketGateway()` in `providers` (with or without `@Injectable()`) runs
+on `app.useWebSocketAdapter(new WsAdapter(app))` of `@nestjs/platform-ws`, in an
+application on Express. How it runs: [architecture.md](architecture.md#websocket-gateways-m24).
+Supported, each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difftestwsmjs):
+
+- `@WebSocketGateway(port?, options?)` with `path`, `host` and `maxPayload`, literal or
+  computed when the application starts (`Number(process.env.WS_PORT)`, a `const` of the
+  file). Without a port, or with 0, a gateway shares the application's port. The options
+  only Socket.IO reads (`cors`, `transports`, ...) are taken and change nothing, as in Node.
+- `new WsAdapter(app, options)` with `maxPayload`, `maxSendBufferSize` and
+  `maxConcurrentMessages`.
+- `@SubscribeMessage(event)` methods with `@MessageBody(key?, ...pipes)`,
+  `@ConnectedSocket()`, decorators of `createParamDecorator()`, or no decorators
+  (`(client, data)`). They may return a value, `{ event, data }`, a promise, or an
+  Observable of `of`, `from(array)`, `interval`, `timer` or `EMPTY` through `map`,
+  `filter`, `take` and `tap`.
+- `@UseGuards`, `@UsePipes`, `@UseInterceptors` and `@UseFilters` on the gateway and its
+  methods, and the global ones, except filters: Nest does not apply those to gateways.
+  Exception filters are classes with `@Catch()`, on their own or extending
+  `BaseWsExceptionFilter`; around HTTP routes `@UseFilters` is still refused.
+- `context.switchToWs()`, `context.getType()`, `throw new WsException(...)`, and
+  `exceptionFactory` of `ValidationPipe` (from `@nestjs/common` 12.2.0).
+- `@WebSocketServer()`, `afterInit()`, `handleConnection(client, request)` and
+  `handleDisconnect(client, reason)`; a gateway injected into services and controllers,
+  and `this.gateway.server.clients` there.
+- Of a client: `send(data)`, `close(code?, reason?)`, `terminate()`, `readyState` and its
+  constants, `bufferedAmount`, `protocol`, `extensions`, `isPaused`, comparison, keys of
+  a `Map` or `Set`, and properties the application sets on it. Of the server: `clients`.
+  Of the request: `url`, `method` and `headers`.
+
+Each other form is a located diagnostic. Another member of these objects is refused by
+its name (NU0004), for a client typed `any` too: it is known by its place in a message
+handler or hook. A gateway without the adapter is refused at the gateway, since Nest then
+runs it on Socket.IO. From `crates/nest-ultrafast-cli/tests/gateways.rs`:
+
+```
+error[NU0001]: a gateway without `app.useWebSocketAdapter(new WsAdapter(app))` runs on Socket.IO (`IoAdapter`, Nest's default), which is not supported yet
+  --> src/app.module.ts:7:1
+error[NU0001]: a gateway in an application on Fastify is not supported yet
+  --> src/app.module.ts:7:1
+error[NU0001]: compressed messages (`perMessageDeflate`) are not supported yet
+  --> src/app.module.ts:7:21
+error[NU0003]: `@Ack()` is not supported: an acknowledgement is part of Socket.IO, and with `WsAdapter` the parameter is `undefined`
+  --> src/app.module.ts:10:5
+error[NU0004]: `on()` of `WebSocket` (ws) is not supported yet
+  --> src/app.module.ts:11:12
+error[NU0006]: `RedisIoAdapter` extends `IoAdapter`, and Socket.IO is not supported yet
+  --> src/main.ts:8:27
+error[NU0006]: `gracefulShutdown` of `WsAdapter` is not supported yet: without it, the clients are closed when the application shuts down
+  --> src/main.ts:8:48
+```
+
+The same file has the rest: an adapter of the application's own, `messageParser`,
+`gracePeriod`, `unclaimedUpgradeTimeout`, `verifyClient`, `handleProtocols`, `namespace`,
+two `@SubscribeMessage()` on one method (NU0001), HTTP decorators in a gateway, printing,
+returning or stringifying a client, `emit()` and `close()` of the server, other RxJS
+operators and sources, and a filter without `@Catch()`.
+
+Gateways need `@nestjs/websockets` and `@nestjs/platform-ws` `>=12.5.0 <13.0.0`, both at
+the version of `@nestjs/core`, and the `ws` that the adapter loads at `>=8.22.1 <9.0.0`
+(NU0010). What Nest answers otherwise in a release of that range follows the installed one.
 
 ### Top-level code of files other than the entry file
 
@@ -2591,6 +2655,10 @@ the probes and the `floor` job install instead:
 | `handlebars` 4.7.10 (W2, M22) | `{{value}}` of an object calls any truthy `toHTML` it has (`TypeError: string.toHTML is not a function` for JSON data's); from 4.7.10 only a function | yes (`views-extension`) | modelled (`toHtmlChecked`); a function is refused at run time at every release |
 | `hbs` 4.4.0 (W3, M22) | a `settings` in the view's data without a views directory is the `TypeError` of using it; from 4.4.0 an error with hbs's own message | in the logged message | modelled (`viewSettingsChecked`), without the error's `code` ([known differences](#known-differences)) |
 | `@nestjs/platform-express` 12.7.0 (C1, M23) | while the application shuts down, responses are as always and connections stay open until the server closes; from 12.7.0 `markShuttingDown()`, which core calls before the first hook in every 12.x, gives every response whose head Express writes from then on `Connection: close`, and its connection ends with it (requests in flight, idle and new connections, HEAD, 204, 304, 404, middleware). Not an event stream, whose own `Connection: keep-alive` stays, nor an answer that was ready while an event stream in front of it still ran, nor Node's own `417` | yes (every application with `enableShutdownHooks()`; `shutdown-answers`) | modelled (`closesOnShutdown`), whichever `@nestjs/core` is installed; compared at 12.6.3, 12.7.0 and 12.7.6 and with core and platform-express mixed. Fastify's adapter does the same from 12.7.0 on, where nothing starts a shutdown: `enableShutdownHooks()` and `app.close()` are refused |
+| `@nestjs/websockets` 12.5.0 (G1, M24) | the adapter below it answers handshakes, limits messages and closes clients in other ways | yes | NU0010 at the gateway (`FIXED_IN.gateways`) |
+| `@nestjs/websockets` and `@nestjs/core` 12.6.0, `@nestjs/websockets` 12.7.2 (G2, M24) | a message takes other numbers of microtasks, so replies to several messages of one packet leave in another order | yes (`ws-pipeline`) | modelled (`plainParameters`, `directInterceptors`, `skipsInterceptors`) |
+| `@nestjs/websockets` 12.7.0 (G3, M24) | the filters of an Observable that fails get the message's data; from 12.7.0 `undefined` | in what a filter reads | modelled (`streamsDropData`) |
+| `@nestjs/platform-ws` 12.7.0 (G4, M24) | a message that waited in the queue is handled although its client has closed meanwhile | yes (`ws-pipeline`) | modelled (`dropsWaiting`) |
 
 The rest of the 12.5.0 to 12.6.2 changes are microtask scheduling inside Nest's
 pipeline or features the subset refuses (versioning, `routeConflictPolicy`,
@@ -4358,3 +4426,16 @@ the source code does not show it:
   `ExceptionsHandler` line shows Node's error (`ENOENT: no such file or directory, open
   '...'` with `errno`, `code`, `syscall` and `path`), the binary's the operating system's
   message (`Error: No such file or directory (os error 2) (reading ...)`).
+
+- **WebSocket gateways: requests in front of an upgrade, a body on it, a `Host` outside
+  ASCII, a silent client at shutdown** (M24).
+  - A client may pipeline requests and an upgrade on one connection. Node gives the socket
+    to `ws` at once, so the 101 (and messages) can come before answers Node still owes, or
+    those answers never come. The binary answers in order. No WebSocket client pipelines.
+  - A body on the upgrade request is taken out, as Node 26 does. Node 22 and 24 hand it to
+    `ws`, which reads it as frames.
+  - A `Host` with characters outside ASCII gets the adapter's 400; Node takes it as a name.
+  - A client that connected to a gateway's own port and never sent a byte is cut off when
+    the application shuts down, as under Node 26. Under Node 22 and 24 the process waits
+    for that client, without a limit.
+

@@ -4,7 +4,7 @@
 // it, so a release that changes an answer shows up the day it is published.
 //
 //   1. The ranges are read from this checkout's registries, never listed here: `NEST_CORE`,
-//      `VALIDATION_PIPE`, `CLASS_SERIALIZER` and `PLATFORM_FASTIFY` of frontend/lib/versions.mjs and every
+//      `VALIDATION_PIPE`, `CLASS_SERIALIZER`, `PLATFORM_FASTIFY` and `PLATFORM_WS` of frontend/lib/versions.mjs and every
 //      package of frontend/lib/packages/index.mjs (`PACKAGES`): each one's `versions` and
 //      the `runtime` dependencies it runs. An exact spec (mime-types, mime-db) is left to
 //      npm's own resolution: today that is the pinned version, and a newer one fails the
@@ -24,7 +24,7 @@
 //      them), also into the GitHub job summary ($GITHUB_STEP_SUMMARY).
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
 //      NU0010 allowed; apps without a package.json of their own included), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
-//      observe.mjs, startup.mjs, logs.mjs, schedule.mjs and wire.mjs, then `cargo test -p
+//      observe.mjs, startup.mjs, logs.mjs, schedule.mjs, wire.mjs and ws.mjs, then `cargo test -p
 //      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
 //      --test file_type_inflate --test fastify --test fastify_static --test cron --test zod --test valibot --test hbs` (the runtime's
 //      ports of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
@@ -59,7 +59,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PACKAGES } from '../../frontend/lib/packages/index.mjs';
-import { CLASS_SERIALIZER, FASTIFY_STATIC, FASTIFY_VIEW, FILE_TYPE_VALIDATOR, FIXED_IN, HANDLEBARS, NEST_CORE, PLATFORM_FASTIFY, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
+import { CLASS_SERIALIZER, FASTIFY_STATIC, FASTIFY_VIEW, FILE_TYPE_VALIDATOR, FIXED_IN, HANDLEBARS, NEST_CORE, PLATFORM_FASTIFY, PLATFORM_WS, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
 import { generatePrisma } from '../../difftest/lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -76,7 +76,7 @@ class Usage extends Error {}
  * no `refusedBefore` of its own (packages/*.mjs carry theirs): under an older release its
  * rows are expected outside their ranges (rule 5 above).
  */
-const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection, FastifyAdapter: FIXED_IN.fastifyAdapter };
+const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection, FastifyAdapter: FIXED_IN.fastifyAdapter, WsAdapter: FIXED_IN.gateways };
 
 /**
  * Registries whose package no application installs itself, by the package that loads it:
@@ -98,6 +98,7 @@ function registries() {
     ['Fastify static files', FASTIFY_STATIC],
     ['Fastify views', FASTIFY_VIEW],
     ["Fastify views' engine", HANDLEBARS],
+    ['WsAdapter', PLATFORM_WS],
     ...PACKAGES.map((pkg) => [pkg.specifier, pkg]),
   ];
 }
@@ -163,10 +164,10 @@ const LEFT_OUT = [
 ];
 
 /**
- * Difftest apps of a feature that is still being built (M24: WebSocket gateways), which the
- * check refuses. `node difftest/ws.mjs --oracle-only` runs them under real Nest.
+ * Difftest apps of a feature that is still being built (M24: gateways on Socket.IO), which
+ * the check refuses.
  */
-const NOT_YET = ['sample-02-gateways', 'sample-16-gateways-ws', 'ws-logger', 'ws-paths', 'ws-pipeline', 'ws-shutdown'];
+const NOT_YET = ['sample-02-gateways'];
 
 /**
  * The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s.
@@ -426,9 +427,9 @@ function needed(work, script) {
 function appsLeft(work, script, refusedApps) {
   const apps = needed(work, script);
   if (!apps.some((app) => refusedApps.has(app))) return [];
-  // run.mjs, startup.mjs, logs.mjs, schedule.mjs and wire.mjs take app names; the others run
+  // run.mjs, startup.mjs, logs.mjs, schedule.mjs, wire.mjs and ws.mjs take app names; the others run
   // fixed apps.
-  if (!['run', 'startup', 'logs', 'schedule', 'wire'].includes(script)) return null;
+  if (!['run', 'startup', 'logs', 'schedule', 'wire', 'ws'].includes(script)) return null;
   const left = apps.filter((app) => !refusedApps.has(app));
   return left.length > 0 ? left : null;
 }
@@ -519,7 +520,7 @@ async function main() {
     const fixes = olderThanFixes(resolved);
     for (const fix of fixes) console.log(`   ${fix.specifier} ${fix.installed} is before ${fix.version}: its refusals are expected`);
     const leftOut = leftOutBelow(resolved);
-    for (const app of NOT_YET) leftOut.set(app, 'WebSocket gateways are not supported yet');
+    for (const app of NOT_YET) leftOut.set(app, 'Socket.IO is not supported yet');
     for (const [app, why] of leftOut) console.log(`   ${app} is left out by name: ${why}`);
     let refused = 0;
     let nu0010 = 0;
@@ -554,7 +555,7 @@ async function main() {
 
     for (const mode of modes) {
       const flag = mode === 'native' ? ['--native'] : [];
-      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule', 'wire']) {
+      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule', 'wire', 'ws']) {
         console.log(`\n== ${mode} mode: difftest/${script}.mjs`);
         const label = `node difftest/${script}.mjs${flag.length ? ' --native' : ''}`;
         const only = appsLeft(work, script, without);
