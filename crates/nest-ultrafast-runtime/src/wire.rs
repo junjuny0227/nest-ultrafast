@@ -776,7 +776,8 @@ impl Wire {
                 }
                 // Node started every request that came. The handlers of those here run
                 // without the connection, but for one that waits for its body or its turn.
-                let started = self.talk.requests.load(Ordering::Relaxed) >= self.gate.requests;
+                let started = self.talk.requests.load(Ordering::Relaxed) >= self.gate.requests
+                    && (parked || !self.talk.waiting.load(Ordering::Relaxed));
                 let reads = self.talk.held_by(Holder::Reader)
                     || self.talk.held_by(Holder::Unread) && self.gate.at == At::Head;
                 return if self.closing || started && !reads {

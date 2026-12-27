@@ -293,7 +293,7 @@ async fn accept_loop(
                             let remote = remote.clone();
                             async move {
                                 talk.asked();
-                                let response = respond(&adapter, request, &talk, remote).await;
+                                let response = respond(&adapter, main, request, &talk, remote).await;
                                 if response.is_err() {
                                     // Whoever refused it: Node's answer, and the end.
                                     talk.refuse(400);
@@ -513,6 +513,7 @@ fn url_host(address: SocketAddr) -> String {
 
 async fn respond(
     adapter: &Adapter,
+    main: bool,
     request: Request<Incoming>,
     talk: &Arc<Talk>,
     remote: String,
@@ -569,12 +570,12 @@ async fn respond(
     }
     if talk.refused_early() {
         // Bytes Node refuses right behind the head: it comes to them before the microtask
-        // in which a route answers, but after what the framework answers at once. Express
-        // then leaves the socket to Node, which sees an answer and adds nothing.
+        // in which a route answers, but after what the framework answers at once. Without
+        // Fastify's own handler Node then sees an answer and adds nothing.
         if routed {
             return Err(Broken);
         }
-        talk.silence(matches!(adapter, Adapter::Express { .. }));
+        talk.silence(!main || matches!(adapter, Adapter::Express { .. }));
     }
     let (mut outgoing, body) = match dispatched {
         Dispatched::Ready(outgoing) => (outgoing, None),

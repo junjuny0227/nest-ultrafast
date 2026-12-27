@@ -1462,7 +1462,13 @@ the difftest's cases and by `difftest/startup.mjs`
   again, for `ConfigService` only. And `app.get(SomeService)` of a class a module of the
   application provides: its synchronous methods are called on the instance Nest's
   `app.get()` returns, the one the controllers get. Either may be called in place
-  (M23): `app.listen(app.get(ConfigService).get('PORT'))`.
+  (M23): `app.listen(app.get(ConfigService).get('PORT'))`. Only methods of such an
+  instance can be called: a field, a getter or a method that is not called
+  (`app.get(S).name`), a destructured one, and the instance as an argument, an element, a
+  `let` or a returned value are refused where they are written
+  (``` `name` of what `app.get(S)` returns is not supported yet ```), the same for
+  `await app.resolve(S)` and `app.select(M).get(S)`. The call can also be a condition, the
+  operand of `typeof` and compared with `===`, by which it is the same instance each time.
 - **Nest's `Logger`** (`@nestjs/common`): `new Logger()` and `new Logger(context)` (a
   literal or a `const`) in the entry file or the bootstrap, their `log`, `error`, `warn`,
   `debug`, `verbose` and `fatal` lines and the static `Logger.*` ones, after
@@ -3383,6 +3389,9 @@ the source code does not show it:
   - Node closes a connection that is idle after an answer (5 seconds on Express, 72 on
     Fastify), and answers 408 to a head that takes longer than 60 seconds; the binary
     waits. On Express a body has Node's 300 seconds in both; Fastify sets no limit;
+  - a pipelined request with `Expect: 100-continue` and no body, behind an answer that is
+    still being sent: Node writes the `100 Continue` after that request's own answer, the
+    binary before it;
   - an answer with `Connection: close` in front of a large body still on its way: Node
     closes at once, and the system may reset the connection before the client has read the
     answer; the binary takes the rest of the body for up to half a second, so the client
@@ -3927,7 +3936,11 @@ the source code does not show it:
   logger's ` +<ms>ms` is there exactly when Nest's is, its number is the binary's own
   timing. With the application's own logger set (M15, `app.useLogger(app.get(AppLogger))`),
   Nest's lines go to its methods instead, as in Nest, and what it prints is the
-  application's own output, compared as written.
+  application's own output, compared as written. One startup line that Nest writes only
+  for some applications is missing in either case: the `WARN [LegacyRouteConverter]
+  Unsupported route path: ...` for an `exclude` path of `app.setGlobalPrefix()` in the old
+  wildcard syntax (`'legacy/*'`, `'legacy/(.*)'`), which the binary converts as Nest does
+  without saying so, also to the application's own logger.
 - **Application middleware past what nest-ultrafast runs** (M15 B4). These answer a 500
   and log `nest-ultrafast does not support ... yet` where Node would go on: a middleware
   that waits for I/O or a timer (`await fetch(...)`, `setTimeout`) before it calls `next()`
