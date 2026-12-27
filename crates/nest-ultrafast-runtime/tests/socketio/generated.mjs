@@ -131,6 +131,9 @@ export default (kit) => {
         side.note(socket.io.engine.transport.name, await socket.timeout(3000).emitWithAck('ack', 1, { a: 'é' }));
         for (const args of [['echo', 1, null, { a: [] }], ['echo', Buffer.from([1, 2, 3])], ['bytes'], ['big', 5000], ['burst', 20], ['ask', 'q'], ['send back', { b: Buffer.from('b') }], ['soon', 's']]) socket.emit(...args);
         side.note(await socket.timeout(3000).emitWithAck('ack', Buffer.from('end')));
+        // The answer to `ask` is there before the other connection is: only the order within
+        // one is the server's.
+        await socket.timeout(3000).emitWithAck('ack', 'settled');
         const chat = io(`${url}/chat`, { ...options, transports: ['websocket'] });
         await once('connect', chat);
         side.note(await chat.timeout(3000).emitWithAck('ack', 'chat'));
