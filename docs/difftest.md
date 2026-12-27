@@ -1196,6 +1196,13 @@ init-hook log over HTTP, sends the signal, and compares the hook lines each prin
 and how the process ended: both are killed by the signal, which Nest re-raises after the
 last hook. **3/3 matched.** Nest's own `[Nest]` logger lines are not compared. The
 order is also a unit test (`di::tests::shutdown_hooks_run_in_nests_order_and_survive_a_throw`).
+Since M23 it also compares what `shutdown-answers`, whose two hooks wait 1.5 seconds each,
+answers from the signal on: 31 raw clients with a request in flight, or one sent during
+either hook on a used, an unused or a new connection, for each kind of answer. Compared are
+their bytes, whether their connection closed while the hooks ran (2 at the lockfile's
+12.6.3, 24 at 12.7.6), which handlers ran, the hook lines and the end of the process.
+**Negative control**: with `closesOnShutdown` fixed to `true`, 7 of 31 clients match at
+12.6.3; fixed to `false`, 7 of 31 at 12.7.6.
 
 `node difftest/wiring.mjs` checks the other half of M2: for each app in
 `crates/nest-ultrafast-cli/tests/fixtures/wiring`, real Nest refuses to start and
@@ -1488,7 +1495,8 @@ is.
 (Nest's default parsers, `rawBody`, a text parser with its own limit, middleware that
 answers before them, multer), `wire-mounted` (`bodyParser: false` and one JSON parser under
 a path) and `wire-fastify`. After every step it waits until the server is quiet and notes
-what arrived. Compared per row: the bytes of every step, when the connection was closed, and
+what arrived: nothing came for 250 ms, and then the server answered a request on another
+connection, so that one the machine gave no time is waited for. Compared per row: the bytes of every step, when the connection was closed, and
 which handlers ran with which body. So the rows tell an answer given from the head from one
 that waits for the body, and see a handler that runs for a body that broke off. Clients
 also close their side right behind a request and reset the connection in each phase of one.

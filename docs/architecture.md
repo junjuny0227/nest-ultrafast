@@ -282,6 +282,10 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   ends hyper's connection. Rejected: hyper's own end-of-stream check, which drops a request
   whose body is being handed over, and its half-close support alone, which does not notice
   a client that left an event stream or a slow handler.
+  From the signal on, `server.rs` gives Express's answers `Connection: close` when the
+  installed adapter does (`closesOnShutdown`). hyper ends there, but Node has already
+  started the requests that came behind such an answer: the client gets its close, and a
+  new hyper connection without a socket runs them (`Connection::runs_on`).
 - `payload.rs`: the one owner of a request's body. An adapter runs until something wants
   the body (a parser, multer) and says up to which limit; `payload.rs` reads that much and
   drops the rest. What nobody asked for is dropped after the answer. Rejected: reading the
@@ -313,9 +317,11 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   methods it calls as `@nestjs/common`'s `Logger` does.
 - `signal.rs`: `app.enableShutdownHooks()`. The signal handler (installed with
   `signal(2)`) only writes the signal's number to a socket pair; the accept loop reads
-  it, stops accepting and runs Nest's `close(signal)`: `onModuleDestroy`,
-  `beforeApplicationShutdown(signal)`, the HTTP server's `close()` (idle connections at
-  once, busy ones after their response), `onApplicationShutdown(signal)`, each through
+  it and runs Nest's `close(signal)`: `onModuleDestroy` and
+  `beforeApplicationShutdown(signal)` on a thread of their own, while it goes on
+  accepting (Node's event loop answers new clients during an async hook too), the HTTP
+  server's `close()` (idle connections at once, busy ones after their response),
+  `onApplicationShutdown(signal)`, each through
   the container in Nest's order (`Plan::shutdown_groups`: modules in reverse of the init
   order, levels descending, `Promise.allSettled` per level). Then it restores the
   default action and re-raises the signal, so the process ends killed by it, as Nest's
@@ -2966,7 +2972,7 @@ every package it names is installed at its fixing release or later, `@nestjs/com
 `@nestjs/platform-express` resolved from `@nestjs/core` and express from the adapter, as
 Nest loads them. It travels as IR `program.bootstrap.releases` (IR 31) and LIR
 `Bootstrap.releases` (LIR 26; left out of the JSON when every switch is `true`, so an
-application on 12.5.0 or later lowers to the same program as before), and the runtime holds
+application on the newest releases lowers to the same program as before), and the runtime holds
 it in `crates/nest-ultrafast-runtime/src/releases.rs`: the engine sets it first thing at
 startup, native `main()` does the same from generated code, and runtime code reads a
 field (`releases::get().uuid_all`); a missing field defaults to `true`. Why this shape:

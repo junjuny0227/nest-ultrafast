@@ -1755,9 +1755,12 @@ Since the M4 quick wins, the bootstrap may also call:
   the real Express application;
 - `app.enableShutdownHooks()` and `app.enableShutdownHooks(['SIGTERM', ...])`, any
   number of times: on one of the signals (Nest's default list when none are given),
-  `onModuleDestroy()` and `beforeApplicationShutdown(signal)` run, then the server
-  stops listening and closes its connections (an idle one at once, a busy one after its
-  response, as Nest's `dispose()` does), then `onApplicationShutdown(signal)`. The hooks
+  `onModuleDestroy()` and `beforeApplicationShutdown(signal)` run while the server goes on
+  answering, then the server stops listening and closes its connections (an idle one at
+  once, a busy one after its response), then `onApplicationShutdown(signal)`. With
+  `@nestjs/platform-express` 12.7.0 or later installed, responses from the signal on have
+  `Connection: close` and end their connection
+  ([Releases before a fix](#releases-before-a-fix), C1). The hooks
   run in Nest's order (modules in reverse of the init order, each module's instances by
   hierarchy level descending, the hooks of a level together, a hook that throws logged
   and skipped), and the process then re-raises the signal, as Nest's
@@ -2587,6 +2590,7 @@ the probes and the `floor` job install instead:
 | `@nestjs/platform-express` 12.5.0 (W1, M22) | `@Render()` gives Express the handler's own object, on which `res.render()` leaves `_locals`; from 12.5.0 a copy | only when the application keeps the object (`views`, `GET /kept/json`) | modelled (`renderCopies`); compared at platform-express 12.0.1, 12.4.2, 12.5.0 and 12.7.6 in both modes. An array as the whole data below 12.5.0 is refused at run time. 12.7.0's own callback needs no switch: the headers that make `res.send()` throw are refused |
 | `handlebars` 4.7.10 (W2, M22) | `{{value}}` of an object calls any truthy `toHTML` it has (`TypeError: string.toHTML is not a function` for JSON data's); from 4.7.10 only a function | yes (`views-extension`) | modelled (`toHtmlChecked`); a function is refused at run time at every release |
 | `hbs` 4.4.0 (W3, M22) | a `settings` in the view's data without a views directory is the `TypeError` of using it; from 4.4.0 an error with hbs's own message | in the logged message | modelled (`viewSettingsChecked`), without the error's `code` ([known differences](#known-differences)) |
+| `@nestjs/platform-express` 12.7.0 (C1, M23) | while the application shuts down, responses are as always and connections stay open until the server closes; from 12.7.0 `markShuttingDown()`, which core calls before the first hook in every 12.x, gives every response whose head Express writes from then on `Connection: close`, and its connection ends with it (requests in flight, idle and new connections, HEAD, 204, 304, 404, middleware). Not an event stream, whose own `Connection: keep-alive` stays, nor an answer that was ready while an event stream in front of it still ran, nor Node's own `417` | yes (every application with `enableShutdownHooks()`; `shutdown-answers`) | modelled (`closesOnShutdown`), whichever `@nestjs/core` is installed; compared at 12.6.3, 12.7.0 and 12.7.6 and with core and platform-express mixed. Fastify's adapter does the same from 12.7.0 on, where nothing starts a shutdown: `enableShutdownHooks()` and `app.close()` are refused |
 
 The rest of the 12.5.0 to 12.6.2 changes are microtask scheduling inside Nest's
 pipeline or features the subset refuses (versioning, `routeConflictPolicy`,
@@ -2598,6 +2602,14 @@ installed release rather than refused: each is one check or one constant
 12.7.2 given as `NEST_ULTRAFAST_MULTER_ORACLE`), and so is `serveFiles()` of 12.7.0: the
 committed lockfile installs 12.6.3, the drift job's newest run 12.7.x and its `floor` job
 12.0.1, so its cases run on both sides of the change every day.
+
+Two other changes to the shutdown between 12.6.3 and 12.7.6 need no switch. `@nestjs/core`
+12.7.0 (in one module) and 12.7.5 (across modules) call the hooks of an instance once that
+is provided under several tokens; before, once per token. Such instances are refused at
+every release (a factory that returns an injected provider: NU0004; an object with methods as
+a value: NU0004 or NU0007), and `useExisting` runs them once at each. `@nestjs/core` 12.7.4 lets
+a connection idle for 1 second instead of 5 once the server closes; the binary keeps none
+([known differences](#known-differences)).
 
 The rest of the 12.0.0 to 12.5.0 changes (M18) cannot be reached by an application of the
 subset, or answer alike, area by area: versioning (`route-path-factory.js` 12.1.3 and
@@ -3389,6 +3401,15 @@ the source code does not show it:
   - Node closes a connection that is idle after an answer (5 seconds on Express, 72 on
     Fastify), and answers 408 to a head that takes longer than 60 seconds; the binary
     waits. On Express a body has Node's 300 seconds in both; Fastify sets no limit;
+  - once the server closes at shutdown, Node keeps a connection that was busy then for
+    `keepAliveTimeout` after its answer (5 seconds, 1 from `@nestjs/core` 12.7.4 on) and
+    answers requests on it; the binary closes it after the answer, or after those that had
+    already come, and so ends sooner. From `@nestjs/platform-express` 12.7.0 on this is
+    left only for event streams, as every other answer closes its connection in both;
+  - while an application of `@nestjs/platform-express` 12.7.0 or later shuts down, a
+    pipelined request whose handler waits (a timer, a database), behind an event stream:
+    Node starts the handler at once, and its answer has `Connection: close` only when it is
+    ready after the stream's end; the binary starts it then, and the answer always has it;
   - a pipelined request with `Expect: 100-continue` and no body, behind an answer that is
     still being sent: Node writes the `100 Continue` after that request's own answer, the
     binary before it;
