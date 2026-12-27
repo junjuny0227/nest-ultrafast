@@ -85,7 +85,8 @@ docker run --rm --init -p 3000:3000 my-app
 
 `hello-world` 이미지는 10.7 MB였고, Node.js도 `node_modules`도 셸도 패키지 매니저도 없습니다. 어디에도 Rust 툴체인이 없고 `nest build` 단계도 없습니다. CLI가 TypeScript 소스를 직접 읽습니다.
 
-- **`docker stop`.** PID 1인 바이너리는 애플리케이션이 `enableShutdownHooks()`를 호출할 때만 `SIGTERM`을 처리하고, 그때는 Nest처럼 훅을 실행합니다. 그렇지 않으면 PID 1인 `node`와 마찬가지로 시그널을 무시하고, Docker는 stop 타임아웃이 지나면 컨테이너를 강제 종료합니다(exit 137). `docker run --init`으로 실행하세요. 테스트에서 `hello-world`는 그때 0.13초 만에 exit 143으로 멈췄습니다.
+- **`docker stop`.** PID 1인 바이너리는 애플리케이션이 `enableShutdownHooks()`를 호출할 때만 `SIGTERM`을 처리하고, 그때는 Nest처럼 훅을 실행합니다. `main`에서는(M23) 훅이 실행되는 동안에도 계속 응답하며, `@nestjs/platform-express` 12.7.0부터는 그 응답에 `Connection: close`가 붙습니다. 그렇지 않으면 PID 1인 `node`와 마찬가지로 시그널을 무시하고, Docker는 stop 타임아웃이 지나면 컨테이너를 강제 종료합니다(exit 137). `docker run --init`으로 실행하세요. 테스트에서 `hello-world`는 그때 0.13초 만에 exit 143으로 멈췄습니다.
+- **Fastify 애플리케이션**(M23, `main`에 있음). `app.listen(port)`는 Fastify처럼 `localhost`에서만 listen하므로 컨테이너 밖에서 닿을 수 없습니다. `app.listen(port, '0.0.0.0')`으로 쓰세요. 거기서는 `enableShutdownHooks()`가 거부되므로 `--init`으로 멈추세요.
 - **lockfile.** npm 11이 npm 레지스트리를 상대로 쓴 `package-lock.json`은 어느 머신에서 썼든 여섯 플랫폼 패키지를 모두 나열하므로, Mac에서 커밋한 lockfile이 이 Linux 빌드에서도 동작합니다. 레지스트리의 0.1.0으로 확인했을 때, macOS에서 npm 11.20.0이 쓴 lockfile로 `node:24-alpine`(linux-arm64-musl)과 `node:24-bookworm-slim`(linux-arm64-gnu)에서 `npm ci`를 하면 각각 맞는 패키지만 설치됐고, 둘 다 cargo 없이 `hello-world`를 빌드해 서비스했습니다.
 - **다른 cpu.** `docker build --platform linux/amd64`(또는 `linux/arm64`)는 build 단계를 에뮬레이션으로 실행하고, npm은 그 cpu의 musl 패키지를 설치합니다.
 - **호스트에서 빌드.** `Dockerfile.target`은 바이너리를 복사해 넣기만 합니다. 호스트에서 `--target linux-x64-musl`(또는 `linux-arm64-musl`)로 빌드한 뒤 `docker build -f Dockerfile.target -t my-app .`을 실행하세요.

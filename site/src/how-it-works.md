@@ -24,7 +24,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 30), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 38), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -34,7 +34,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 25), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 32), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -60,7 +60,7 @@ Each layer owns one kind of knowledge, so when a behavior is wrong there is one 
 
 ## The IR boundary
 
-The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 32; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call, M14 version 23, M15 version 24, M16 versions 25 to 29, M16b version 30, M18 version 31 and M17b version 32; M17 changed none), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
+The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 38; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call, M14 version 23, M15 version 24, M16 versions 25 to 29, M16b version 30, M18 version 31, M17b version 32, M19 version 33, M21 version 34, M22 version 35 and M23, on `main`, versions 36 to 38; M17 and M20 changed none), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.
@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **One lowering, two backends.** Both backends build from the same LIR, so what the lowering cannot express fails either build with the same [`NU0011`](./diagnostics#nu0011), and one never falls back to the other. A difference between the two is a bug in one backend's execution, never two readings of Nest.
 - **Versioned.** The build reads the LIR version from the engine binary and refuses an engine of another version; the engine refuses a program of another version, or a damaged payload, before running anything. Run without a program, the engine says so and exits 1.
-- **What it runs today.** All 84 difftest apps match real Nest in engine mode (5141/5141 cases at `3937c19`, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10, since 0.5.0 the three of M11, since 0.6.0 the five of M12, since 0.7.0 the six Postgres and TypeORM apps of M13, since 0.8.0 the four Prisma apps of M14 since 0.9.0 the six bootstrap apps of M15, since 0.10.0 the eleven apps of M16, the four of M17, M18's `params-uuid`, M17b's three, M20's three, M21's four and M22's four included), and so do the 16 wiring errors, the 4 shutdown scenarios, the 6 checks of `@nestjs/observe`'s log lines, the 108 startup scenarios, the 14 runs of the application's `Logger` lines and the 9 scheduler scenarios; in the corpus, the same 13 of 39 nestjs/nest samples build and the same 7 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
+- **What it runs today.** All 100 difftest apps match real Nest in engine mode (6504/6504 cases at `795de70`, M23, on `main`: the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10, since 0.5.0 the three of M11, since 0.6.0 the five of M12, since 0.7.0 the six Postgres and TypeORM apps of M13, since 0.8.0 the four Prisma apps of M14 since 0.9.0 the six bootstrap apps of M15, since 0.10.0 the eleven apps of M16, the four of M17, M18's `params-uuid`, M17b's three, M20's three, M21's four, M22's four and M23's sixteen included), and so do the 16 wiring errors, the 5 shutdown scenarios (at `01c6a6b`), the 6 checks of `@nestjs/observe`'s log lines, the 116 startup scenarios, the 15 runs of the application's `Logger` lines, the 9 scheduler scenarios and the 1,229 rows over raw connections (at `01c6a6b`); in the corpus, the same 19 of 39 nestjs/nest samples build and the same 7 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 40 that install all stop in the frontend.
 - **What it costs.** An engine build takes about as long as the TypeScript frontend (0.64 to 0.75 s for the three database apps of the [benchmark](./benchmarks) at `374c06a`; 0.51 to 0.57 s for the four apps of the [2026-12-13 run](./benchmarks#history-the-2026-12-13-run-without-a-database)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB before M9, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches; since M14 that includes Prisma's query compiler, and the engine is 12,093,904 bytes at `9bd2716` (4,771,552 in 0.7.0), 12,587,680 at `8b6ce48` (M16), 12,989,408 at `6102550` (M16b, whose file-type port added 66,736 bytes), 13,558,512 at `8edcd0e` (M17, whose scheduler and time zone database added 569,072 bytes to the 12,989,440 of `fa56d18`), and 13,626,096 at `40bf871` (M18, whose older Nest releases added 67,600 bytes to the 13,558,496 of 0.12.0). It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the 2026-12-13 benchmark, the most on the route with the most application code per request.
 
 ::: info Opt-in in M6, the default since M7
@@ -135,11 +135,14 @@ M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; th
 
 ## Runtime: Express, Nest and JavaScript
 
-`crates/nest-ultrafast-runtime` is everything observable on the wire, written to match a NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
+`crates/nest-ultrafast-runtime` is everything observable on the wire, written to match a NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node, and since M23 (on `main`) on `@nestjs/platform-fastify` (Fastify 5). The adapter is fixed when the application is built. The two frameworks share nothing about matching, parsing or replying, so Fastify is a module of its own beside Express's; Nest's pipeline, exceptions, logger and container are the same for both:
 
 | Module | Reproduces |
 | --- | --- |
 | `server.rs` | a hyper HTTP/1.1 server on tokio, dual-stack like Node or on the host `app.listen()` names, header values read as Latin-1, the exit status of a failed start |
+| `wire.rs` | (M23, on `main`) the socket under hyper: it follows a request's head and body framing as Node's parser does, answers what Node refuses with Node's bytes, and ends a connection when Node ends it |
+| `payload.rs` | (M23, on `main`) the request body, read when a parser or multer asks for it and up to that parser's limit; what nobody reads is dropped as it arrives |
+| `fastify/` | (M23, on `main`) Fastify 5: find-my-way's matching, the content type parsers, fast-querystring, `reply.send()`, `listen()`, @fastify/static and @fastify/view with Handlebars |
 | `boot.rs` | (M15, since 0.9.0) the application `NestFactory.create()` returns, as a value, and the methods of `app` run where the bootstrap calls them; at `listen()`, the check that each call fixed at build ran once, in order; since M16 Nest's ExceptionsZone around `create()` and the synchronous methods, whose end of the process is a value the entry point exits with |
 | `cors.rs` | the `cors` middleware (2.8) of `app.enableCors()` and the `cors` option (since 0.3.0) |
 | `settings.rs` | (M15, since 0.9.0) Express's settings: `trust proxy` (proxy-addr, ipaddr.js and forwarded ported), `x-powered-by`, `etag`, `query parser`; the headers application middleware leaves for every later reply |
