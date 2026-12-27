@@ -289,6 +289,7 @@ export const ROWS = {
       { name: 'FIN while /stream streams', stream: true, steps: [STREAM, 'FIN'] },
       { name: 'FIN while /stream streams, a request behind it', stream: true, steps: [STREAM + NEXT, 'FIN'] },
       { name: 'FIN while /slow-any waits', steps: [post('/slow-any', 'a/b', length(5)) + 'hello', 'FIN'] },
+      { name: 'FIN right behind an upload', steps: [{ send: upload('/upload', length(FORM_DATA.length)) + FORM_DATA, then: 'FIN' }] },
     ]),
     RST: resets([
       { name: 'RST while /stream streams', stream: true, steps: [STREAM, 'RST'] },
