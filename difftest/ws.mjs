@@ -358,9 +358,9 @@ async function transcribe(server, row, side) {
     } else if (step.signal) {
       server.child.kill(step.signal);
     } else if (step.exit) {
-      await Promise.race([server.exit, sleep(PATIENCE)]);
+      await Promise.race([server.exit, sleep(step.within ?? PATIENCE)]);
       seen.server = [server.ended ?? 'still runs'];
-      await until(() => [...clients.values()].every((client) => client.over || client.socket.isPaused()), 'the ends of the connections');
+      if (server.ended !== null) await until(() => [...clients.values()].every((client) => client.over || client.socket.isPaused()), 'the ends of the connections');
     } else {
       if (step.from && !clients.has(step.from)) {
         const client = new Client(server, step.on === undefined ? main : step.on);
@@ -377,7 +377,10 @@ async function transcribe(server, row, side) {
       }
       if (step.stop) client.socket.pause();
       if (step.read) client.socket.resume();
-      if (step.leave) client.socket.destroy();
+      if (step.leave) {
+        client.over = true;
+        client.socket.destroy();
+      }
       if (step.hasty) await turn(server, on);
       else await settle(server, clients, step.wait ?? row.wait, on);
     }
@@ -397,8 +400,9 @@ async function transcribe(server, row, side) {
     const rest = client.rest();
     if (rest.length > 0) end[name] = rest;
     client.socket.destroy();
+    // One by one: which of two that leave at once the server sees first is the kernel's choice.
+    if (server.ended === null) await settle(server, new Map(), 0, on);
   }
-  if (server.ended === null) await settle(server, new Map(), 0, on);
   if (server.ended !== null && !row.fresh) end.server = [`the server ended: ${server.ended}`];
   const text = log();
   if (text.length > 0) end.log = text;
@@ -487,7 +491,8 @@ async function compare(entry, rows, other, { report = true, show = false, save, 
     else if (show) console.log(`ok   startup\n${nest.startup.join('\n')}`);
     for (const { name } of rows) {
       const [theirs, own] = [nest.rows.get(name), ours.rows.get(name)];
-      if (JSON.stringify(theirs) !== JSON.stringify(own)) differ.push([name, visible(theirs), visible(own)]);
+      // A row that did not get where it waits for is red, also when neither side did.
+      if ([theirs, own].some((seen) => seen[0].harness) || JSON.stringify(theirs) !== JSON.stringify(own)) differ.push([name, visible(theirs), visible(own)]);
       else if (show) console.log(`ok   ${name}\n${visible(theirs)}`);
     }
     for (const [name, theirs, own] of differ) {

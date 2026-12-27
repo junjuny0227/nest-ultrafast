@@ -17,7 +17,7 @@
 //   { line: 'text' }           until the application printed it (fresh rows)
 //   { listening: true }        until the application listens (fresh rows)
 //   { signal: 'SIGTERM' }      sent to the server (fresh rows)
-//   { exit: true }             until the server has ended (fresh rows)
+//   { exit: true, within }     until the server has ended, or that many ms went by (fresh rows)
 //   { websocket: [...] }       Node's own WebSocket sends these texts and closes
 
 export const FIN = { end: 'FIN' };
@@ -111,7 +111,7 @@ const MESSAGES = [
   ...[
     ['events'], ['text'], ['empty'], ['echo', { a: [1, null], b: '한' }], ['echo', 'x'.repeat(200)], ['echo', 'x'.repeat(70000)], ['echo'], ['object'],
     ['nothing'], ['null'], ['zero'], ['false'], ['later', 3], ['later', null], ['later', { event: 'other', data: 1 }], ['awaited', 'a'], ['later-events'],
-    ['refused', { a: 1 }], ['refused-object'], ['refused-later'], ['failed', 'd'], ['bad-request'], ['events-refused'], ['events-failed'],
+    ['refused', { a: 1 }], ['refused-object'], ['refused-later'], ['failed', 'd'], ['bad-request'], ['events-refused'], ['events-refused', 1], ['events-failed'], ['events-failed', 1],
     ['name', { name: 'a' }], ['name', {}], ['name', 'text'], ['name', ['a']], ['name', null], ['name'], ['plain', 9], ['plain'], ['send'],
     ['close'], ['close-plain'], ['terminate'], ['twice'], ['5'], [5], ['unknown'], ['constructor'], ['handleConnection'],
   ].map(([event, data]) => one(WS, event, data)),
@@ -301,6 +301,22 @@ const SHUTDOWN = [
     name: 'SIGINT with a client that has begun to close and one that does not read',
     fresh: true,
     steps: [{ listening: true }, { from: 'a', send: upgrade('/room?a') }, { from: 'b', send: upgrade('/room?b') }, { from: 'a', send: close(1000) }, { stop: 'b' }, { signal: 'SIGINT' }, { exit: true }],
+  },
+  {
+    name: 'SIGTERM with a connection to the port of the gateway that was answered with 426',
+    fresh: true,
+    steps: [{ listening: true }, { from: 'idle', on: 18083, send: get('/') }, { signal: 'SIGTERM' }, { exit: true, within: 12_000 }, { leave: 'idle' }, { exit: true }],
+  },
+  {
+    name: 'SIGTERM with a connection to the port of the gateway that never said anything',
+    fresh: true,
+    steps: [{ listening: true }, { from: 'silent', on: 18083, send: '' }, { signal: 'SIGTERM' }, { exit: true, within: 12_000 }, { leave: 'silent' }, { exit: true }],
+  },
+  {
+    // Nest 12.6.3 waits for that client, for good; 12.7.6 cuts it.
+    name: 'SIGTERM with half a request on the port of the gateway',
+    fresh: true,
+    steps: [{ listening: true }, { from: 'half', on: 18083, send: 'GET / HTTP/1.1\r\nHo' }, { signal: 'SIGTERM' }, { exit: true, within: 12_000 }, { leave: 'half' }, { exit: true }],
   },
   { name: 'SIGTERM without clients', fresh: true, steps: [{ listening: true }, { signal: 'SIGTERM' }, { exit: true }] },
 ];
