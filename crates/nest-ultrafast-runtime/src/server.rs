@@ -11,6 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -271,10 +272,10 @@ async fn accept_loop(
     };
     let (closing, closed) = watch::channel(false);
     let mut connections = JoinSet::new();
+    let mut door = Door::new();
     let received = loop {
         tokio::select! {
-            accepted = accept(&listeners) => {
-                let (stream, peer, main) = accepted?;
+            (stream, peer, main) = door.accept(&listeners) => {
                 // `req.socket.remoteAddress`: Node writes an IPv4-mapped peer of a
                 // dual-stack socket as `::ffff:a.b.c.d`, as Rust does.
                 let remote = peer.ip().to_string();
@@ -414,17 +415,88 @@ fn unserved(app: &App) -> Option<&'static str> {
     }
 }
 
-/// The next connection of any listener, and whether it is the first listener's.
-async fn accept(listeners: &[TcpListener]) -> io::Result<(TcpStream, SocketAddr, bool)> {
-    std::future::poll_fn(|cx| {
-        for (index, listener) in listeners.iter().enumerate() {
-            if let Poll::Ready(accepted) = listener.poll_accept(cx) {
-                return Poll::Ready(accepted.map(|(stream, peer)| (stream, peer, index == 0)));
+/// Takes the listeners' connections. No failed `accept()` ends the process or keeps it
+/// busy, as in Node (libuv's `uv__server_io()` and `uv__emfile_trick()`).
+struct Door {
+    /// A descriptor to give up when there are no others: with it a waiting connection can
+    /// be taken, and closed. Otherwise it would wait, and the listener would report it, for
+    /// as long as there are none.
+    spare: Option<std::fs::File>,
+    /// How many `accept()`s failed since the last one that did not.
+    failed: u32,
+}
+
+impl Door {
+    /// So many failures in a row are only clients that left again.
+    const FAILURES: u32 = 256;
+    const PAUSE: Duration = Duration::from_millis(10);
+
+    fn new() -> Door {
+        Door {
+            spare: Door::spare(),
+            failed: 0,
+        }
+    }
+
+    fn spare() -> Option<std::fs::File> {
+        std::fs::File::open("/").ok()
+    }
+
+    /// The next connection of any listener, and whether it is the first listener's.
+    ///
+    /// Nothing is lost when this is dropped while it waits.
+    async fn accept(&mut self, listeners: &[TcpListener]) -> (TcpStream, SocketAddr, bool) {
+        loop {
+            let accepted = std::future::poll_fn(|cx| {
+                for (index, listener) in listeners.iter().enumerate() {
+                    if let Poll::Ready(accepted) = listener.poll_accept(cx) {
+                        return Poll::Ready((accepted, index));
+                    }
+                }
+                Poll::Pending
+            });
+            let (error, index) = match accepted.await {
+                (Ok((stream, peer)), index) => {
+                    self.failed = 0;
+                    return (stream, peer, index == 0);
+                }
+                (Err(error), index) => (error, index),
+            };
+            self.failed += 1;
+            // Usually only this connection failed: its client reset it before it was taken
+            // (`ECONNABORTED`; on macOS it has no address then, or takes no options).
+            let turned_away = no_descriptors(&error) && self.turn_away(&listeners[index]).await;
+            // Whatever else fails may fail again at once.
+            if !turned_away && (no_descriptors(&error) || self.failed >= Door::FAILURES) {
+                tokio::time::sleep(Door::PAUSE).await;
             }
         }
-        Poll::Pending
-    })
-    .await
+    }
+
+    /// Closes the connections that wait on `listener`, for want of descriptors to serve
+    /// them; whether none waits any more.
+    async fn turn_away(&mut self, listener: &TcpListener) -> bool {
+        self.spare = None;
+        let none_waits = std::future::poll_fn(|cx| {
+            // Not without end: other connections are served meanwhile.
+            for _ in 0..Door::FAILURES {
+                match listener.poll_accept(cx) {
+                    Poll::Pending => return Poll::Ready(true),
+                    Poll::Ready(Err(error)) if no_descriptors(&error) => break,
+                    Poll::Ready(_) => {}
+                }
+            }
+            Poll::Ready(false)
+        })
+        .await;
+        self.spare = Door::spare();
+        none_waits && self.spare.is_some()
+    }
+}
+
+/// `EMFILE` (the process has no more descriptors) or `ENFILE` (the system).
+fn no_descriptors(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(23 | 24))
 }
 
 /// `NestApplication.getUrl()`'s host and port: `[::1]` for the IPv6 wildcard,

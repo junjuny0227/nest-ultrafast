@@ -260,7 +260,9 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   system's random source (`/dev/urandom`), formatted as Node does.
 - `server.rs`: a hyper HTTP/1.1 server on a multi-threaded tokio runtime. Without a
   host it binds dual-stack IPv6 if possible, like Node, and falls back to IPv4; with one
-  (`app.listen(port, host)`) it resolves and binds that. Header values are read as
+  (`app.listen(port, host)`) it resolves and binds that. A failed `accept()` concerns one
+  connection, never the process; without a free descriptor the waiting connections are
+  taken with a spare one and closed, as libuv does. Header values are read as
   Latin-1, as Node does. After `listen`, it runs the bootstrap's remaining statements;
   if they throw (an ES module's `module.hot`), it prints the error and exits with 1, as
   Node does for the rejected `bootstrap()`, or with the status of the bootstrap's

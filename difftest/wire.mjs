@@ -15,9 +15,12 @@
 //   node difftest/wire.mjs --show           # also print what Node answered per row
 //   node difftest/wire.mjs --only=chunk     # the rows whose name contains the text
 //
-// After each group of rows the binary must have given back every socket. Last, it reads
-// bodies of 64 MiB nobody asked for, and its memory is measured: it may keep a parser's
-// limit, not what a client sends.
+// After each group of rows the binary must have given back every socket. Then clients that
+// are hard on a server: more connections than it has descriptors, connections reset as soon
+// as they are there, uploads reset one after another, and a shutdown after one. Both
+// servers have to live through them and answer. Last, the binary alone reads bodies of
+// 64 MiB nobody asked for, and its memory is measured: it may keep a parser's limit, not
+// what a client sends.
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -167,6 +170,73 @@ async function observe(server, groups, leaks) {
   }));
 }
 
+/** The status of a request on a connection of its own, asked for until there is one. */
+async function answers(server) {
+  const deadline = Date.now() + 10_000;
+  while (server.child.exitCode === null && server.child.signalCode === null && Date.now() < deadline) {
+    const [seen] = await send(server.port, ['GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n']).catch(() => ['']);
+    if (seen.startsWith('HTTP/1.1 ')) return seen.slice(0, 12);
+    await sleep(100);
+  }
+  return `no answer: ${server.child.exitCode ?? server.child.signalCode ?? 'it runs'}`;
+}
+
+/** Connects, sends `text`, and resets the connection. */
+function reset(port, text) {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    socket.on('close', resolve);
+    socket.on('connect', () => {
+      if (!text) socket.resetAndDestroy();
+      else socket.write(text, () => setTimeout(() => socket.resetAndDestroy(), 5));
+    });
+  });
+}
+
+const CUT = 'POST /body HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{"a":';
+
+/** What clients that are hard on it do to a server; `hooks`: it has shutdown hooks. */
+async function hardships(command, args, cwd, hooks) {
+  const seen = {};
+  // A server with few descriptors.
+  let server = await start('bash', ['-c', 'ulimit -n 64 && exec "$0" "$@"', command, ...args], cwd);
+  try {
+    const clients = Array.from({ length: 200 }, () => {
+      const socket = net.connect(server.port, '127.0.0.1');
+      socket.on('error', () => {});
+      return socket;
+    });
+    const cpu = () => spawnSync('ps', ['-o', 'time=', '-p', String(server.child.pid)], { encoding: 'utf8' }).stdout.trim().split(/[:-]/).reduce((sum, part) => sum * 60 + Number(part), 0);
+    await sleep(1000);
+    const used = cpu();
+    await sleep(3000);
+    // `ps` counts whole seconds on Linux.
+    seen['more connections than descriptors, idle meanwhile'] = cpu() - used < 2;
+    for (const socket of clients) socket.destroy();
+    seen['more connections than descriptors, then'] = await answers(server);
+    for (let i = 0; i < 150; i++) await reset(server.port, CUT);
+    seen['150 uploads reset one after another, then'] = await answers(server);
+  } finally {
+    await stop(server);
+  }
+  server = await start(command, args, cwd);
+  try {
+    for (let i = 0; i < 100; i++) await Promise.all(Array.from({ length: 20 }, () => reset(server.port)));
+    seen['2,000 connections reset at once, then'] = await answers(server);
+    if (hooks) {
+      await reset(server.port, CUT);
+      const ended = new Promise((resolve) => server.child.once('exit', (code, signal) => resolve(signal ?? code)));
+      server.child.kill('SIGTERM');
+      seen['SIGTERM after a reset upload'] = await Promise.race([ended, sleep(10_000).then(() => 'still running')]);
+      seen['its last hook ran'] = server.out.includes('SHUTDOWN SIGTERM');
+    }
+  } finally {
+    await stop(server);
+  }
+  return seen;
+}
+
 /** 64 MiB each: a declared body, a chunked one, one to a route that does not exist. */
 async function memory(server) {
   const rss = () => Number(spawnSync('ps', ['-o', 'rss=', '-p', String(server.child.pid)], { encoding: 'utf8' }).stdout) / 1024;
@@ -221,6 +291,7 @@ async function main() {
   for (const app of named.length > 0 ? named : APPS.map(({ app }) => app)) {
     const groups = Object.entries(ROWS[app]).map(([name, rows]) => [name, rows.filter((row) => !only || row.name.includes(only))]).filter(([, rows]) => rows.length > 0);
     const rows = groups.flatMap(([, rows]) => rows);
+    const hooks = app === 'wire-express';
     const appDir = path.join(root, 'difftest', 'apps', app);
     buildOracle(appDir);
     if (!oracleOnly) run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...mode, '--app', appDir], root, 'nest-ultrafast build');
@@ -262,6 +333,14 @@ async function main() {
     console.log(`${app}: ${same}/${rows.length} rows matched (${native ? 'native' : 'engine'}${known > 0 ? `, ${known} of them known differences` : ''})`);
     if (leaks.length > 0) failed += 1;
     console.log(leaks.length > 0 ? `FAIL ${app}: ${leaks.join('; ')}` : `ok   ${app}: every socket closed after each of ${groups.length} groups`);
+    if (!only) {
+      const [theirs, own] = [await hardships(process.execPath, ['dist/main.js'], appDir, hooks), await hardships(path.join(appDir, 'dist', 'app'), [], appDir, hooks)];
+      for (const [what, value] of Object.entries(theirs)) {
+        const same = value === own[what];
+        if (!same) failed += 1;
+        console.log(`${same ? 'ok  ' : 'FAIL'} ${app}: ${what}: ${same ? value : `nest ${value}, nest-ultrafast ${own[what]}`}`);
+      }
+    }
     const grown = Math.round(used.peak - used.before);
     const fine = grown < 32;
     if (!fine) failed += 1;

@@ -1492,7 +1492,10 @@ what arrived. Compared per row: the bytes of every step, when the connection was
 which handlers ran with which body. So the rows tell an answer given from the head from one
 that waits for the body, and see a handler that runs for a body that broke off. Clients
 also close their side right behind a request and reset the connection in each phase of one.
-After each group of rows the binary must have closed every socket.
+After each group of rows the binary must have closed every socket. Then both servers get
+clients that are hard on them, and must still answer: more connections than `ulimit -n 64`
+leaves descriptors for (without using the CPU meanwhile), uploads and connections that are
+reset one after another, and, with shutdown hooks, a `SIGTERM` after a reset upload.
 
 `node difftest/wire.mjs [--native] [app...] [--only=text] [--show]`; `--oracle` prints what
 Node answers and builds nothing else. Last, per application, the binary gets four bodies of
