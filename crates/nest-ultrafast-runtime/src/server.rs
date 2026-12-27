@@ -48,6 +48,8 @@ pub(crate) fn serve(mut app: App, port: u16, host: Option<String>) -> io::Result
         return Ok(Some(status));
     }
     crate::io::runtime().block_on(async move {
+        // Before a port is open, as Nest does: whoever sees one open may send the signal.
+        let signals = shutdown_signals(&app)?;
         let websockets = WebSockets::start(app.websockets.take()).await?;
         let listeners = bind(&app, port, host.as_deref()).await?;
         eprintln!("nest-ultrafast: listening on port {port}");
@@ -95,7 +97,14 @@ pub(crate) fn serve(mut app: App, port: u16, host: Option<String>) -> io::Result
             app.stages,
             app.cors,
         );
-        accept_loop(Arc::new(adapter), listeners, app.shutdown, websockets).await
+        accept_loop(
+            Arc::new(adapter),
+            listeners,
+            app.shutdown,
+            signals,
+            websockets,
+        )
+        .await
     })
 }
 
@@ -127,6 +136,7 @@ static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<Option
 /// `server.listen(port, host)` from `app.listen()` in bootstrap code: binds, then serves
 /// on the runtime while that code goes on. The URL `app.getUrl()` resolves to.
 pub(crate) fn start(mut app: App, port: u16, host: Option<String>) -> io::Result<String> {
+    let signals = crate::io::block_on(async { shutdown_signals(&app) })?;
     let websockets = crate::io::block_on(WebSockets::start(app.websockets.take()))?;
     let listeners = crate::io::block_on(bind(&app, port, host.as_deref()))?;
     eprintln!("nest-ultrafast: listening on port {port}");
@@ -139,7 +149,13 @@ pub(crate) fn start(mut app: App, port: u16, host: Option<String>) -> io::Result
         app.stages,
         app.cors,
     );
-    let serves = accept_loop(Arc::new(adapter), listeners, app.shutdown, websockets);
+    let serves = accept_loop(
+        Arc::new(adapter),
+        listeners,
+        app.shutdown,
+        signals,
+        websockets,
+    );
     let task = crate::io::runtime().spawn(serves);
     *SERVED
         .lock()
@@ -295,12 +311,9 @@ async fn accept_loop(
     adapter: Arc<Adapter>,
     listeners: Vec<TcpListener>,
     mut shutdown: Option<Shutdown>,
+    mut signals: Option<signal::Listener>,
     websockets: WebSockets,
 ) -> io::Result<Option<u8>> {
-    let mut signals = match &shutdown {
-        Some(shutdown) => Some(signal::listen(&shutdown.signals)?),
-        None => None,
-    };
     let (closing, closed) = watch::channel(false);
     let mut connections = JoinSet::new();
     let mut door = Door::new();
@@ -519,6 +532,14 @@ async fn serve_port(own: ws::Listening, closed: watch::Receiver<bool>) {
         connections.abort_all();
     }
     while connections.join_next().await.is_some() {}
+}
+
+/// Listens to the signals of `enableShutdownHooks()`. They wait until [`accept_loop`] runs.
+fn shutdown_signals(app: &App) -> io::Result<Option<signal::Listener>> {
+    let shutdown = app.shutdown.as_ref();
+    shutdown
+        .map(|shutdown| signal::listen(&shutdown.signals))
+        .transpose()
 }
 
 /// The next shutdown signal; never, without `enableShutdownHooks()`.
