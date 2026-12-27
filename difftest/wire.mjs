@@ -3,7 +3,8 @@
 // sends slowly, stops in the middle, closes its side or breaks the protocol gets, and
 // when. A row is a list of steps; after each one the script waits until the server is
 // quiet and notes what arrived, so an answer that comes before the rest of a body is told
-// from one that comes after it. Compared per row: the bytes of every step (without
+// from one that comes after it. Quiet is a server that sent nothing for a while and then
+// answered another client: one that had no time to run is waited for. Compared per row: the bytes of every step (without
 // `Date`, `Connection: keep-alive` and `Keep-Alive`, header names without their case, as in
 // run.mjs), when the server
 // closed the connection, and which handlers ran with which body (not
@@ -75,6 +76,17 @@ async function start(command, args, cwd) {
   return server;
 }
 
+/** Once the server has answered a request of its own connection, or is not there. */
+function turn(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.write('GET /nope HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n'));
+    socket.setTimeout(30_000, () => socket.destroy());
+    socket.resume();
+    socket.on('error', () => {});
+    socket.on('close', resolve);
+  });
+}
+
 /** What the server sent after each step; `<closed>` where it ended the connection. */
 function send(port, steps) {
   return new Promise((resolve) => {
@@ -105,7 +117,13 @@ function send(port, steps) {
           else if (then === 'RST') socket.resetAndDestroy();
           else socket.write(Buffer.from(bytes, 'latin1'));
         }
-        while (Date.now() - last < QUIET) await sleep(10);
+        for (let sofar = null; sofar !== now; ) {
+          while (Date.now() - last < QUIET) await sleep(10);
+          sofar = now;
+          // On a busy machine the server may not have got to these bytes yet. It takes
+          // them before those of a later connection.
+          if (!closed) await turn(port);
+        }
         seen.push(now);
       }
       socket.destroy();
