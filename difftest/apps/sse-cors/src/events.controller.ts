@@ -49,7 +49,7 @@ export class EventsController {
 
   @Sse('async')
   async async(): Promise<Observable<MessageEvent>> {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     return of({ data: 'late' });
   }
 
@@ -81,7 +81,7 @@ export class EventsController {
 
   @Sse('error-async')
   async errorAsync(): Promise<Observable<MessageEvent>> {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     throw new Error('late');
   }
 

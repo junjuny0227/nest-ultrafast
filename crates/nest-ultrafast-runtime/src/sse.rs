@@ -114,6 +114,9 @@ struct State {
     flush_queued: bool,
     end_requested: bool,
     subscription: Option<Arc<Subscription>>,
+    /// The 0 ms timer that commits the headers, cleared with the subscription: under load
+    /// its turn comes late, and the timers of ended streams would pile up.
+    timer: Option<u64>,
 }
 
 /// Starts the event stream of a route whose handler settled with `settled`; the reply
@@ -166,9 +169,21 @@ pub(crate) fn start(
             state.subscription = Some(subscription);
         }
     }
-    // `setTimeout(() => commitHeaders(), 0)`
-    let timer = Arc::clone(&sse);
-    crate::js::timers::callback(0.0, false, false, Arc::new(move || timer.commit_timer()));
+    // `setTimeout(() => commitHeaders(), 0)`, which does nothing once the stream ended.
+    let mut state = sse.lock();
+    if !state.settled {
+        let timer = Arc::downgrade(&sse);
+        state.timer = Some(crate::js::timers::callback(
+            0.0,
+            false,
+            false,
+            Arc::new(move || {
+                if let Some(sse) = timer.upgrade() {
+                    sse.commit_timer();
+                }
+            }),
+        ));
+    }
 }
 
 /// The producer's subscriber: Nest's `map` (the message), `concatMapWrites` and
@@ -453,13 +468,16 @@ impl Sse {
 
     /// The 0 ms timer after subscribing: the headers, and the end of a HEAD response.
     fn commit_timer(self: &Arc<Self>) {
-        if self.lock().settled {
-            return;
+        {
+            let mut state = self.lock();
+            state.timer = None;
+            if state.settled {
+                return;
+            }
         }
         self.commit_headers();
         if self.request.method == "HEAD" {
             self.lock().settled = true;
-            self.teardown();
             self.end();
         }
     }
@@ -490,7 +508,6 @@ impl Sse {
                     body: None,
                     head: false,
                 });
-                return;
             }
             return self.end();
         }
@@ -640,14 +657,22 @@ impl Sse {
     }
 
     fn teardown(&self) {
-        let subscription = self.lock().subscription.take();
+        let (subscription, timer) = {
+            let mut state = self.lock();
+            (state.subscription.take(), state.timer.take())
+        };
         if let Some(subscription) = subscription {
             subscription.unsubscribe();
         }
+        if let Some(timer) = timer {
+            crate::js::timers::cancel(timer);
+        }
     }
 
-    /// `stream.end()`: the response ends once what is pending went out.
+    /// `stream.end()`: the response ends once what is pending went out. The producer is
+    /// let go: the subscription holds the stream, and the stream held the subscription.
     fn end(&self) {
+        self.teardown();
         let mut state = self.lock();
         state.end_requested = true;
         if !state.flush_queued {
@@ -783,6 +808,63 @@ mod tests {
         assert_eq!(text(""), "data: \n");
         assert_eq!(text("a\n"), "data: a\ndata: \n");
         assert_eq!(text("\r\r\n"), "data: \ndata: \ndata: \n");
+    }
+
+    /// Nothing holds a stream once it ended, whoever ended it: the request it answers
+    /// goes with it.
+    #[test]
+    fn an_ended_stream_is_dropped() {
+        use crate::js::rx::{Source, source};
+        let failed = || Err(Thrown::builtin(404, "Not Found", &[]));
+        let ends: [(&str, &str, Settled, bool); 5] = [
+            (
+                "completes",
+                "GET",
+                Ok(source(Source::Of(vec![Value::Null]))),
+                false,
+            ),
+            (
+                "completes later",
+                "GET",
+                Ok(source(Source::Timer(5.0))),
+                false,
+            ),
+            (
+                "client gone",
+                "GET",
+                Ok(source(Source::Interval(5.0))),
+                true,
+            ),
+            ("head", "HEAD", Ok(source(Source::Interval(5.0))), false),
+            ("error answer", "GET", failed(), false),
+        ];
+        for (name, method, settled, leaves) in ends {
+            let head = RequestHead {
+                method: method.to_owned(),
+                original_url: "/".to_owned(),
+                headers: Vec::new(),
+                remote_address: None,
+                absolute: None,
+            };
+            let input = Arc::new(Request::new(head.clone(), Vec::new(), Value::Undefined));
+            let held = Arc::downgrade(&input);
+            let (reply, streamed) = oneshot::channel();
+            {
+                let _realm = crate::realm::enter();
+                start(head, input, 200, Vec::new(), None, settled, reply);
+                crate::js::run_microtasks();
+            }
+            let mut body = streamed.blocking_recv().unwrap().body;
+            if leaves {
+                body = None;
+            }
+            while body.as_mut().is_some_and(|b| b.blocking_recv().is_some()) {}
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while held.strong_count() > 0 {
+                assert!(std::time::Instant::now() < deadline, "{name}: still held");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
     }
 
     #[test]
