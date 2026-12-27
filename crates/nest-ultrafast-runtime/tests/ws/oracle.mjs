@@ -89,6 +89,7 @@ function serve(adapter, server, flow) {
       else if (text === '!cut all') server.clients.forEach((other) => other.terminate());
       else if (text.startsWith('!all ')) server.clients.forEach((other) => other.send(text.slice(5)));
       else if (text === '!state') note(`state ${client.readyState} ${client.bufferedAmount}`);
+      else if (text === '!queue') { client.send('한'.repeat(4 * 2 ** 20)); client.send('é'); note(`state ${client.readyState} ${client.bufferedAmount}`); }
       else if (text === '!after close') { client.close(); client.send('한a'); client.send(''); note(`state ${client.readyState} ${client.bufferedAmount}`); }
     });
   });
@@ -374,6 +375,7 @@ row('a handler closes, a close frame behind it', (up) => [up, all(text('!close 4
 row('a handler closes twice', (up) => [up, all(text('!close 4000'), text('!close 4001'))]);
 row('a handler terminates, frames behind it', (up) => [up, all(text('!cut'), text('=a'), frame(9), close(3001, 'x'))]);
 row('sending to a closing client', (up) => [up, text('!after close'), close(1000)]);
+row('what waits for a client counts as UTF-16', (up) => [up, pause, text('!queue'), text('!state'), RST], { quiet: 150 });
 row('close() without a code, no answer', (up) => [up, text('!close'), FIN]);
 row('the client never answers a close frame', (up) => [up, text('!close 4000')], { url: '/quick/er', quiet: 450 });
 row('the client keeps its side open after its close frame', (up) => [up, close(1000)], { url: '/quick/er', quiet: 450 });

@@ -118,6 +118,11 @@ impl App1 {
             b"!cut" => client.terminate(),
             b"!cut all" => client.server().clients().iter().for_each(Client::terminate),
             b"!state" => state(client),
+            b"!queue" => {
+                send_text(client, "한".repeat(4 * 1024 * 1024).as_bytes());
+                send_text(client, "é".as_bytes());
+                state(client);
+            }
             b"!after close" => {
                 client.close(None, b"").unwrap();
                 send_text(client, "한a".as_bytes());
