@@ -82,14 +82,20 @@ function send(port, steps) {
     const seen = [];
     let now = '';
     let closed = false;
+    let connected = false;
     let last = Date.now();
     socket.on('data', (chunk) => { now += chunk.toString('latin1'); last = Date.now(); });
-    const close = () => { if (!closed) { closed = true; now += '<closed>'; last = Date.now(); } };
+    const close = () => {
+      if (!closed) { closed = true; now += '<closed>'; last = Date.now(); }
+      // Never connected: nobody goes through the steps.
+      if (!connected) resolve(steps.map(() => now));
+    };
     socket.on('end', close);
     // A reset is how a close with unread bytes looks; which of the two is the kernel's choice.
     socket.on('error', close);
     socket.on('close', close);
     socket.once('connect', async () => {
+      connected = true;
       for (const step of steps) {
         now = '';
         last = Date.now();
