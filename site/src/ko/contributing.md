@@ -31,6 +31,8 @@ crates/nest-ultrafast-runtime/    in the engine and linked by --native apps: JS 
                                   DI container, routing, body parsing, pipes, ValidationPipe,
                                   guards, interceptors, exceptions, serializer,
                                   Express res.send and middleware, CORS, Nest's Logger,
+                                  fastify/ (Nest on Fastify), wire.rs and payload.rs (a
+                                  connection's bytes and a request's body, as Node reads them),
                                   packages/ (one module per supported package), hyper
                                   server, shutdown signals
 frontend/                         TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
@@ -42,6 +44,7 @@ difftest/observe.mjs              @nestjs/observe's log lines against Nest
 difftest/startup.mjs              what main.ts does at startup against Nest (stdout, Logger lines, exit status)
 difftest/logs.mjs                 the application's Logger lines at startup and per request against Nest
 difftest/schedule.mjs             the lines @nestjs/schedule's jobs write, both programs started at one instant
+difftest/wire.mjs                 the bytes of raw connections against Nest (its rows are in wire-rows.mjs)
 difftest/cases/<app>.json         requests per app (<app>.env.json: the process's variables)
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
@@ -70,9 +73,9 @@ site/                             this documentation site (VitePress)
 | [`crates/nest-ultrafast-translate`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-translate/src/lib.rs) | IR 타입(`ir.rs`), Nest의 의미(`nest.rs`), DI 와이어링 검사(`wiring.rs`), 두 백엔드를 위한 LIR로의 lowering(`lower.rs`), LIR에서 출력하는 네이티브 백엔드의 Rust(`codegen.rs`, 본문은 `codegen/body.rs`), `packages/` |
 | [`crates/nest-ultrafast-lir`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-lir/src/lib.rs) | 두 백엔드가 공유하는 lowering된 프로그램(LIR): 타입, 버전 검사를 갖춘 JSON 코덱, `verify`, 그리고 그것을 엔진에 붙이는 페이로드 형식(`payload.rs`, Mach-O 서명 처리 포함) |
 | [`crates/nest-ultrafast-engine`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-engine/src/lib.rs) | 기본 빌드의 미리 빌드한 엔진: 런타임과 바이트코드 VM(`vm.rs`), LIR로 앱을 조립하는 부분(`app.rs`), 지원하는 패키지의 엔진 쪽(`packages/`) |
-| [`crates/nest-ultrafast-runtime`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-runtime/src/lib.rs) | 엔진이 담고 `--native` 앱이 링크하는 것: `js/`(값, promise, 타이머, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs`(`app.enableCors()`의 `cors` 미들웨어), `server.rs`(hyper), `io.rs`(하나뿐인 tokio 런타임, 데이터베이스 I/O), `pg/`(node-pg처럼 동작하는 Postgres 클라이언트), `signal.rs`, `env.rs`(`process.env`), `log.rs`(Nest의 `Logger`와 그 레벨, M15부터 애플리케이션 자체의 로거도), `boot.rs`(M15: 애플리케이션 값, 연산으로서의 `NestFactory.create()`와 `app.*`), `settings.rs`(M15: Express의 설정, proxy-addr을 쓰는 `trust proxy`), `packages/`(M15부터 cookie-parser도) |
-| [`frontend/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/frontend/index.mjs) | TypeScript 프론트엔드(Node, typescript 6.0.3): `project.mjs`(`nest build`처럼 로드하고, TypeScript 5 앱의 tsconfig는 TypeScript 5의 규칙으로 읽음), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
-| [`difftest/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/difftest.md) | `run.mjs`(차등 테스트, 기본은 엔진 모드, cargo 빌드는 `--native`), `lib.mjs`(코퍼스와 공유), `wiring.mjs`, `shutdown.mjs`, `observe.mjs`(`@nestjs/observe`의 로그 줄), `startup.mjs`(시작할 때 `main.ts`가 하는 일), `logs.mjs`(애플리케이션의 `Logger` 줄), `schedule.mjs`(예약 작업이 쓰는 줄, M17부터), `apps/<app>/`(코드를 바꾸지 않은 Nest 앱 91개, 케이스가 있는 것 84개, M22부터; M17에서는 73개와 69개, M16에서는 66개와 65개), `cases/<app>.json`과 `cases/<app>.env.json`(앱의 프로세스 변수) |
+| [`crates/nest-ultrafast-runtime`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-runtime/src/lib.rs) | 엔진이 담고 `--native` 앱이 링크하는 것: `js/`(값, promise, 타이머, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs`(`app.enableCors()`의 `cors` 미들웨어), `server.rs`(hyper), `io.rs`(하나뿐인 tokio 런타임, 데이터베이스 I/O), `pg/`(node-pg처럼 동작하는 Postgres 클라이언트), `signal.rs`, `env.rs`(`process.env`), `log.rs`(Nest의 `Logger`와 그 레벨, M15부터 애플리케이션 자체의 로거도), `boot.rs`(M15: 애플리케이션 값, 연산으로서의 `NestFactory.create()`와 `app.*`), `settings.rs`(M15: Express의 설정, proxy-addr을 쓰는 `trust proxy`), `packages/`(M15부터 cookie-parser도). M23부터(`main`에 있음) `fastify/`(Express의 것과 나란히 있는 Fastify의 라우팅, 바디 파서, 쿼리, 응답, listen, 정적 파일, 뷰), `wire.rs`(소켓과 hyper 사이: 헤드와 본문 프레이밍을 Node의 파서처럼 검사하고, Node가 거부하는 것에 응답하고, 연결을 끝냄), `payload.rs`(요청 본문을 읽는 유일한 곳: 파서나 multer가 요구할 때 읽고 그 제한까지만 보관) |
+| [`frontend/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/frontend/index.mjs) | TypeScript 프론트엔드(Node, typescript 6.0.3): `project.mjs`(`nest build`처럼 로드하고, TypeScript 5 앱의 tsconfig는 TypeScript 5의 규칙으로 읽음), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `fastify.mjs`(M23: 어떤 애플리케이션이 Fastify에서 실행되는지, 거기서 무엇을 거부하는지), `diagnostics.mjs`, `packages/` |
+| [`difftest/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/difftest.md) | `run.mjs`(차등 테스트, 기본은 엔진 모드, cargo 빌드는 `--native`), `lib.mjs`(코퍼스와 공유), `wiring.mjs`, `shutdown.mjs`, `observe.mjs`(`@nestjs/observe`의 로그 줄), `startup.mjs`(시작할 때 `main.ts`가 하는 일), `logs.mjs`(애플리케이션의 `Logger` 줄), `schedule.mjs`(예약 작업이 쓰는 줄, M17부터), `wire.mjs`(원시 연결의 바이트, 행은 `wire-rows.mjs`에, M23부터), `apps/<app>/`(코드를 바꾸지 않은 Nest 앱 111개, 케이스가 있는 것 100개, M23부터, `main`에 있음; M22에서는 91개와 84개, M17에서는 73개와 69개, M16에서는 66개와 65개), `cases/<app>.json`과 `cases/<app>.env.json`(앱의 프로세스 변수) |
 | [`corpus/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md) | nestjs/nest 샘플 39개: `apps.toml`, `run.mjs`(`--mode engine`, `native`, `both`), `cases/`, 생성되는 `results.json` |
 | [`corpus/real/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md) | 실제 앱 코퍼스: `apps.toml`에 커밋으로 고정한 GitHub 앱 42개(M15부터 저장소 밖의 캐시로 가져옴: `~/.cache/nest-ultrafast/corpus-real`, 또는 `NEST_ULTRAFAST_REAL_CACHE`, `XDG_CACHE_HOME`, `run.mjs --cache <dir>`; 전에는 `corpus/.cache/real`), `run.mjs`(가져오기, Nest 11 버전 올리기, 설치, `check --json`, 검사가 `NU0000`에서 멈추는 곳에서는 앱 자체의 `tsc`), `attribute.mjs`, `analyze.mjs`(순위를 매긴 블로커), `test.mjs`, 생성되는 `results.json` |
 | [`bench/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md) | Node, 네이티브, 엔진 빌드의 벤치마크: `run.mjs`, `config.json`, `results/` |
@@ -94,7 +97,7 @@ CI는 `main`에 대한 모든 push와 모든 pull request에서 이 명령을 �
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs: all 70 apps against real Nest, engine mode (builds the release engine first)
+npm run difftest                                            # = node difftest/run.mjs: all 100 apps with cases against real Nest, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
@@ -102,13 +105,15 @@ node difftest/observe.mjs                                   # @nestjs/observe's 
 node difftest/startup.mjs                                   # main.ts at startup: stdout, Logger lines, exit status, hosts
 node difftest/logs.mjs                                      # the application's Logger lines against Nest's
 node difftest/schedule.mjs                                  # the lines scheduled jobs write against Nest's (M17)
-node difftest/run.mjs --native                              # the same seven with build --native
+node difftest/wire.mjs                                      # raw connections against Nest's: heads, bodies, closing (M23)
+node difftest/run.mjs --native                              # the same eight with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
 node difftest/observe.mjs --native
 node difftest/startup.mjs --native
 node difftest/logs.mjs --native
 node difftest/schedule.mjs --native
+node difftest/wire.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
 node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions in a scratch copy, both modes (the drift workflow; network, ~4.5 min on an M5)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
