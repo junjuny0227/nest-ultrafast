@@ -387,7 +387,7 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
     }
     with(|state| {
         state.container = Some(container);
-        state.providers = providers;
+        state.providers = shared(providers);
         state.cors_option = cors;
         Ok(())
     })?;
@@ -462,6 +462,31 @@ pub fn close() -> Result<Value, Thrown> {
 /// `createApplicationContext()` initialized: Nest returns the context again.
 pub fn init(receiver: Value) -> Result<Value, Thrown> {
     Ok(Value::Promise(js::promise::Promise::settled(Ok(receiver))))
+}
+
+/// One object per instance, whichever tokens and calls get it: `===` compares objects.
+fn shared(providers: Vec<Provided>) -> Vec<Provided> {
+    let mut made: Vec<(crate::di::Instance, Value)> = Vec::new();
+    providers
+        .into_iter()
+        .map(|provided| {
+            let Provided::Instance(Injected::Object { instance, dispatch }) = provided else {
+                return provided;
+            };
+            if let Some((_, value)) = made
+                .iter()
+                .find(|(of, _)| std::sync::Arc::ptr_eq(of, &instance))
+            {
+                return Provided::Instance(Injected::Value(value.clone()));
+            }
+            let value = Value::from_object(Object::injected(Injected::Object {
+                instance: std::sync::Arc::clone(&instance),
+                dispatch,
+            }));
+            made.push((instance, value.clone()));
+            Provided::Instance(Injected::Value(value))
+        })
+        .collect()
 }
 
 /// `app.get(token)`: the provider the build resolved the token to.

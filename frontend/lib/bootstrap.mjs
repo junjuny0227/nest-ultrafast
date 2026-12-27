@@ -2622,6 +2622,43 @@ function bootRegistry(project, bag, state) {
     const method = node.expression.name.text;
     return (method === 'get' || (method === 'resolve' && awaited)) && isNestApplication(checker, receiver) ? node : null;
   };
+  /**
+   * Where the code may use what `app.get(X)` or `app.resolve(X)` returns, an instance the
+   * container made: the binary calls its methods and knows which one it is, but does not
+   * reach its fields, and what gets hold of it elsewhere (an argument, an array, a `let`)
+   * would read them as `undefined`.
+   */
+  const checkInstanceUse = (call) => {
+    let use = call;
+    let shown = firstLine(call);
+    for (;;) {
+      const parent = use.parent;
+      if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isNonNullExpression(parent) || ts.isSatisfiesExpression(parent) || ts.isTypeAssertionExpression(parent)) use = parent;
+      else if (ts.isAwaitExpression(parent)) {
+        use = parent;
+        shown = `(await ${shown})`;
+      } else break;
+    }
+    const parent = use.parent;
+    const only = `of an instance the container made, only methods can be called (\`${shown}.method()\`)`;
+    if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === use) {
+      let callee = parent;
+      while (ts.isParenthesizedExpression(callee.parent) || ts.isNonNullExpression(callee.parent)) callee = callee.parent;
+      if (ts.isCallExpression(callee.parent) && callee.parent.expression === callee) return;
+      const name = ts.isPropertyAccessExpression(parent) ? parent.name : unwrap(parent.argumentExpression);
+      throw refuse(parent, `\`${ts.isStringLiteralLike(name) ? name.text : name.getText()}\` of what \`${shown}\` returns is not supported yet: ${only}`);
+    }
+    if (ts.isVariableDeclaration(parent)) {
+      if (!ts.isIdentifier(parent.name)) throw refuse(parent.name, `taking apart what \`${shown}\` returns is not supported yet: ${only}`);
+      if (parent.parent.flags & ts.NodeFlags.Const) return;
+    }
+    if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent) || ts.isTypeOfExpression(parent)) return;
+    if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return;
+    if ((ts.isIfStatement(parent) && parent.expression === use) || (ts.isConditionalExpression(parent) && parent.condition === use)) return;
+    if (ts.isBinaryExpression(parent) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(parent.operatorToken.kind)) return;
+    if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === 'useLogger' && isNestApplication(checker, unwrap(parent.expression.expression))) return;
+    throw refuse(use, `what \`${shown}\` returns is not supported here: ${only}, also through a \`const\`; the call itself can also be the logger of \`app.useLogger()\`, a condition or compared with \`===\``);
+  };
   /** The application's own logger in `app.useLogger(x)`: the IR of `x`, after checking its class. */
   const appLogger = (compiler, arg, help) => {
     const value = unwrap(arg);
@@ -2885,13 +2922,13 @@ function bootRegistry(project, bag, state) {
           if (originFunction) throw refuse(originFunction, 'an `origin` function of the CORS options is not supported yet: the `cors` middleware calls it per request with a callback', CORS_HELP);
           return boot({ kind: 'enableCors', options: args.length === 1 }, args.length === 1 ? [compiler.expression(args[0])] : []);
         }
-        case 'get': {
-          const { index } = appGet(node);
-          return boot({ kind: 'get', provider: index }, []);
-        }
+        case 'get':
         case 'resolve': {
-          const { index } = appGet(node);
-          return boot({ kind: 'resolve', provider: index }, []);
+          const { index, value } = appGet(node);
+          // The application first: what is wrong with it is said before.
+          const call = boot({ kind: method, provider: index }, []);
+          if (!value) checkInstanceUse(node);
+          return call;
         }
         case 'listen': {
           let parent = node.parent;

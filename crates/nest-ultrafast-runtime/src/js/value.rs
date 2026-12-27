@@ -578,6 +578,18 @@ impl Object {
         }
     }
 
+    /// What the object stands for when its properties are not here to be read or set: an
+    /// instance of the container, or the application itself.
+    pub(crate) fn behind_a_reference(&self) -> Option<&'static str> {
+        match &self.class {
+            Some(ClassRef::Injected(_)) => Some(
+                "an object nest-ultrafast holds by reference (an injected instance, a package's object)",
+            ),
+            Some(ClassRef::App { .. }) => Some("the application"),
+            _ => None,
+        }
+    }
+
     /// The request whose response the object is, if it is one.
     pub fn response_request(&self) -> Option<Arc<crate::request::Request>> {
         match &self.class {
@@ -922,7 +934,14 @@ impl Value {
                     Some(value) => Ok(value.clone()),
                     None => match super::collections::property(&object, key) {
                         Some(read) => read.map_err(|thrown| TypeError::refusal(&thrown)),
-                        None => Ok(Value::Undefined),
+                        None => match object.behind_a_reference() {
+                            Some(what) => {
+                                Err(TypeError::refusal(&crate::exception::Thrown::unsupported(
+                                    format!("reading `{key}` of {what}"),
+                                )))
+                            }
+                            None => Ok(Value::Undefined),
+                        },
                     },
                 }
             }
@@ -1012,6 +1031,21 @@ impl From<bool> for Value {
 mod tests {
     use super::*;
     use crate::js::{add, json};
+
+    /// The fields of an injected instance and of the application are no `undefined` that
+    /// nobody wrote.
+    #[test]
+    fn an_object_held_by_reference_hides_no_field() {
+        let instance = Value::from_object(Object::injected(crate::di::Injected::Object {
+            instance: Arc::new(1),
+            dispatch: None,
+        }));
+        for value in [instance, Value::from_object(Object::app())] {
+            assert!(crate::js::get(&value, "name").is_err());
+            assert!(value.get(&JsString::from("name")).is_err());
+            assert!(crate::js::set(&value, "name", Value::Null).is_err());
+        }
+    }
 
     fn json_of(value: &Value) -> String {
         json::stringify(value).unwrap().unwrap().to_string_lossy()

@@ -116,7 +116,10 @@ pub fn get(object: &Value, key: &str) -> Result<Value, Thrown> {
                 crate::stack::check()?;
                 getter(object)
             }),
-            None => Ok(Value::Undefined),
+            None => match target.borrow().behind_a_reference() {
+                Some(what) => Err(Thrown::unsupported(format!("reading `{key}` of {what}"))),
+                None => Ok(Value::Undefined),
+            },
         };
     }
     Ok(object.get(&key)?)
@@ -365,6 +368,9 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
                 return Err(Thrown::unsupported(format!(
                     "setting `{key}` on a built-in object of Node (a `Buffer`, `URL`, ...) or a caught error"
                 )));
+            }
+            if let Some(what) = target.behind_a_reference() {
+                return Err(Thrown::unsupported(format!("setting `{key}` of {what}")));
             }
             target.set(key, value);
             Ok(())

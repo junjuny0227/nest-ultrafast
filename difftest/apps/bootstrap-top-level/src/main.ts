@@ -29,3 +29,6 @@ await app.listen(app.get(ConfigService).getOrThrow('PORT'), HOST, () => {
 const url = await app.getUrl();
 notes.add(url.slice(0, url.lastIndexOf(':')));
 app.get(Notes).add(Number(app.get(ConfigService).get('PORT')) > 0 ? 'a port' : 'no port');
+// The same instance each time, whoever asks.
+const same = [app.get(Notes) === app.get(Notes), (await app.resolve(Notes)) !== app.get(Notes)];
+notes.add(`${same.join(' ')} ${typeof app.get(Notes)} ${app.get(Notes) ? 'there' : 'missing'}`);

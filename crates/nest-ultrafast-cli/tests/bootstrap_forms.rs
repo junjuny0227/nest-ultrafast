@@ -10,7 +10,7 @@ use std::{path::PathBuf, process::Command};
 const TSCONFIG: &str = r#"{ "compilerOptions": { "module": "nodenext", "target": "es2023", "strict": true, "experimentalDecorators": true, "emitDecoratorMetadata": true, "strictPropertyInitialization": false, "outDir": "dist", "rootDir": "src", "types": ["node"], "skipLibCheck": true }, "include": ["src"] }"#;
 const MODULE: &str = "import { Controller, Get, Injectable, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-@Injectable() export class Svc { port() { return 4000; } async later() { return 4000; } }
+@Injectable() export class Svc { name = 'n'; get upper() { return this.name.toUpperCase(); } port() { return 4000; } async later() { return 4000; } }
 @Controller() export class C { @Get() a() { return 'x'; } }
 @Module({ imports: [ConfigModule.forRoot()], controllers: [C], providers: [Svc] })
 export class AppModule {}
@@ -116,6 +116,126 @@ fn a_method_of_what_app_get_returns_is_called_in_place() {
                 "async function bootstrap() {{\n  const app = await {create};\n  {body}\n  await app.listen(3000);\n}}\nvoid bootstrap();"
             );
             expect(&format!("{name}-{adapter}"), &code, &[(message, at)]);
+        }
+    }
+}
+
+/// What `app.get(X)` returns is an instance the container made: its methods are called
+/// and it is compared, anything that would read its fields is refused where it is.
+#[test]
+fn an_instance_of_the_container_is_used_for_its_methods() {
+    fn code(create: &str, body: &str) -> String {
+        format!(
+            "async function bootstrap() {{\n  const app = await {create};\n  {body}\n  await app.listen(3000);\n}}\nvoid bootstrap();"
+        )
+    }
+    let only = |shown: &str| {
+        format!(
+            "of an instance the container made, only methods can be called (`{shown}.method()`)"
+        )
+    };
+    let read = |name: &str, shown: &str| {
+        format!(
+            "NU0006 `{name}` of what `{shown}` returns is not supported yet: {}",
+            only(shown)
+        )
+    };
+    let apart = |shown: &str| {
+        format!(
+            "NU0006 taking apart what `{shown}` returns is not supported yet: {}",
+            only(shown)
+        )
+    };
+    let given = |shown: &str| {
+        format!(
+            "NU0006 what `{shown}` returns is not supported here: {}, also through a `const`; the call itself can also be the logger of `app.useLogger()`, a condition or compared with `===`",
+            only(shown)
+        )
+    };
+    let application = |what: &str, method: &str| {
+        format!(
+            "NU0006 {what} of the application is supported only as a method called there (`app.{method}()`)"
+        )
+    };
+    let get = "app.get(Svc)";
+    let resolve = "(await app.resolve(Svc))";
+    for (adapter, create) in [("express", EXPRESS), ("fastify", FASTIFY)] {
+        for (i, body) in [
+            "console.log(app.get(Svc) === app.get(Svc), app.get(Svc) !== (await app.resolve(Svc)));",
+            "console.log(typeof app.get(Svc), !app.get(Svc), app.get(Svc) ? 1 : 2);",
+            "if (app.get(Svc)) console.log(1);\n  app.get(Svc);",
+            "const svc = app.get(Svc)!;\n  console.log((svc).port());",
+            "console.log((app.get(Svc) as Svc)!.port());",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            expect(&format!("used-{adapter}-{i}"), &code(create, body), &[]);
+        }
+        for (i, (body, message, at)) in [
+            ("console.log(app.get(Svc).name);", read("name", get), 15),
+            ("console.log(app.get(Svc)['name']);", read("name", get), 15),
+            ("console.log(app.get(Svc)?.name);", read("name", get), 15),
+            ("console.log(app.get(Svc).upper);", read("upper", get), 15),
+            (
+                "console.log((app.get(Svc) as any).name);",
+                read("name", get),
+                15,
+            ),
+            (
+                "console.log(typeof app.get(Svc).port);",
+                read("port", get),
+                22,
+            ),
+            ("app.get(Svc).name = 'z';", read("name", get), 3),
+            (
+                "const { name } = app.get(Svc); console.log(name);",
+                apart(get),
+                9,
+            ),
+            (
+                "console.log((await app.resolve(Svc)).name);",
+                read("name", resolve),
+                15,
+            ),
+            (
+                "const { name } = await app.resolve(Svc); console.log(name);",
+                apart(resolve),
+                9,
+            ),
+            ("console.log(app.get(Svc));", given(get), 15),
+            ("console.log({ ...app.get(Svc) }.name);", given(get), 20),
+            ("console.log(app.get(Svc) instanceof Svc);", given(get), 15),
+            (
+                "const all = [app.get(Svc)]; console.log(all[0].name);",
+                given(get),
+                16,
+            ),
+            (
+                "let svc = app.get(Svc); console.log(svc.name);",
+                given(get),
+                13,
+            ),
+            (
+                "console.log(typeof app.listen);",
+                application("`listen`", "listen"),
+                22,
+            ),
+            (
+                "const { listen } = app; console.log(typeof listen);",
+                application("a property", "method"),
+                9,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = format!("src/main.ts:10:{at}");
+            expect(
+                &format!("instance-{adapter}-{i}"),
+                &code(create, body),
+                &[(message.as_str(), at.as_str())],
+            );
         }
     }
 }

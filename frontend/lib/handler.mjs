@@ -1110,6 +1110,7 @@ class Compiler {
         if (ts.isObjectBindingPattern(declaration.name) && this.isRequest(declaration.initializer)) {
           return this.requestPattern(declaration.name, declaration.initializer, kind);
         }
+        if (declaration.initializer) this.notOfApplication(declaration.name, declaration.initializer, null);
         // `const { a, b: [c] } = value` (TypeScript requires the initializer).
         const value = this.expression(declaration.initializer);
         return this.bindPattern(declaration.name, value, kind, { site: 'declaration', source: declaration.initializer });
@@ -2236,7 +2237,14 @@ class Compiler {
     if (getter) return { kind: 'package', function: getter.function, args: [this.expression(node.expression), { kind: 'string', value: node.name.text }] };
     const special = this.specialMember(node, node.expression, node.name.text);
     if (special) return special;
+    this.notOfApplication(node, node.expression, node.name.text);
     return this.memberRead(this.expression(node.expression), node.name, node.name.text);
+  }
+
+  /** Refuses a property of Nest's application (or a context) that is not called there. */
+  notOfApplication(node, object, name) {
+    if (!bootRegistry || !isNestApplication(this.checker, unwrap(object))) return;
+    throw new Unsupported(node, `${name ? `\`${name}\`` : 'a property'} of the application is supported only as a method called there (\`app.${name ?? 'method'}()\`)`, undefined, Code.BOOTSTRAP);
   }
 
   /** A local, with the enclosing functions' captures recorded. */
@@ -2561,6 +2569,7 @@ class Compiler {
     const property = this.constantKey(node.argumentExpression);
     const special = this.specialMember(node, node.expression, property);
     if (special) return special;
+    this.notOfApplication(node, node.expression, property);
     return this.memberRead(this.expression(node.expression), node.argumentExpression, property);
   }
 
