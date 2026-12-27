@@ -26,6 +26,7 @@
 //!   query string, replies and listen addresses.
 //! - [`middleware`]: Express layers that modules mount after the routes;
 //!   [`packages`]: what official Nest packages do at run time, one module each.
+//! - [`ws`]: WebSockets, as `ws` and `@nestjs/platform-ws` run them.
 //! - `server`: the hyper HTTP/1.1 listener; `signal`: `enableShutdownHooks()` signals.
 
 mod app;
@@ -66,6 +67,7 @@ pub mod standard_schema;
 pub mod validation;
 pub mod views;
 mod wire;
+pub mod ws;
 
 pub use app::{
     App, Host, Method, Outcome, Port, Route, failed_start, listen_arg, listen_port, on_failed_start,

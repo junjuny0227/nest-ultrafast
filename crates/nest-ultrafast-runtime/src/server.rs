@@ -37,16 +37,18 @@ use crate::{
     payload::{Broken, Payload, Read, Unread},
     signal,
     wire::{self, Change, LENGTH_MARKER, Talk},
+    ws,
 };
 
 /// Listens and serves until the process is stopped (`Ok(None)`), or, when the code after
 /// `app.listen()` failed, `Ok(Some(status))`: the status the process ends with.
-pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Option<u8>> {
+pub(crate) fn serve(mut app: App, port: u16, host: Option<String>) -> io::Result<Option<u8>> {
     // A timer callback's uncaught exception ended the process while it started.
     if let Some(status) = crate::boot::exiting() {
         return Ok(Some(status));
     }
     crate::io::runtime().block_on(async move {
+        let websockets = WebSockets::start(app.websockets.take()).await?;
         let listeners = bind(&app, port, host.as_deref()).await?;
         eprintln!("nest-ultrafast: listening on port {port}");
         // Before @nestjs/core 12.1.1, the server's `listen()` callback flushes the lines
@@ -93,7 +95,7 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Opt
             app.stages,
             app.cors,
         );
-        accept_loop(Arc::new(adapter), listeners, app.shutdown).await
+        accept_loop(Arc::new(adapter), listeners, app.shutdown, websockets).await
     })
 }
 
@@ -119,7 +121,8 @@ static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<Option
 
 /// `server.listen(port, host)` from `app.listen()` in bootstrap code: binds, then serves
 /// on the runtime while that code goes on. The URL `app.getUrl()` resolves to.
-pub(crate) fn start(app: App, port: u16, host: Option<String>) -> io::Result<String> {
+pub(crate) fn start(mut app: App, port: u16, host: Option<String>) -> io::Result<String> {
+    let websockets = crate::io::block_on(WebSockets::start(app.websockets.take()))?;
     let listeners = crate::io::block_on(bind(&app, port, host.as_deref()))?;
     eprintln!("nest-ultrafast: listening on port {port}");
     let url = format!("http://{}", url_host(listeners[0].local_addr()?));
@@ -131,7 +134,8 @@ pub(crate) fn start(app: App, port: u16, host: Option<String>) -> io::Result<Str
         app.stages,
         app.cors,
     );
-    let task = crate::io::runtime().spawn(accept_loop(Arc::new(adapter), listeners, app.shutdown));
+    let serves = accept_loop(Arc::new(adapter), listeners, app.shutdown, websockets);
+    let task = crate::io::runtime().spawn(serves);
     *SERVED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(task);
@@ -164,6 +168,11 @@ enum Adapter {
         stages: Vec<Stage>,
     },
     Fastify(Arc<fastify::Service>),
+    /// A port that gateways opened themselves: it is there for upgrades, and tells every
+    /// other request so, or nothing (`answers`).
+    UpgradesOnly {
+        answers: bool,
+    },
 }
 
 impl Adapter {
@@ -205,6 +214,7 @@ impl Adapter {
                 unread,
             ))),
             Adapter::Fastify(service) => Exchange::Fastify(fastify::Exchange::new(service, head)),
+            Adapter::UpgradesOnly { .. } => Exchange::UpgradesOnly,
         }
     }
 
@@ -218,7 +228,7 @@ impl Adapter {
             431 => "Request Header Fields Too Large",
             _ => "Bad Request",
         };
-        if !main || matches!(self, Adapter::Express { .. }) {
+        if !main || !self.is_fastify() {
             return format!("HTTP/1.1 {status} {reason}\r\nConnection: close\r\n\r\n").into_bytes();
         }
         let (status, reason, message) = match status {
@@ -236,7 +246,11 @@ impl Adapter {
 
     /// Express writes header names as they are set (`Content-Type`), Fastify lower-cased.
     fn title_case(&self) -> bool {
-        matches!(self, Adapter::Express { .. })
+        !self.is_fastify()
+    }
+
+    fn is_fastify(&self) -> bool {
+        matches!(self, Adapter::Fastify(_))
     }
 }
 
@@ -244,6 +258,7 @@ impl Adapter {
 enum Exchange<'a> {
     Express(Box<dispatch::Exchange<'a>>),
     Fastify(fastify::Exchange<'a>),
+    UpgradesOnly,
 }
 
 impl Exchange<'_> {
@@ -258,6 +273,11 @@ impl Exchange<'_> {
                 },
                 Err(wanted) => Step::Read(wanted),
             },
+            Exchange::UpgradesOnly => Step::Answer {
+                dispatched: Dispatched::Ready(ws::upgrade_required()),
+                set_by_cors: Vec::new(),
+                routed: false,
+            },
         }
     }
 }
@@ -270,6 +290,7 @@ async fn accept_loop(
     adapter: Arc<Adapter>,
     listeners: Vec<TcpListener>,
     mut shutdown: Option<Shutdown>,
+    websockets: WebSockets,
 ) -> io::Result<Option<u8>> {
     let mut signals = match &shutdown {
         Some(shutdown) => Some(signal::listen(&shutdown.signals)?),
@@ -282,81 +303,9 @@ async fn accept_loop(
     let (received, container) = loop {
         tokio::select! {
             (stream, peer, main) = door.accept(&listeners) => {
-                // `req.socket.remoteAddress`: Node writes an IPv4-mapped peer of a
-                // dual-stack socket as `::ffff:a.b.c.d`, as Rust does.
-                let remote = peer.ip().to_string();
-                let adapter = Arc::clone(&adapter);
-                let title_case = adapter.title_case();
-                let express = matches!(*adapter, Adapter::Express { .. });
-                let mut closed = closed.clone();
-                connections.spawn(async move {
-                    let talk = Arc::new(Talk::new());
-                    let stream = wire::Connection::new(stream, Arc::clone(&talk), title_case);
-                    let mut service = service_fn({
-                        let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
-                        move |request| {
-                            let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
-                            let remote = remote.clone();
-                            async move {
-                                talk.asked();
-                                let response = respond(&adapter, main, request, &talk, remote).await;
-                                if response.is_err() {
-                                    // Whoever refused it: Node's answer, and the end.
-                                    talk.refuse(400);
-                                }
-                                talk.answered();
-                                response
-                            }
-                        }
-                    });
-                    let mut http = http1::Builder::new();
-                    // hyper leaves the end of the client's side to `stream`.
-                    http.title_case_headers(title_case).half_close(true);
-                    let mut checks = tokio::time::interval(wire::CHECK_INTERVAL);
-                    let mut slow = None;
-                    let mut closing = false;
-                    let last_word = loop {
-                        let mut connection =
-                            http.serve_connection(TokioIo::new(stream.clone()), service);
-                        loop {
-                            // A broken connection only ends that connection, as in Node.
-                            // Its end never depends on hyper or the application: `watch()`
-                            // asks the socket when they wait.
-                            let served = std::future::poll_fn(|cx| {
-                                match Pin::new(&mut connection).poll(cx) {
-                                    Poll::Ready(_) => Poll::Ready(()),
-                                    Poll::Pending => stream.watch(cx),
-                                }
-                            });
-                            tokio::select! {
-                                () = served => break,
-                                // Fastify sets `requestTimeout: 0`.
-                                _ = checks.tick(), if express => {
-                                    if stream.timed_out(&mut slow) {
-                                        break;
-                                    }
-                                }
-                                _ = closed.changed(), if !closing => {
-                                    // `server.close()`: an idle connection closes now, a
-                                    // busy one after its last answer.
-                                    closing = true;
-                                    stream.close();
-                                }
-                            }
-                        }
-                        // Before hyper lets go of an answer whose head is out.
-                        let last_word = stream.last_word();
-                        let widens = stream.widen();
-                        let parts = connection.into_parts();
-                        if widens {
-                            http.max_headers(wire::MAX_HEADERS);
-                        } else if !stream.runs_on(&parts.read_buf).await {
-                            break last_word;
-                        }
-                        service = parts.service;
-                    };
-                    stream.finish(last_word.map(|status| adapter.last_word(main, status))).await;
-                });
+                let (adapter, upgrades) = (Arc::clone(&adapter), websockets.shared.clone());
+                let closed = closed.clone();
+                connections.spawn(serve_connection(adapter, upgrades, stream, peer, main, closed));
             }
             // `NestApplicationContext.close(signal)`: the adapter's `beforeClose()`, then
             // `onModuleDestroy`, then `beforeApplicationShutdown`. The server goes on
@@ -377,8 +326,9 @@ async fn accept_loop(
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
         }
     };
-    // Then `dispose()` (the HTTP server stops listening and waits for its connections) and
-    // `onApplicationShutdown`.
+    // Then `dispose()` (the gateways' clients are cut off, the HTTP server stops listening
+    // and waits for its connections) and `onApplicationShutdown`.
+    websockets.close().await;
     drop(listeners);
     if FORCE_CLOSE.load(Ordering::Relaxed) {
         connections.abort_all();
@@ -388,6 +338,163 @@ async fn accept_loop(
     while connections.join_next().await.is_some() {}
     container.shutdown_hooks(ShutdownPhase::Shutdown, Some(received));
     signal::reraise(received)
+}
+
+/// One connection, until it is closed. `upgrades`: who gets it when a request asks for an
+/// upgrade; without, such a request is like any other.
+async fn serve_connection(
+    adapter: Arc<Adapter>,
+    upgrades: Option<Arc<ws::Endpoint>>,
+    stream: TcpStream,
+    peer: SocketAddr,
+    main: bool,
+    mut closed: watch::Receiver<bool>,
+) {
+    // `req.socket.remoteAddress`: Node writes an IPv4-mapped peer of a dual-stack socket as
+    // `::ffff:a.b.c.d`, as Rust does.
+    let remote = peer.ip().to_string();
+    let title_case = adapter.title_case();
+    let timed = !adapter.is_fastify();
+    let talk = Arc::new(Talk::new());
+    let stream = wire::Connection::new(stream, Arc::clone(&talk), title_case, upgrades.is_some());
+    let mut service = service_fn({
+        let (adapter, talk, remote) = (Arc::clone(&adapter), Arc::clone(&talk), remote.clone());
+        move |request| {
+            let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
+            let remote = remote.clone();
+            async move {
+                talk.asked();
+                let response = respond(&adapter, main, request, &talk, remote).await;
+                if response.is_err() {
+                    // Whoever refused it: Node's answer, and the end.
+                    talk.refuse(400);
+                }
+                talk.answered();
+                response
+            }
+        }
+    });
+    let mut http = http1::Builder::new();
+    // hyper leaves the end of the client's side to `stream`.
+    http.title_case_headers(title_case).half_close(true);
+    let mut checks = tokio::time::interval(wire::CHECK_INTERVAL);
+    let mut slow = None;
+    let mut closing = false;
+    let last_word = loop {
+        let mut connection = http.serve_connection(TokioIo::new(stream.clone()), service);
+        loop {
+            // A broken connection only ends that connection, as in Node. Its end never
+            // depends on hyper or the application: `watch()` asks the socket when they wait.
+            let served = std::future::poll_fn(|cx| match Pin::new(&mut connection).poll(cx) {
+                Poll::Ready(_) => Poll::Ready(()),
+                Poll::Pending => stream.watch(cx),
+            });
+            tokio::select! {
+                () = served => break,
+                // Fastify sets `requestTimeout: 0`.
+                _ = checks.tick(), if timed => {
+                    if stream.timed_out(&mut slow) {
+                        break;
+                    }
+                }
+                _ = closed.changed(), if !closing => {
+                    // `server.close()`: an idle connection closes now, a busy one after its
+                    // last answer.
+                    closing = true;
+                    stream.close();
+                }
+            }
+        }
+        // Before hyper lets go of an answer whose head is out.
+        let last_word = stream.last_word();
+        let widens = stream.widen();
+        let parts = connection.into_parts();
+        if let Some(endpoint) = &upgrades
+            && let Some(upgraded) = stream.upgraded()
+        {
+            return endpoint.upgrade(upgraded, remote).await;
+        }
+        if widens {
+            http.max_headers(wire::MAX_HEADERS);
+        } else if !stream.runs_on(&parts.read_buf).await {
+            break last_word;
+        }
+        service = parts.service;
+    };
+    stream
+        .finish(last_word.map(|status| adapter.last_word(main, status)))
+        .await;
+}
+
+/// The gateways of an application, and the ports they opened.
+#[derive(Default)]
+struct WebSockets {
+    setup: ws::Setup,
+    /// The gateways on the application's port.
+    shared: Option<Arc<ws::Endpoint>>,
+    ports: Vec<tokio::task::JoinHandle<()>>,
+    /// `true` once the ports close.
+    closing: Option<watch::Sender<bool>>,
+}
+
+impl WebSockets {
+    async fn start(setup: Option<ws::Setup>) -> io::Result<WebSockets> {
+        let Some(setup) = setup else {
+            return Ok(WebSockets::default());
+        };
+        let (closing, closed) = watch::channel(false);
+        let ports = setup
+            .listen()
+            .await?
+            .into_iter()
+            .map(|own| tokio::spawn(serve_port(own, closed.clone())));
+        Ok(WebSockets {
+            ports: ports.collect(),
+            shared: setup.shared.clone().map(Arc::new),
+            setup,
+            closing: Some(closing),
+        })
+    }
+
+    /// Cuts the clients off, then closes the ports.
+    async fn close(self) {
+        self.setup.close().await;
+        if let Some(closing) = self.closing {
+            let _ = closing.send(true);
+        }
+        for port in self.ports {
+            let _ = port.await;
+        }
+    }
+}
+
+/// A port of a gateway's own, until `closed` says so and its connections are gone.
+async fn serve_port(own: ws::Listening, closed: watch::Receiver<bool>) {
+    let adapter = Arc::new(Adapter::UpgradesOnly {
+        answers: own.endpoint.answers(),
+    });
+    let listeners = vec![own.listener];
+    let mut connections = JoinSet::new();
+    let mut door = Door::new();
+    let mut closing = closed.clone();
+    loop {
+        tokio::select! {
+            (stream, peer, main) = door.accept(&listeners) => {
+                let (adapter, upgrades) = (Arc::clone(&adapter), Arc::clone(&own.endpoint));
+                let closed = closed.clone();
+                connections.spawn(serve_connection(
+                    adapter, Some(upgrades), stream, peer, main, closed,
+                ));
+            }
+            _ = closing.changed() => break,
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
+        }
+    }
+    drop(listeners);
+    if own.endpoint.cuts_connections() {
+        connections.abort_all();
+    }
+    while connections.join_next().await.is_some() {}
 }
 
 /// The next shutdown signal; never, without `enableShutdownHooks()`.
@@ -420,14 +527,18 @@ async fn bind(app: &App, port: u16, host: Option<&str>) -> io::Result<Vec<TcpLis
         }
         return fastify::listen::bind(port, host).await;
     }
+    Ok(vec![listen(port, host).await?])
+}
+
+/// Node's `server.listen(port, host)`.
+pub(crate) async fn listen(port: u16, host: Option<&str>) -> io::Result<TcpListener> {
     if let Some(host) = host {
-        return Ok(vec![TcpListener::bind((host, port)).await?]);
+        return TcpListener::bind((host, port)).await;
     }
-    let listener = match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
-        Ok(listener) => listener,
-        Err(_) => TcpListener::bind(SocketAddr::from(([0u8; 4], port))).await?,
-    };
-    Ok(vec![listener])
+    match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
+        Ok(listener) => Ok(listener),
+        Err(_) => TcpListener::bind(SocketAddr::from(([0u8; 4], port))).await,
+    }
 }
 
 /// What an application on Fastify mounts that [`fastify::Service`] has no place for. The
@@ -567,6 +678,10 @@ async fn respond(
             None => talk.change(Change::Continue),
         }
     }
+    if matches!(adapter, Adapter::UpgradesOnly { answers: false }) {
+        talk.park(true);
+        return std::future::pending().await;
+    }
     let mut head = request_head(&parts);
     head.remote_address = Some(remote);
     let unread = payload.map(Unread::new);
@@ -602,7 +717,7 @@ async fn respond(
         if routed {
             return Err(Broken);
         }
-        talk.silence(!main || matches!(adapter, Adapter::Express { .. }));
+        talk.silence(!main || !adapter.is_fastify());
     }
     let parked = !matches!(dispatched, Dispatched::Ready(_));
     let (mut outgoing, body) = match dispatched {
@@ -642,6 +757,7 @@ async fn respond(
     // ready while the one in front of it ran: it had no socket yet by which ExpressAdapter
     // tells that the server closes.
     if CLOSES.load(Ordering::Relaxed)
+        && !matches!(adapter, Adapter::UpgradesOnly { .. })
         && !closes(&parts, &[])
         && !has_connection(&outgoing.headers)
         && (parked || !talk.queued())

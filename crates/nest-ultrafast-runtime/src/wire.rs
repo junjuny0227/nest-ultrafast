@@ -14,6 +14,12 @@
 //! answer, and no body to be read, for a connection to end whose client is gone.
 //!
 //! What hyper writes otherwise than Node, the stream changes on its way out ([`Change`]).
+//!
+//! Where somebody listens for `upgrade` events ([`crate::ws`]), the gate also tells a
+//! request that asks for one. hyper never gets it: for hyper the stream ends once the
+//! answers in front of it are written, and the connection's task takes the socket
+//! ([`Connection::upgraded`]). The gate has to know such a head anyway, since what comes
+//! behind it is no HTTP.
 
 use std::{
     io,
@@ -27,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bytes::{Buf, BytesMut};
+use bytes::{Buf, Bytes, BytesMut};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
@@ -299,6 +305,9 @@ struct Head {
     /// `Transfer-Encoding` is there, and `chunked` its last word.
     encoded: bool,
     chunked: bool,
+    /// `Upgrade` has a value, and `Connection` names it ([`Gate::hears_upgrades`]).
+    upgrade: bool,
+    asks_upgrade: bool,
 }
 
 /// The framing of a connection's requests, as strict as Node reads them.
@@ -313,6 +322,10 @@ struct Gate {
     requests: u64,
     /// hyper takes [`MAX_HEADERS`] on this connection.
     wide: bool,
+    /// Somebody listens for `upgrade` events; else such a request is like any other.
+    hears_upgrades: bool,
+    /// The connection's last request came: after its body the bytes are no HTTP.
+    upgraded: bool,
 }
 
 /// What [`Gate::follow`] says about some bytes.
@@ -327,10 +340,12 @@ struct Followed {
     wide: Option<usize>,
     /// The status Node answers to what follows.
     refused: Option<u16>,
+    /// What does not pass is the head of a request for an upgrade, which ends here.
+    upgrade: Option<usize>,
 }
 
 impl Gate {
-    fn new() -> Gate {
+    fn new(hears_upgrades: bool) -> Gate {
         Gate {
             at: At::Head,
             head: Head::default(),
@@ -338,6 +353,8 @@ impl Gate {
             body: false,
             requests: 0,
             wide: false,
+            hears_upgrades,
+            upgraded: false,
         }
     }
 
@@ -352,6 +369,9 @@ impl Gate {
         let mut at = known;
         let mut line = std::mem::take(&mut self.line);
         while at < bytes.len() {
+            if self.upgraded && self.at == At::Head {
+                return followed;
+            }
             if let At::Length(left) | At::Chunk(left) = &mut self.at {
                 let taken = (*left).min((bytes.len() - at) as u64);
                 *left -= taken;
@@ -384,6 +404,10 @@ impl Gate {
             let (lines, text) = (self.head.lines, &bytes[line..end]);
             if let Err(status) = self.line(text) {
                 followed.refused = Some(status);
+                return followed;
+            }
+            if self.upgraded && was == At::Head {
+                followed.upgrade = Some(end);
                 return followed;
             }
             match was {
@@ -499,7 +523,10 @@ impl Gate {
             Some(length) if length > 0 => At::Length(length),
             _ => At::Head,
         };
-        self.requests += 1;
+        self.upgraded = head.upgrade && head.asks_upgrade;
+        if !self.upgraded {
+            self.requests += 1;
+        }
         Ok(())
     }
 
@@ -524,6 +551,9 @@ impl Gate {
         // The two that frame a body: once each, not both, not in a trailer.
         let length = name.eq_ignore_ascii_case(b"content-length");
         if !length && !name.eq_ignore_ascii_case(b"transfer-encoding") {
+            if self.hears_upgrades {
+                self.upgrade_header(name, value);
+            }
             return Ok(());
         }
         if self.at == At::Trailer {
@@ -548,10 +578,21 @@ impl Gate {
         }
         Ok(())
     }
+
+    /// llhttp's two flags of an upgrade.
+    fn upgrade_header(&mut self, name: &[u8], value: &[u8]) {
+        if name.eq_ignore_ascii_case(b"upgrade") {
+            self.head.upgrade |= !value.is_empty();
+        } else if name.eq_ignore_ascii_case(b"connection") {
+            self.head.asks_upgrade |= value
+                .split(|&byte| byte == b',')
+                .any(|word| word.trim_ascii().eq_ignore_ascii_case(b"upgrade"));
+        }
+    }
 }
 
 /// The characters of a method, a header name and a chunk extension (RFC 9110's `token`).
-fn is_token(byte: u8) -> bool {
+pub(crate) fn is_token(byte: u8) -> bool {
     const TOKEN: [bool; 256] = {
         let mut token = [false; 256];
         let mut byte = 0;
@@ -654,6 +695,10 @@ struct Wire {
     wide_from: Option<usize>,
     /// hyper was told that the stream ends, for a new one with more room.
     widens: bool,
+    /// The request for an upgrade that came, and whether hyper was told that the stream
+    /// ends, for it.
+    upgrade: Option<Upgrade>,
+    upgrades: bool,
     /// hyper waits for the client to take some of an answer.
     writing: bool,
     /// The server closes: the connection ends once it has nothing to answer.
@@ -664,16 +709,71 @@ struct Wire {
     renaming: Option<(Change, &'static [u8], usize)>,
 }
 
+/// A request for an upgrade: its head as it came, and the bytes that came behind it.
+struct Upgrade {
+    head: Vec<u8>,
+    behind: Vec<u8>,
+}
+
+/// What [`Connection::upgraded`] hands over.
+pub(crate) struct Upgraded {
+    pub(crate) head: Vec<u8>,
+    pub(crate) socket: TcpStream,
+    /// The client closed its side already.
+    pub(crate) ended: bool,
+    /// What came with or behind the head, as far as it is read.
+    pub(crate) behind: Bytes,
+    pub(crate) body: UpgradeBody,
+}
+
+/// The body of a request for an upgrade, which nobody reads: Node 26 takes it out of what
+/// the upgrade's socket gives (22 and 24 leave it in).
+pub(crate) struct UpgradeBody {
+    gate: Gate,
+    held: Vec<u8>,
+}
+
+impl UpgradeBody {
+    /// What of `bytes`, the next that came, is behind the body.
+    pub(crate) fn skip(&mut self, bytes: Bytes) -> Bytes {
+        if self.gate.at == At::Head {
+            return bytes;
+        }
+        let known = self.held.len();
+        self.held.extend_from_slice(&bytes);
+        let followed = self.gate.follow(&self.held, known);
+        if followed.refused.is_some() {
+            // Node's socket gives nothing any more, and stays open.
+            self.held.clear();
+            self.gate.at = At::Length(u64::MAX);
+            return Bytes::new();
+        }
+        self.held.drain(..followed.pass);
+        if self.gate.at == At::Head {
+            return std::mem::take(&mut self.held).into();
+        }
+        Bytes::new()
+    }
+}
+
 impl Connection {
-    pub(crate) fn new(socket: TcpStream, talk: Arc<Talk>, title_case: bool) -> Connection {
+    /// `hears_upgrades`: the caller asks for [`Connection::upgraded`].
+    pub(crate) fn new(
+        socket: TcpStream,
+        talk: Arc<Talk>,
+        title_case: bool,
+        hears_upgrades: bool,
+    ) -> Connection {
         let wire = Wire {
             socket: Some(socket),
             ended: false,
-            gate: Gate::new(),
+            gate: Gate::new(hears_upgrades),
             held: Vec::new(),
             ready: BytesMut::new(),
             wide_from: None,
             widens: false,
+            upgrade: None,
+            upgrades: false,
             writing: false,
             closing: false,
             talk: Arc::clone(&talk),
@@ -722,6 +822,27 @@ impl Connection {
         false
     }
 
+    /// Once hyper stopped: the request for an upgrade it stopped for, with the socket,
+    /// which is the caller's from now on. Every answer in front of it is written.
+    pub(crate) fn upgraded(&self) -> Option<Upgraded> {
+        let mut wire = self.wire();
+        if !wire.upgrades {
+            return None;
+        }
+        let Upgrade { head, behind } = wire.upgrade.take()?;
+        let mut body = UpgradeBody {
+            gate: std::mem::replace(&mut wire.gate, Gate::new(false)),
+            held: Vec::new(),
+        };
+        Some(Upgraded {
+            head,
+            socket: wire.socket.take()?,
+            ended: wire.ended,
+            behind: body.skip(behind.into()),
+            body,
+        })
+    }
+
     /// Once hyper stopped, with `unread` left of what it read: whether requests came behind
     /// an answer that closed the connection ([`Talk::close_after`]). The client gets the
     /// close now, and a new hyper connection goes on with them.
@@ -747,7 +868,7 @@ impl Connection {
     /// need no clock.
     pub(crate) fn timed_out(&self, slow: &mut Option<(u64, Instant)>) -> bool {
         let wire = self.wire();
-        if wire.gate.at == At::Head {
+        if wire.gate.at == At::Head || wire.gate.upgraded {
             *slow = None;
             return false;
         }
@@ -836,6 +957,7 @@ impl Wire {
                 || self.talk.refused()
                 || self.talk.held_by(Holder::Reader)
                 || self.ready.len() >= AHEAD
+                || (self.upgrade.as_ref()).is_some_and(|upgrade| upgrade.behind.len() >= AHEAD)
             {
                 return Poll::Pending;
             }
@@ -865,7 +987,7 @@ impl Wire {
     /// The client closed its side: `parser.finish()`.
     fn end(&mut self) {
         self.ended = true;
-        if !self.gate.idle() || !self.held.is_empty() {
+        if !self.gate.upgraded && (!self.gate.idle() || !self.held.is_empty()) {
             self.talk.refuse(400);
         }
     }
@@ -880,7 +1002,7 @@ impl Wire {
     /// Lets `read` through the gate, right to hyper: how much of it hyper gets, the rest
     /// is kept.
     fn admit(&mut self, read: &mut [u8]) -> usize {
-        if !self.held.is_empty() {
+        if !self.held.is_empty() || self.upgrade.is_some() {
             self.keep(read);
             return 0;
         }
@@ -895,6 +1017,10 @@ impl Wire {
 
     /// Lets `read` through the gate for hyper to get later.
     fn keep(&mut self, read: &[u8]) {
+        if let Some(upgrade) = &mut self.upgrade {
+            upgrade.behind.extend_from_slice(read);
+            return;
+        }
         let known = self.held.len();
         let mut bytes = std::mem::take(&mut self.held);
         bytes.extend_from_slice(read);
@@ -909,11 +1035,16 @@ impl Wire {
     /// bytes without what is cut out of them.
     fn follow(&mut self, bytes: &mut [u8], known: usize) -> Followed {
         let mut followed = self.gate.follow(bytes, known);
-        let whole = self.gate.requests - u64::from(self.gate.at != At::Head);
+        let whole = self.gate.requests - u64::from(self.gate.at != At::Head && !self.gate.upgraded);
         self.talk.came.store(whole, Ordering::Relaxed);
         if let Some(status) = followed.refused {
             self.talk.refuse(status);
             self.talk.early.store(!self.gate.body, Ordering::Relaxed);
+        } else if let Some(end) = followed.upgrade {
+            self.upgrade = Some(Upgrade {
+                head: bytes[followed.pass..end].to_vec(),
+                behind: bytes[end..].to_vec(),
+            });
         } else {
             self.held.extend_from_slice(&bytes[followed.pass..]);
         }
@@ -949,13 +1080,14 @@ impl Wire {
             }
             let idle = self.gate.idle() && self.held.is_empty();
             let over = self.ended || self.talk.refused() || self.closing && idle;
-            if over || self.wide_from.is_some() {
+            if over || self.wide_from.is_some() || self.upgrade.is_some() {
                 if self.writing {
                     // hyper forgets what it has not written once the stream ends; the
                     // socket wakes it.
                     return Poll::Pending;
                 }
                 self.widens = self.wide_from.is_some();
+                self.upgrades = !self.widens && self.upgrade.is_some();
                 return Poll::Ready(Ok(()));
             }
             let before = buf.filled().len();
@@ -1091,11 +1223,11 @@ impl AsyncWrite for Connection {
 
 #[cfg(test)]
 mod tests {
-    use super::Gate;
+    use super::{Gate, UpgradeBody};
 
     /// Where the gate refuses `text` when it arrives in pieces of `size` bytes.
     fn refused(text: &str, size: usize) -> Option<u16> {
-        let mut gate = Gate::new();
+        let mut gate = Gate::new(true);
         let mut held = Vec::new();
         for piece in text.as_bytes().chunks(size) {
             let known = held.len();
@@ -1135,5 +1267,123 @@ mod tests {
                 assert_eq!(refused(&text, size), expected, "{text:?} by {size}");
             }
         }
+    }
+
+    const ASKS: &str = "GET /ws HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: x\r\n";
+
+    /// What the gate lets pass, the head of the request for an upgrade, and what comes
+    /// behind that request.
+    fn upgrade(text: &str, size: usize) -> Option<(usize, String, String)> {
+        let mut gate = Gate::new(true);
+        let (mut held, mut passed) = (Vec::new(), 0);
+        let mut pieces = text.as_bytes().chunks(size);
+        let (head, first) = loop {
+            let known = held.len();
+            held.extend_from_slice(pieces.next()?);
+            let followed = gate.follow(&held, known);
+            assert_eq!(followed.refused, None, "{text:?} by {size}");
+            passed += followed.pass;
+            held.drain(..followed.pass);
+            if let Some(end) = followed.upgrade {
+                let first = held.split_off(end - followed.pass);
+                break (held, first);
+            }
+        };
+        let held = Vec::new();
+        let mut body = UpgradeBody { gate, held };
+        let mut behind = body.skip(first.into()).to_vec();
+        for piece in pieces {
+            behind.extend(body.skip(piece.to_vec().into()));
+        }
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        Some((passed, text(head), text(behind)))
+    }
+
+    #[test]
+    fn an_upgrade_ends_the_http_of_a_connection() {
+        let before = "GET /q HTTP/1.1\r\nHost: a\r\n\r\n";
+        let frames = "\n\r\n GET / HTTP/1.1\r\n\r\n";
+        let bodies = [
+            ("", ""),
+            ("Content-Length: 0\r\n", ""),
+            ("Content-Length: 5\r\n", "a\r\n\r\n"),
+            (
+                "Transfer-Encoding: chunked\r\n",
+                "2;x=y\r\n\r\n\r\n0\r\nT: 1\r\n\r\n",
+            ),
+        ];
+        for (header, body) in bodies {
+            for before in ["", "\r\n", before] {
+                let head = format!("{ASKS}{header}\r\n");
+                let text = format!("{before}{head}{body}{frames}");
+                for size in 1..=text.len() {
+                    let expected = (before.len(), head.clone(), frames.to_owned());
+                    assert_eq!(upgrade(&text, size), Some(expected), "{text:?} by {size}");
+                }
+            }
+        }
+    }
+
+    /// The values of `Connection` and `Upgrade` that Node 22, 24 and 26 take for one
+    /// (measured with an `upgrade` listener on `http.Server`).
+    #[test]
+    fn which_requests_ask_for_an_upgrade() {
+        let asks = |connection: &str, upgrade: &str| {
+            let head = format!(
+                "GET / HTTP/1.1\r\nHost: a\r\nConnection: {connection}\r\nUpgrade: {upgrade}\r\n\r\n"
+            );
+            upgrade_head(&head)
+        };
+        for connection in [
+            "upgrade",
+            "UPGRADE",
+            "close, upgrade",
+            "keep-alive,\tUpgrade",
+            "upgrade \t",
+            "upgrade\t,x",
+            "upgrade, x",
+            ",upgrade",
+            ", ,upgrade",
+            "upgrade x, upgrade",
+            "\t upgrade",
+            "upgrade,",
+        ] {
+            assert!(asks(connection, "x"), "{connection:?}");
+        }
+        for connection in [
+            "",
+            "upgradex",
+            "x upgrade",
+            "x, upgradex",
+            "upgrade x",
+            "upgrade x, y",
+            "\"upgrade\"",
+            "close upgrade",
+            "upgrade;q=1",
+            "upgrad",
+        ] {
+            assert!(!asks(connection, "x"), "{connection:?}");
+        }
+        assert!(!asks("upgrade", ""));
+        assert!(!asks("upgrade", "  "));
+        // On two lines, in any order.
+        assert!(asks("keep-alive\r\nConnection: upgrade", "x"));
+        assert!(asks("upgrade\r\nConnection: keep-alive", "x"));
+        assert!(!upgrade_head(
+            "GET / HTTP/1.1\r\nHost: a\r\nUpgrade: x\r\n\r\n"
+        ));
+    }
+
+    fn upgrade_head(head: &str) -> bool {
+        Gate::new(true).follow(head.as_bytes(), 0).upgrade.is_some()
+    }
+
+    #[test]
+    fn without_a_listener_an_upgrade_is_a_request() {
+        let mut gate = Gate::new(false);
+        let text = format!("{ASKS}\r\n");
+        let followed = gate.follow(text.as_bytes(), 0);
+        assert_eq!((followed.pass, followed.upgrade), (text.len(), None));
+        assert_eq!(gate.requests, 1);
     }
 }

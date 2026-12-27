@@ -377,6 +377,8 @@ pub struct App {
     /// `new FastifyAdapter()`: what answers instead of Express (whose `cors`, `layers`,
     /// `stages` and `not_found` are then unused).
     pub(crate) fastify: Option<crate::fastify::Setup>,
+    /// The gateways of `WsAdapter`.
+    pub(crate) websockets: Option<crate::ws::Setup>,
 }
 
 /// `app.enableShutdownHooks()`: the container whose hooks run, and the signals.
@@ -402,12 +404,19 @@ impl App {
             layers: Vec::new(),
             stages: None,
             fastify: None,
+            websockets: None,
         }
     }
 
     /// The application runs on Fastify.
     pub(crate) fn fastify(mut self, setup: Option<crate::fastify::Setup>) -> Self {
         self.fastify = setup;
+        self
+    }
+
+    /// `app.useWebSocketAdapter(new WsAdapter(app))`, and the gateways.
+    pub fn websockets(mut self, setup: crate::ws::Setup) -> Self {
+        self.websockets = Some(setup);
         self
     }
 
