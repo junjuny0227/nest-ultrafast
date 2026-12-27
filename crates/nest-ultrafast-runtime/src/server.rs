@@ -963,7 +963,7 @@ fn response(outgoing: crate::express::Outgoing, talk: &Talk) -> Response<Body> {
         } else {
             name.as_str()
         };
-        response = response.header(name, value.as_str());
+        response = response.header(name, header_value(value));
     }
     let mut response = response
         .body(Body::Full(Full::new(Bytes::from(outgoing.body))))
@@ -974,6 +974,16 @@ fn response(outgoing: crate::express::Outgoing, talk: &Talk) -> Response<Body> {
             .insert(ReasonPhrase::from_static(reason.as_bytes()));
     }
     response
+}
+
+/// Node writes a value as Latin-1; one that has more was refused by whoever set it.
+fn header_value(value: &str) -> hyper::http::HeaderValue {
+    use hyper::http::HeaderValue;
+    HeaderValue::from_str(value).unwrap_or_else(|_| {
+        let bytes = value.chars().map(|char| char as u32 as u8);
+        let bytes = bytes.collect::<Vec<_>>();
+        HeaderValue::from_bytes(&bytes).expect("headers come from the dispatcher and are valid")
+    })
 }
 
 fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
@@ -1013,6 +1023,13 @@ fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
 mod tests {
     use super::bind;
     use crate::{App, app::Port, dispatch, fastify, middleware};
+
+    #[test]
+    fn a_header_value_goes_out_as_latin1() {
+        assert_eq!(super::header_value("a b").as_bytes(), b"a b");
+        // `enableCors({ origin: true })` gives back what the client sent.
+        assert_eq!(super::header_value("http://é").as_bytes(), b"http://\xe9");
+    }
 
     struct Nothing;
 
