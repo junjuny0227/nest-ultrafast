@@ -87,6 +87,7 @@ pub fn releases(releases: &lir::Releases) -> nest_ultrafast_runtime::releases::R
         render_copies: releases.render_copies,
         to_html_checked: releases.to_html_checked,
         view_settings_checked: releases.view_settings_checked,
+        closes_on_shutdown: releases.closes_on_shutdown,
     }
 }
 

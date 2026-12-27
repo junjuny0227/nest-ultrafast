@@ -376,6 +376,10 @@ pub struct Releases {
     /// has no views directory; before, the `TypeError` of using it.
     #[serde(default = "fixed")]
     pub view_settings_checked: bool,
+    /// C1 (M23): `@nestjs/platform-express` 12.7.0: responses sent once the application
+    /// shuts down have `Connection: close` and end their connection.
+    #[serde(default = "fixed")]
+    pub closes_on_shutdown: bool,
 }
 
 fn fixed() -> bool {
@@ -408,6 +412,7 @@ impl Releases {
         render_copies: true,
         to_html_checked: true,
         view_settings_checked: true,
+        closes_on_shutdown: true,
     };
 
     /// Whether every switch is `true` (then the LIR leaves the record out).

@@ -105,6 +105,10 @@ pub(crate) struct Talk {
     early: AtomicBool,
     /// How many requests the service got.
     requests: AtomicU64,
+    /// How many came whole.
+    came: AtomicU64,
+    /// So many of them came before the last event stream ended ([`Talk::queued`]).
+    queued: AtomicU64,
     /// One waits for its answer.
     waiting: AtomicBool,
     /// It waits for the application: a timer, a database.
@@ -113,6 +117,9 @@ pub(crate) struct Talk {
     streaming: AtomicBool,
     /// Nothing may follow the answer that was sent.
     silent: AtomicBool,
+    /// The answer on its way closes the connection, but not for the requests behind it
+    /// ([`Talk::close_after`]).
+    closes: AtomicBool,
     /// Who has the request's body ([`Holder`]).
     body: AtomicU8,
     /// The client is gone, and the connection's task, which only the rest of a body keeps.
@@ -152,10 +159,13 @@ impl Talk {
             refused: AtomicU16::new(0),
             early: AtomicBool::new(false),
             requests: AtomicU64::new(0),
+            came: AtomicU64::new(0),
+            queued: AtomicU64::new(0),
             waiting: AtomicBool::new(false),
             parked: AtomicBool::new(false),
             streaming: AtomicBool::new(false),
             silent: AtomicBool::new(false),
+            closes: AtomicBool::new(false),
             body: AtomicU8::new(Holder::Nobody as u8),
             is_gone: AtomicBool::new(false),
             gone: Mutex::new(None),
@@ -207,6 +217,23 @@ impl Talk {
 
     pub(crate) fn stream(&self, streaming: bool) {
         self.streaming.store(streaming, Ordering::Relaxed);
+        if !streaming {
+            let came = self.came.load(Ordering::Relaxed);
+            self.queued.store(came, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the request being answered came while an event stream in front of it still
+    /// ran. Node starts it then, so an answer that needs no waiting is older than the end
+    /// of the stream.
+    pub(crate) fn queued(&self) -> bool {
+        self.requests.load(Ordering::Relaxed) <= self.queued.load(Ordering::Relaxed)
+    }
+
+    /// The server closes the connection with this answer. The requests that came behind it
+    /// run all the same, since Node has started them; nobody gets their answers.
+    pub(crate) fn close_after(&self) {
+        self.closes.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn silence(&self, silent: bool) {
@@ -695,6 +722,25 @@ impl Connection {
         false
     }
 
+    /// Once hyper stopped, with `unread` left of what it read: whether requests came behind
+    /// an answer that closed the connection ([`Talk::close_after`]). The client gets the
+    /// close now, and a new hyper connection goes on with them.
+    pub(crate) async fn runs_on(&self, unread: &[u8]) -> bool {
+        if !self.talk.closes.swap(false, Ordering::Relaxed)
+            || unread.is_empty() && self.wire().ready.is_empty()
+        {
+            return false;
+        }
+        self.clone().finish(None).await;
+        let mut wire = self.wire();
+        let mut ready = BytesMut::from(unread);
+        ready.extend_from_slice(&wire.ready);
+        wire.ready = ready;
+        wire.wide_from = wire.wide_from.map(|from| from + unread.len());
+        wire.leave();
+        true
+    }
+
     /// Whether the body that arrives takes longer than Node's `server.requestTimeout`: Node
     /// answers 408 then. Asked every [`CHECK_INTERVAL`], as Node does; `slow` is the request
     /// whose body was still arriving at the last check, and since when, so that requests
@@ -863,6 +909,8 @@ impl Wire {
     /// bytes without what is cut out of them.
     fn follow(&mut self, bytes: &mut [u8], known: usize) -> Followed {
         let mut followed = self.gate.follow(bytes, known);
+        let whole = self.gate.requests - u64::from(self.gate.at != At::Head);
+        self.talk.came.store(whole, Ordering::Relaxed);
         if let Some(status) = followed.refused {
             self.talk.refuse(status);
             self.talk.early.store(!self.gate.body, Ordering::Relaxed);

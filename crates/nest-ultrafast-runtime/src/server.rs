@@ -107,6 +107,11 @@ pub fn force_close_connections() {
     FORCE_CLOSE.store(true, Ordering::Relaxed);
 }
 
+/// The application shuts down, and the installed ExpressAdapter closes the connection of
+/// every response from now on (`markShuttingDown()`,
+/// [`crate::releases::Releases::closes_on_shutdown`]).
+static CLOSES: AtomicBool = AtomicBool::new(false);
+
 /// The server a bootstrap run as application code started (`app.listen()`), until the
 /// process ends.
 static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<Option<u8>>>>> =
@@ -341,19 +346,23 @@ async fn accept_loop(
                         }
                         // Before hyper lets go of an answer whose head is out.
                         let last_word = stream.last_word();
-                        if !stream.widen() {
+                        let widens = stream.widen();
+                        let parts = connection.into_parts();
+                        if widens {
+                            http.max_headers(wire::MAX_HEADERS);
+                        } else if !stream.runs_on(&parts.read_buf).await {
                             break last_word;
                         }
-                        http.max_headers(wire::MAX_HEADERS);
-                        service = connection.into_parts().service;
+                        service = parts.service;
                     };
                     stream.finish(last_word.map(|status| adapter.last_word(main, status))).await;
                 });
             }
-            // `NestApplicationContext.close(signal)`: `onModuleDestroy`, then
-            // `beforeApplicationShutdown`. The server goes on meanwhile, new connections
-            // included.
+            // `NestApplicationContext.close(signal)`: the adapter's `beforeClose()`, then
+            // `onModuleDestroy`, then `beforeApplicationShutdown`. The server goes on
+            // meanwhile, new connections included.
             name = next_signal(&mut signals), if hooks.is_none() => {
+                CLOSES.store(crate::releases::get().closes_on_shutdown, Ordering::Relaxed);
                 let Some(Shutdown { container, .. }) = shutdown.take() else {
                     unreachable!("signals are only listened to with shutdown hooks");
                 };
@@ -595,6 +604,7 @@ async fn respond(
         }
         talk.silence(!main || matches!(adapter, Adapter::Express { .. }));
     }
+    let parked = !matches!(dispatched, Dispatched::Ready(_));
     let (mut outgoing, body) = match dispatched {
         Dispatched::Ready(outgoing) => (outgoing, None),
         // The handler waits for a timer; the realm is free meanwhile.
@@ -627,10 +637,27 @@ async fn respond(
     if !set_by_cors.is_empty() {
         cors::merge(set_by_cors, &mut outgoing);
     }
+    let rest = unread.as_ref().and_then(Unread::take);
+    // An event stream's own `Connection: keep-alive` stays. So does an answer that was
+    // ready while the one in front of it ran: it had no socket yet by which ExpressAdapter
+    // tells that the server closes.
+    if CLOSES.load(Ordering::Relaxed)
+        && !closes(&parts, &[])
+        && !has_connection(&outgoing.headers)
+        && (parked || !talk.queued())
+        && !talk.is_gone()
+    {
+        outgoing
+            .headers
+            .push(("Connection".to_owned(), "close".to_owned()));
+        if rest.is_none() {
+            talk.close_after();
+        }
+    }
     // Node reads and drops what is left of a body before the connection's next request;
     // a connection that closes after this answer closes without.
     let last = closes(&parts, &outgoing.headers);
-    if let Some(rest) = unread.as_ref().and_then(Unread::take) {
+    if let Some(rest) = rest {
         drop_rest(rest, last);
     }
     if http_1_0 && last && !has_connection(&outgoing.headers) {
@@ -639,6 +666,10 @@ async fn respond(
             .push(("Connection".to_owned(), "close".to_owned()));
     }
     let mut response = response(outgoing, talk);
+    if http_1_0 && last {
+        // Else hyper adds a `keep-alive` the client asked for to our `close`.
+        *response.version_mut() = hyper::Version::HTTP_10;
+    }
     if let Some(body) = body {
         *response.body_mut() = body;
     }

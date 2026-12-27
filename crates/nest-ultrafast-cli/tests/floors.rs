@@ -240,6 +240,7 @@ const RELEASES: &[(&str, &str)] = &[
     ("renderCopies", "render_copies"),
     ("toHtmlChecked", "to_html_checked"),
     ("viewSettingsChecked", "view_settings_checked"),
+    ("closesOnShutdown", "closes_on_shutdown"),
 ];
 
 /// The installed releases reach the runtime as the `releases` record: computed by the
@@ -304,9 +305,10 @@ fn the_installed_releases_reach_the_runtime() {
             "12.0.1",
             "5.2.1",
             // All but those of hbs and handlebars, which these installs do not have.
-            &RELEASES[..21]
+            &RELEASES
                 .iter()
                 .map(|(name, _)| *name)
+                .filter(|name| !["toHtmlChecked", "viewSettingsChecked"].contains(name))
                 .collect::<Vec<_>>(),
         ),
         // A mixed install (npm overrides): each switch follows its own package.
@@ -326,6 +328,7 @@ fn the_installed_releases_reach_the_runtime() {
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
                 "renderCopies",
+                "closesOnShutdown",
             ],
         ),
         (
@@ -341,6 +344,7 @@ fn the_installed_releases_reach_the_runtime() {
                 "sseMessageCopy",
                 "sseErrorEvent",
                 "schemaItemsInTurn",
+                "closesOnShutdown",
             ],
         ),
         (
@@ -348,7 +352,7 @@ fn the_installed_releases_reach_the_runtime() {
             "12.5.0",
             "12.5.0",
             "5.3.0",
-            &["schemaItemsInTurn"],
+            &["schemaItemsInTurn", "closesOnShutdown"],
         ),
     ];
     // The statement form of main.ts, and the bootstrap as application code (`app` passed

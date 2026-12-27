@@ -114,6 +114,11 @@ pub struct Releases {
     /// W3 (M22), hbs 4.4.0: a message of its own for a view's data with a `settings` that
     /// has no views directory; before, the `TypeError` of using it.
     pub view_settings_checked: bool,
+    /// C1 (M23), `@nestjs/platform-express` 12.7.0: a response whose head Express writes
+    /// once the application shuts down (from before the first hook on) has `Connection:
+    /// close` and ends its connection; before, connections stay open until the server
+    /// closes.
+    pub closes_on_shutdown: bool,
 }
 
 impl Releases {
@@ -142,6 +147,7 @@ impl Releases {
         render_copies: true,
         to_html_checked: true,
         view_settings_checked: true,
+        closes_on_shutdown: true,
     };
 }
 

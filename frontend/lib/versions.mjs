@@ -240,6 +240,11 @@ export const MODELLED_IN = {
   // (`application/json; a`) is not valid (415); before, what does not parse is skipped.
   // @nestjs/platform-fastify pins it from 12.7.2 on. Carried by the IR's `fastify`.
   fastifyMediaType: { specifier: 'fastify', version: '5.12.10' },
+  // C1 (M23) adapters/express-adapter.js `markShuttingDown()`: every response whose head
+  // Express writes once the application shuts down goes out with `Connection: close` and
+  // ends its connection; before, connections stay open until the server closes. Core
+  // calls the adapter's `beforeClose()` before the first shutdown hook in every 12.x.
+  closesOnShutdown: { specifier: '@nestjs/platform-express', version: '12.7.0' },
   // M17b (D2): cron's `time.js`, the two DST changes after 4.4.0, carried per `CronTime`
   // (`cronReleaseOf`, crates/nest-ultrafast-runtime/src/packages/schedule/cron.rs
   // `CronRelease`) since an application's own cron and the one @nestjs/schedule loads
@@ -294,6 +299,7 @@ export const RELEASES = [
   'renderCopies',
   'toHtmlChecked',
   'viewSettingsChecked',
+  'closesOnShutdown',
 ];
 
 /**
