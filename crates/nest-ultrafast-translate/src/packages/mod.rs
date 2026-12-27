@@ -251,6 +251,11 @@ pub fn enhancers_made<'a>(
             }
         }
     };
+    for gateway in program.providers.iter().filter_map(|p| p.gateway.as_ref()) {
+        for enhancer in gateway.enhancers() {
+            push(std::slice::from_ref(enhancer));
+        }
+    }
     for controller in &program.controllers {
         push(&controller.guards);
         push(&controller.interceptors);
@@ -331,6 +336,9 @@ pub fn used(program: &Program) -> Vec<&'static dyn Package> {
                     .chain(&route.pipes),
             );
         }
+    }
+    for gateway in program.providers.iter().filter_map(|p| p.gateway.as_ref()) {
+        all.extend(gateway.enhancers());
     }
     all.extend(program.bootstrap.globals.iter().map(|g| &g.enhancer));
     enhancers(&all, &mut specifiers);

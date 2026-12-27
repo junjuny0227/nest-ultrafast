@@ -183,8 +183,24 @@ impl Options {
     }
 }
 
+/// `exceptionFactory(errors)`; an error is the exception it makes.
+pub type ExceptionFactory = Arc<dyn Fn(Value) -> Outcome + Send + Sync>;
+
+/// What a [`Failure`] is about.
+enum Of {
+    /// A property, with its value.
+    Property(String, Value),
+    /// One the class does not have (`forbidNonWhitelisted`).
+    Unlisted(String, Value),
+    /// The whole value: class-validator's `unknownValue`.
+    Value,
+    /// The whole parameter: the pipe's own check, with `metadata.data` or `metadata.type`.
+    Parameter(&'static str),
+}
+
 /// One `ValidationError`: a property and its failed constraints, in order.
 struct Failure {
+    of: Of,
     constraints: Vec<(&'static str, String)>,
 }
 
@@ -196,23 +212,64 @@ impl Failure {
             None => self.constraints.push((name, message)),
         }
     }
+
+    /// The `ValidationError` an `exceptionFactory` gets (without a `target`, as Nest asks
+    /// for).
+    fn to_js(&self) -> Value {
+        let constraints = self.constraints.iter();
+        let constraints = constraints.map(|(name, message)| (*name, Value::str(message)));
+        let constraints = Value::object(constraints.collect());
+        let none = || Value::array(Vec::new());
+        let (value, property, children) = match &self.of {
+            Of::Property(name, value) => (value.clone(), Value::str(name), none()),
+            Of::Unlisted(name, value) => (value.clone(), Value::str(name), Value::Undefined),
+            Of::Value => (Value::Undefined, Value::Undefined, none()),
+            Of::Parameter(name) => {
+                return Value::object(vec![
+                    ("property", Value::str(name)),
+                    ("constraints", constraints),
+                    ("children", none()),
+                ]);
+            }
+        };
+        let mut error = js::Object::instance_of("ValidationError");
+        error.set("value".into(), value);
+        error.set("property".into(), property);
+        error.set("children".into(), children);
+        error.set("constraints".into(), constraints);
+        Value::from_object(error)
+    }
 }
 
 /// The `ValidationPipe` as a pipe of the pipeline.
 pub fn validation_pipe(options: Options) -> Pipe {
+    made(options, None)
+}
+
+/// The same with `exceptionFactory`.
+pub fn validation_pipe_with(options: Options, factory: ExceptionFactory) -> Pipe {
+    made(options, Some(factory))
+}
+
+fn made(options: Options, factory: Option<ExceptionFactory>) -> Pipe {
     Arc::new(move |value, metadata| {
-        let metadata = metadata.clone();
+        let (metadata, factory) = (metadata.clone(), factory.clone());
         Ok(js::async_fn(async move {
-            transform(options, value, &metadata).await
+            transform(options, factory.as_ref(), value, &metadata).await
         }))
     })
 }
 
 /// `ValidationPipe.transform(value, metadata)`
-async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) -> Outcome {
+async fn transform(
+    options: Options,
+    factory: Option<&ExceptionFactory>,
+    value: Value,
+    metadata: &ArgumentMetadata,
+) -> Outcome {
     // `toValidate(metadata)`: a custom decorator's value only with
     // `validateCustomDecorators`.
-    if metadata.param_type == ParamType::Custom && !options.validate_custom_decorators {
+    if metadata.param_type.token() == "custom" && !options.validate_custom_decorators {
         return Ok(if options.transform {
             transform_primitive(value, metadata)?
         } else {
@@ -269,8 +326,9 @@ async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) 
     js::await_value(Value::Promise(settled)).await?;
     if !failures.is_empty() {
         // `throw await this.exceptionFactory(errors)`
+        let exception = exception(&options, factory, failures);
         js::await_value(Value::Undefined).await?;
-        return Err(exception(&options, failures));
+        return Err(exception);
     }
     // `@nestjs/common` 12.2.0 added this check together with R9's change, so the R9
     // switch tells whether the installed release has it (U1).
@@ -279,13 +337,18 @@ async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) 
         js::await_value(Value::Undefined).await?;
         js::await_value(Value::Undefined).await?;
         let failure = Failure {
+            of: Of::Parameter(match metadata.data {
+                Some(data) if !data.is_empty() => data,
+                _ => metadata.param_type.token(),
+            }),
             constraints: vec![(
                 "isObject",
                 "Validation failed (object is expected)".to_owned(),
             )],
         };
+        let exception = exception(&options, factory, vec![failure]);
         js::await_value(Value::Undefined).await?;
-        return Err(exception(&options, vec![failure]));
+        return Err(exception);
     }
     let entity = if is_primitive {
         original_entity
@@ -481,6 +544,7 @@ fn validate(dto: &Dto, entity: &Value, options: &Options) -> Result<Vec<Failure>
     let mut failures = Vec::new();
     if options.forbid_unknown_values == Some(true) && !dto.has_rules() {
         failures.push(Failure {
+            of: Of::Value,
             constraints: vec![(
                 "unknownValue",
                 "an unknown value was passed to the validate function".to_owned(),
@@ -498,7 +562,9 @@ fn validate(dto: &Dto, entity: &Value, options: &Options) -> Result<Vec<Failure>
         let not_allowed: Vec<JsString> = keys.into_iter().filter(|k| !dto.validates(k)).collect();
         if options.forbid_non_whitelisted == Some(true) {
             for property in not_allowed {
+                let value = object.borrow().get(&property).cloned();
                 failures.push(Failure {
+                    of: Of::Unlisted(property.to_string(), value.unwrap_or(Value::Undefined)),
                     constraints: vec![(
                         "whitelistValidation",
                         format!("property {property} should not exist"),
@@ -518,6 +584,7 @@ fn validate(dto: &Dto, entity: &Value, options: &Options) -> Result<Vec<Failure>
         }
         let value = js::get(entity, property)?;
         let mut failure = Failure {
+            of: Of::Property((*property).to_owned(), value.clone()),
             constraints: Vec::new(),
         };
         if rules.contains(&Rule::IsOptional) && value.is_nullish() {
@@ -558,7 +625,20 @@ fn replace(text: &str, pattern: &str, replacement: &str) -> String {
 
 /// The default `exceptionFactory`: `new BadRequestException(messages)`, or
 /// `new BadRequestException()` with `disableErrorMessages`.
-fn exception(options: &Options, failures: Vec<Failure>) -> Thrown {
+fn exception(
+    options: &Options,
+    factory: Option<&ExceptionFactory>,
+    failures: Vec<Failure>,
+) -> Thrown {
+    if let Some(factory) = factory {
+        let errors = failures.into_iter().map(|failure| failure.to_js());
+        return match factory(Value::array(errors.collect())) {
+            Err(thrown) => thrown,
+            Ok(_) => Thrown::unsupported(
+                "an `exceptionFactory` of `ValidationPipe` that returns no exception".to_owned(),
+            ),
+        };
+    }
     if options.disable_error_messages {
         return Thrown::builtin(400, "Bad Request", &[]);
     }

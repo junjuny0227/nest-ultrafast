@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 38;
+pub const IR_VERSION: u32 = 39;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -37,6 +37,9 @@ pub struct Program {
     /// to them by index.
     #[serde(default)]
     pub schemas: Vec<SchemaDef>,
+    /// The installed packages of the gateways (M24), if there are any.
+    #[serde(default)]
+    pub gateway_releases: Option<nest_ultrafast_lir::GatewayReleases>,
 }
 
 /// A schema `const` (M21).
@@ -377,6 +380,8 @@ pub enum EnhancerKind {
     Guard,
     Interceptor,
     Pipe,
+    /// An exception filter (`@UseFilters()` of a gateway).
+    Filter,
 }
 
 /// An enhancer registered for the whole application.
@@ -452,6 +457,9 @@ pub struct ValidationOptions {
     pub skip_missing_properties: Option<bool>,
     pub stop_at_first_error: Option<bool>,
     pub validate_custom_decorators: Option<bool>,
+    /// The [`Program::functions`] entry of `exceptionFactory`, which throws the exception
+    /// it is to return.
+    pub exception_factory: Option<String>,
 }
 
 /// `ParseFilePipe`'s options, as literals.
@@ -708,6 +716,15 @@ pub enum ProviderEntry {
 }
 
 impl ProviderEntry {
+    /// The class that Nest makes the instance of, if it is one of the application.
+    pub fn class_id(&self) -> Option<&str> {
+        match self {
+            ProviderEntry::Class { class, .. } => class.as_deref(),
+            ProviderEntry::UseClass { class, .. } => Some(class),
+            _ => None,
+        }
+    }
+
     pub fn source(&self) -> &Source {
         match self {
             ProviderEntry::Class { source, .. }
@@ -811,6 +828,83 @@ pub struct Provider {
     /// field initializers; empty when there is none.
     #[serde(default)]
     pub constructor: Vec<Stmt>,
+    /// `@Catch()` of an exception filter: the names of its classes, empty for any error.
+    #[serde(default)]
+    pub catches: Option<Vec<String>>,
+    /// `@WebSocketGateway()` (M24).
+    #[serde(default)]
+    pub gateway: Option<Gateway>,
+}
+
+/// A `@WebSocketGateway()` class: what its decorators say. Its methods, the message
+/// handlers and hooks too, are [`Provider::methods`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Gateway {
+    /// The arguments of the decorator, evaluated once at startup.
+    pub port: Option<Expr>,
+    pub options: Option<Expr>,
+    /// The method that sets the properties with `@WebSocketServer()`, if there are any.
+    #[serde(default)]
+    pub set_server: Option<String>,
+    pub guards: Vec<Enhancer>,
+    pub interceptors: Vec<Enhancer>,
+    pub pipes: Vec<Enhancer>,
+    pub filters: Vec<Enhancer>,
+    pub metadata: Vec<MetadataEntry>,
+    /// In the order of the methods.
+    pub handlers: Vec<MessageHandler>,
+    /// `handleConnection()` and `handleDisconnect()` with `@UseFilters()` of their own.
+    #[serde(default)]
+    pub hook_filters: Vec<HookFilters>,
+}
+
+impl Gateway {
+    /// Its guards, interceptors, exception filters and pipes in the order in which Nest
+    /// collects them (`DependenciesScanner`): of each kind the class's, then the
+    /// methods'; then the parameters' pipes.
+    pub fn enhancers(&self) -> impl Iterator<Item = &Enhancer> {
+        let handlers = || self.handlers.iter();
+        let hooks = self.hook_filters.iter().flat_map(|h| &h.filters);
+        (self.guards.iter())
+            .chain(handlers().flat_map(|h| &h.guards))
+            .chain(&self.interceptors)
+            .chain(handlers().flat_map(|h| &h.interceptors))
+            .chain(&self.filters)
+            .chain(handlers().flat_map(|h| &h.filters))
+            .chain(hooks)
+            .chain(&self.pipes)
+            .chain(handlers().flat_map(|h| &h.pipes))
+            .chain(
+                handlers()
+                    .flat_map(|h| h.params.iter().flatten())
+                    .flat_map(|p| &p.pipes),
+            )
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HookFilters {
+    pub method: String,
+    pub filters: Vec<Enhancer>,
+}
+
+/// A method with `@SubscribeMessage(message)`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageHandler {
+    pub method: String,
+    /// The argument of the decorator, evaluated once at startup.
+    pub message: Expr,
+    /// By position: `None` for one without a decorator beside others with one. When none has
+    /// one, the client, the data and the acknowledgement.
+    pub params: Vec<Option<Param>>,
+    pub guards: Vec<Enhancer>,
+    pub interceptors: Vec<Enhancer>,
+    pub pipes: Vec<Enhancer>,
+    pub filters: Vec<Enhancer>,
+    pub metadata: Vec<MetadataEntry>,
 }
 
 /// A dependency: a constructor parameter (`private readonly cats: CatsService`), or a
@@ -1051,6 +1145,13 @@ pub enum ParamDecorator {
     UploadedFile,
     /// `@UploadedFiles()`: `req.files`.
     UploadedFiles,
+    /// `@ConnectedSocket()` of a message handler, or its first parameter when none has a
+    /// decorator.
+    ConnectedSocket,
+    /// `@MessageBody()`, or the second.
+    MessageBody,
+    /// The third parameter when none has a decorator, also of a handler that has fewer.
+    Acknowledgement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1327,6 +1428,16 @@ pub enum Expr {
     },
     /// `context.switchToHttp().getResponse().statusCode`
     ContextStatus {
+        context: String,
+    },
+    /// `context.getType()`, `context.switchToWs().getClient()`, ...
+    ContextMessage {
+        context: String,
+        part: nest_ultrafast_lir::MessagePart,
+    },
+    /// `super.catch(exception, host)` of a filter that extends `BaseWsExceptionFilter`.
+    BaseWsFilter {
+        exception: Box<Expr>,
         context: String,
     },
     /// `context.getClass().name` or `context.getHandler().name`

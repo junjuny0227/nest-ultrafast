@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod body;
+mod gateway;
 
 use body::{Context, Printer};
 
@@ -359,7 +360,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     // unused or assigned without being read, and methods unused.
     line(
         w,
-        "#![allow(unreachable_code, unused_labels, unused_variables, unused_mut, unused_assignments, non_snake_case, non_upper_case_globals, dead_code)]",
+        "#![allow(unreachable_code, unused_labels, unused_variables, unused_mut, unused_assignments, unused_braces, non_snake_case, non_upper_case_globals, dead_code)]",
     );
     line(w, "");
     line(w, "use std::{process::ExitCode, sync::Arc};");
@@ -878,6 +879,7 @@ fn entry_main(
     );
     line(w, "            Ok((container, providers))");
     line(w, "        }),");
+    line(w, &gateway::plan_code(program, names, functions)?);
     line(
         w,
         "        routes: Box::new(move |container: &Container| -> Result<App, String> {",
@@ -1449,6 +1451,25 @@ fn schema_functions(program: &lir::Program) -> Vec<lir::FuncId> {
     out
 }
 
+/// The `exceptionFactory` functions of the pipes.
+fn exception_factories(program: &lir::Program) -> impl Iterator<Item = lir::FuncId> {
+    let routes = program.routes.iter().map(|route| &route.params);
+    let handlers = program
+        .gateways
+        .iter()
+        .flat_map(|gateway| &gateway.handlers);
+    routes
+        .chain(handlers.map(|handler| &handler.params))
+        .flatten()
+        .flat_map(|param| &param.pipes)
+        .filter_map(|pipe| match pipe {
+            lir::Enhancer::ValidationPipe {
+                exception_factory, ..
+            } => *exception_factory,
+            _ => None,
+        })
+}
+
 /// The functions without `this` that code calls ([`lir::Op::CallFunction`]): the
 /// application's top-level functions, as `function_<id>`.
 fn helpers_code(
@@ -1460,6 +1481,7 @@ fn helpers_code(
     // The entry file's code, which `main()` calls ([`lir::Bootstrap::entry`]).
     called.extend(program.bootstrap.entry);
     called.extend(schema_functions(program));
+    called.extend(exception_factories(program));
     for function in &program.functions {
         let mut each = |op: &lir::Op| {
             if let lir::Op::CallFunction { function, .. } = op {
@@ -1750,11 +1772,7 @@ impl<'a> Enhancers<'a> {
     }
 
     fn code(&self, kind: packages::Kind, enhancer: &lir::Enhancer) -> Result<String, String> {
-        let role = |role: lir::Role| match role {
-            lir::Role::Injectable => "di::Role::Injectable",
-            lir::Role::Enhancer => "di::Role::Enhancer",
-        };
-        let (instance, method, args) = match enhancer {
+        let (instance, call) = match enhancer {
             lir::Enhancer::ParsePipe { pipe, options } => {
                 let given = format!(
                     "pipes::Options::new({}, {:?}, {})",
@@ -1804,11 +1822,24 @@ impl<'a> Enhancers<'a> {
                     options.from_12_7_0
                 ));
             }
-            lir::Enhancer::ValidationPipe { options } => {
-                return Ok(format!(
-                    "validation::validation_pipe({})",
-                    validation_options(options)
-                ));
+            lir::Enhancer::ValidationPipe {
+                options,
+                exception_factory,
+            } => {
+                let options = validation_options(options);
+                return Ok(match *exception_factory {
+                    None => format!("validation::validation_pipe({options})"),
+                    Some(id) => {
+                        let errors = match self.program.functions[id as usize].params {
+                            0 => "",
+                            _ => "errors",
+                        };
+                        format!(
+                            "validation::validation_pipe_with({options}, Arc::new(|errors| {}({errors})))",
+                            body::function_name(id)
+                        )
+                    }
+                });
             }
             lir::Enhancer::ClassSerializer => {
                 return Ok("serializer::class_serializer_interceptor()".to_owned());
@@ -1853,10 +1884,27 @@ impl<'a> Enhancers<'a> {
                 return support(specifier)?.rust_enhancer(name, kind, &|ty| {
                     format!(
                         "container.instance::<{ty}>({module}, {class}, {})",
-                        role(*r)
+                        role_code(*r)
                     )
                 });
             }
+            lir::Enhancer::Class { .. } | lir::Enhancer::Instance { .. } => {
+                self.method_call(enhancer)?
+            }
+        };
+        let (wrapper, params) = match kind {
+            packages::Kind::Guard => ("guard", "ctx"),
+            packages::Kind::Interceptor => ("interceptor", "ctx, next"),
+            packages::Kind::Pipe => ("pipe", "v, m"),
+        };
+        Ok(format!(
+            "pipeline::{wrapper}({{ let e = {instance}; move |{params}| {call} }})"
+        ))
+    }
+
+    /// An enhancer of the application: its instance, and the call of its method on `e`.
+    fn method_call(&self, enhancer: &lir::Enhancer) -> Result<(String, String), String> {
+        let (instance, method, args) = match enhancer {
             lir::Enhancer::Class {
                 module,
                 class,
@@ -1867,7 +1915,7 @@ impl<'a> Enhancers<'a> {
                 format!(
                     "container.instance::<{}>({module}, {class}, {})",
                     self.names.types[*class as usize],
-                    role(*r)
+                    role_code(*r)
                 ),
                 *method,
                 args,
@@ -1877,6 +1925,7 @@ impl<'a> Enhancers<'a> {
                 method,
                 args,
             } => (format!("Arc::clone(&new_{instance})"), *method, args),
+            _ => return Err("an enhancer that is no class of the application".to_owned()),
         };
         let ident = self.names.methods[method as usize]
             .as_deref()
@@ -1891,15 +1940,14 @@ impl<'a> Enhancers<'a> {
                 lir::EnhancerArg::Undefined => "Value::Undefined",
             })
             .collect();
-        let (wrapper, params) = match kind {
-            packages::Kind::Guard => ("guard", "ctx"),
-            packages::Kind::Interceptor => ("interceptor", "ctx, next"),
-            packages::Kind::Pipe => ("pipe", "v, m"),
-        };
-        Ok(format!(
-            "pipeline::{wrapper}({{ let e = {instance}; move |{params}| e.{ident}({}) }})",
-            args.join(", ")
-        ))
+        Ok((instance, format!("e.{ident}({})", args.join(", "))))
+    }
+}
+
+fn role_code(role: lir::Role) -> &'static str {
+    match role {
+        lir::Role::Injectable => "di::Role::Injectable",
+        lir::Role::Enhancer => "di::Role::Enhancer",
     }
 }
 
@@ -1921,18 +1969,14 @@ fn validation_options(options: &lir::ValidationOptions) -> String {
     )
 }
 
-/// `Route::pipeline(...)` with its `pipeline::Handler` and headers.
-fn route_code<'a>(
-    route: &'a lir::Route,
+/// The `ParamSpec`s of a route or a message handler, as a `vec![]`.
+fn params_code<'a>(
+    params: &'a [lir::Param],
     enhancers: &mut Enhancers<'a>,
-    controller: &str,
-    names: &Names,
     functions: &Functions<'_>,
 ) -> Result<String, String> {
-    let guards = enhancers.list(packages::Kind::Guard, &route.guards)?;
-    let interceptors = enhancers.list(packages::Kind::Interceptor, &route.interceptors)?;
-    let mut params = Vec::new();
-    for param in &route.params {
+    let mut specs = Vec::new();
+    for param in params {
         let read = |extract: &lir::Extract| match extract {
             lir::Extract::Param { name: Some(name) } => format!("req.param({name:?})"),
             lir::Extract::Param { name: None } => "req.params()".to_owned(),
@@ -1946,8 +1990,12 @@ fn route_code<'a>(
             lir::Extract::Request => "req.js_object()".to_owned(),
             lir::Extract::File => "req.uploaded_file()".to_owned(),
             lir::Extract::Files => "req.uploaded_files()".to_owned(),
-            lir::Extract::Custom { .. } | lir::Extract::Response => {
-                unreachable!("a custom decorator's or `@Res()`'s value is no read")
+            lir::Extract::Custom { .. }
+            | lir::Extract::Response
+            | lir::Extract::Socket
+            | lir::Extract::Payload { .. }
+            | lir::Extract::Acknowledgement => {
+                unreachable!("a value that is not read from the request")
             }
         };
         let extract = match &param.extract {
@@ -1966,6 +2014,9 @@ fn route_code<'a>(
                 )
             }
             lir::Extract::Response => "Extract::Response".to_owned(),
+            lir::Extract::Socket => "Extract::Socket".to_owned(),
+            lir::Extract::Payload { name } => format!("Extract::Payload({name:?})"),
+            lir::Extract::Acknowledgement => "Extract::Acknowledgement".to_owned(),
             other => format!(
                 "Extract::Request(Box::new(|req: &Request| {}))",
                 read(other)
@@ -1977,6 +2028,9 @@ fn route_code<'a>(
             lir::ParamType::Body => "Body",
             lir::ParamType::Headers => "Headers",
             lir::ParamType::Custom => "Custom",
+            lir::ParamType::Socket => "Socket",
+            lir::ParamType::Payload => "Payload",
+            lir::ParamType::Acknowledgement => "Acknowledgement",
         };
         let data = match &param.data {
             Some(key) => format!("Some({key:?})"),
@@ -1991,12 +2045,26 @@ fn route_code<'a>(
             Some(i) => format!("Some(Arc::clone(&schema_{i}))"),
             None => "None".to_owned(),
         };
-        params.push(format!(
+        specs.push(format!(
             "ParamSpec {{ index: {}, extract: {extract}, metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype}, schema: {schema} }}, pipes: {} }}",
             param.index,
             enhancers.list(packages::Kind::Pipe, &param.pipes)?
         ));
     }
+    Ok(format!("vec![{}]", specs.join(", ")))
+}
+
+/// `Route::pipeline(...)` with its `pipeline::Handler` and headers.
+fn route_code<'a>(
+    route: &'a lir::Route,
+    enhancers: &mut Enhancers<'a>,
+    controller: &str,
+    names: &Names,
+    functions: &Functions<'_>,
+) -> Result<String, String> {
+    let guards = enhancers.list(packages::Kind::Guard, &route.guards)?;
+    let interceptors = enhancers.list(packages::Kind::Interceptor, &route.interceptors)?;
+    let params = params_code(&route.params, enhancers, functions)?;
     let ident = names.methods[route.handler as usize]
         .as_deref()
         .ok_or("a route handler that is not a method")?;
@@ -2024,7 +2092,7 @@ fn route_code<'a>(
         headers.push_str(&format!(".render({view:?})"));
     }
     Ok(format!(
-        "Route::pipeline(Method::{}, {:?}, {}, Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {guards}, interceptors: {interceptors}, params: vec![{}], arity: {}, call: Box::new({{ let c = Arc::clone(&{controller}); move |args: Vec<Value>| c.{ident}({}) }}) }}){headers}",
+        "Route::pipeline(Method::{}, {:?}, {}, Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {guards}, interceptors: {interceptors}, params: {}, arity: {}, call: Box::new({{ let c = Arc::clone(&{controller}); move |args: Vec<Value>| c.{ident}({}) }}) }}){headers}",
         method_name(route.method),
         route.path,
         route.status,
@@ -2032,7 +2100,7 @@ fn route_code<'a>(
         route.handler_name,
         metadata_code(&route.class_metadata, functions)?,
         metadata_code(&route.handler_metadata, functions)?,
-        params.join(", "),
+        params,
         route.arity,
         args.join(", "),
     ))

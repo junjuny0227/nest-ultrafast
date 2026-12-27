@@ -178,12 +178,13 @@ import swagger from './swagger.mjs';
 import throttler from './throttler.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
 import valibot from './valibot.mjs';
+import websockets from './websockets.mjs';
 import zod from './zod.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
 // cron before @nestjs/schedule: the cron nested in @nestjs/schedule's own `node_modules`
 // declares `CronJob` too, and its declarations are cron's.
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler, cron, luxon, schedule, zod, valibot, hbs];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler, cron, luxon, schedule, zod, valibot, hbs, websockets];
 
 /**
  * Package modules whose readers have not landed yet (none since M17). They are left out

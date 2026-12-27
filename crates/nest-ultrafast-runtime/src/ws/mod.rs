@@ -37,6 +37,11 @@ use crate::{
 pub use frames::{Message, ProtocolError};
 pub use socket::{Batched, Client, CloseError, Data, ReadyState};
 
+/// `normalizePath()` of `@nestjs/common`.
+pub(crate) fn normalize_path(path: &str) -> String {
+    handshake::normalize_path(path)
+}
+
 /// The application behind a [`Server`]: a gateway, or several that share a path. Every
 /// method runs with the realm held.
 pub trait Gateway: Send + Sync {

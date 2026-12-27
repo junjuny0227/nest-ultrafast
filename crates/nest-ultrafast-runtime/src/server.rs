@@ -426,9 +426,20 @@ async fn serve_connection(
         .await;
 }
 
+/// The gateways of an application whose ports are to be opened, or are open.
+pub(crate) enum Gateways {
+    Closed(ws::Setup),
+    Open(WebSockets),
+}
+
+/// Opens the ports of the gateways' own, and serves them on the runtime.
+pub(crate) fn open(setup: ws::Setup) -> io::Result<WebSockets> {
+    crate::io::block_on(WebSockets::start(Some(Gateways::Closed(setup))))
+}
+
 /// The gateways of an application, and the ports they opened.
 #[derive(Default)]
-struct WebSockets {
+pub(crate) struct WebSockets {
     setup: ws::Setup,
     /// The gateways on the application's port.
     shared: Option<Arc<ws::Endpoint>>,
@@ -438,9 +449,11 @@ struct WebSockets {
 }
 
 impl WebSockets {
-    async fn start(setup: Option<ws::Setup>) -> io::Result<WebSockets> {
-        let Some(setup) = setup else {
-            return Ok(WebSockets::default());
+    async fn start(gateways: Option<Gateways>) -> io::Result<WebSockets> {
+        let setup = match gateways {
+            None => return Ok(WebSockets::default()),
+            Some(Gateways::Open(open)) => return Ok(open),
+            Some(Gateways::Closed(setup)) => setup,
         };
         let (closing, closed) = watch::channel(false);
         let ports = setup

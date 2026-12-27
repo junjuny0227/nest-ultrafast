@@ -43,6 +43,7 @@ pub use class::{Class, Getter, Transform};
 pub use crypto::random_uuid;
 pub use function::Function;
 pub use inspect::{console_error, console_log};
+pub(crate) use promise::next_tick;
 pub use promise::{async_fn, await_value, promise_all, promise_resolve, run_microtasks};
 pub use string::JsString;
 pub use value::{Object, Shared, TypeError, Value};
@@ -364,7 +365,15 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
             if let Some(error) = getter_only(&target, &key) {
                 return Err(error.into());
             }
-            if target.node().is_some() || target.thrown().is_some() {
+            // `client.userId = id`: free, unless the object has a property of that name.
+            let free = matches!(
+                target.node(),
+                Some(node::NodeObject::Opaque(opaque))
+                    if opaque.members.is_some_and(|members| {
+                        members(opaque, &key.to_string_lossy()).is_none()
+                    })
+            );
+            if !free && (target.node().is_some() || target.thrown().is_some()) {
                 return Err(Thrown::unsupported(format!(
                     "setting `{key}` on a built-in object of Node (a `Buffer`, `URL`, ...) or a caught error"
                 )));

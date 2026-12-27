@@ -83,6 +83,9 @@ impl LuxonDateTime {
 #[derive(Clone)]
 pub struct Opaque {
     pub what: &'static str,
+    /// For an object the application may set properties of its own on (`client.userId =
+    /// id`): reads those it was made with.
+    pub members: Option<Members>,
     pub state: std::sync::Arc<dyn std::any::Any + Send + Sync>,
 }
 
@@ -99,8 +102,34 @@ pub fn opaque_value(
 ) -> Value {
     Value::from_object(Object::node_object(NodeObject::Opaque(Opaque {
         what,
+        members: None,
         state,
     })))
+}
+
+/// `object.name` of an object of a package that the application may add properties to:
+/// `None` when it has no such property, so that it is `undefined` until the application
+/// sets it. A property that is not reproduced is an error.
+pub type Members = fn(&Opaque, &str) -> Option<Result<Value, Thrown>>;
+
+/// The same, for an object the application may set properties on ([`Opaque::members`]).
+pub fn open_value(
+    what: &'static str,
+    state: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    members: Members,
+) -> Value {
+    Value::from_object(Object::node_object(NodeObject::Opaque(Opaque {
+        what,
+        members: Some(members),
+        state,
+    })))
+}
+
+impl Opaque {
+    /// Its state, when that is a `T`.
+    pub fn state<T: Send + Sync + 'static>(&self) -> Option<std::sync::Arc<T>> {
+        std::sync::Arc::clone(&self.state).downcast::<T>().ok()
+    }
 }
 
 /// The state of `value` when it is an opaque object of type `T` ([`opaque_value`]).
@@ -109,9 +138,7 @@ pub fn opaque_of<T: Send + Sync + 'static>(value: &Value) -> Option<std::sync::A
         return None;
     };
     match object.borrow().node() {
-        Some(NodeObject::Opaque(opaque)) => {
-            std::sync::Arc::clone(&opaque.state).downcast::<T>().ok()
-        }
+        Some(NodeObject::Opaque(opaque)) => opaque.state(),
         _ => None,
     }
 }
@@ -775,6 +802,11 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
     }
     let node = object.node()?;
     let name = key.to_string_lossy();
+    if let NodeObject::Opaque(opaque) = node
+        && let Some(members) = opaque.members
+    {
+        return Some(members(opaque, &name).unwrap_or(Ok(Value::Undefined)));
+    }
     let value = match node {
         NodeObject::Buffer(bytes) => {
             if name == "length" || name == "byteLength" {

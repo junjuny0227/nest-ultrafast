@@ -32,7 +32,10 @@ use std::{
     fmt,
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll, Wake, Waker},
 };
 
@@ -56,6 +59,26 @@ fn enqueue(job: Job) {
     lock(&MICROTASKS).push_back(job);
 }
 
+/// Node's `process.nextTick()` queue, for what the runtime does behind the microtasks of
+/// the code that runs now, but before Node's next event-loop callback.
+static TICKS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+static TICKING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn next_tick(job: impl FnOnce() + Send + 'static) {
+    lock(&TICKS).push_back(Box::new(job));
+    TICKING.store(true, Ordering::Release);
+}
+
+fn tick() -> Option<Job> {
+    if !TICKING.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut ticks = lock(&TICKS);
+    let job = ticks.pop_front();
+    TICKING.store(!ticks.is_empty(), Ordering::Release);
+    job
+}
+
 /// Rejections nothing can handle any more (the promise an `async` timer callback of the
 /// application returned, [`super::timers`]), in the order they happened.
 static UNHANDLED: Mutex<VecDeque<Thrown>> = Mutex::new(VecDeque::new());
@@ -77,7 +100,7 @@ pub fn run_microtasks() {
             return;
         }
         let job = lock(&MICROTASKS).pop_front();
-        match job {
+        match job.or_else(tick) {
             Some(job) => job(),
             None => {
                 let rejected = lock(&UNHANDLED).pop_front();

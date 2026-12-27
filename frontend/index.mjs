@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { appGetProviders, checkAppLogger, readBootstrap, resolveContext } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
+import { checkGateways } from './lib/gateways.mjs';
 import { checkEnvFileLoads, checkModuleStatements, compileEntities, moduleScope, setAppDirectory } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { onFastify, readAdapter } from './lib/fastify.mjs';
@@ -26,7 +27,7 @@ import { loadProject } from './lib/project.mjs';
 import { schemasOf } from './lib/standard-schema.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 38;
+export const IR_VERSION = 39;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -40,12 +41,13 @@ function main() {
     const bootstrap = readBootstrap(project, bag);
     checkTopLevelPackageCalls(project, bag);
     if (bootstrap) {
-      const { globals, modules, controllers, providers, dtos, moduleOf, renders } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
+      const { globals, modules, controllers, providers, dtos, moduleOf, renders, gateways } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
       const entities = compileEntities(project, bag);
       resolveContext(bootstrap, moduleOf, bag);
       const appGets = appGetProviders(bootstrap, providers, controllers, bag, modules);
       checkAppLogger(bootstrap, modules, bag);
       (onFastify() ? checkFastifyViews : checkViews)(project, bootstrap.views, renders, bag);
+      const gatewayReleases = checkGateways(gateways, { adapter: bootstrap.webSocketAdapter, coreDir: bootstrap.coreDir, fastify: onFastify(), usesAdapter: bootstrap.usesWebSocketAdapter }, bag);
       // After the code is compiled: a load the compiler refused is reported once.
       checkEnvFileLoads(project, bag);
       // Then module-level code the binary would leave out, also unread values (NU0004).
@@ -95,6 +97,7 @@ function main() {
             providers,
             dtos,
             entities,
+            ...(gatewayReleases ? { gatewayReleases } : {}),
             ...moduleScope(),
             ...(schemasOf(project.program).length > 0 ? { schemas: schemasOf(project.program) } : {}),
           },

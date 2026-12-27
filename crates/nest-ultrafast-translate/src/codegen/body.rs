@@ -157,6 +157,8 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
             }
             Op::ContextRequest { param }
             | Op::ContextStatus { param }
+            | Op::ContextMessage { param, .. }
+            | Op::BaseWsFilter { param }
             | Op::ContextName { param, .. }
             | Op::Reflect { param, .. }
             | Op::Handle { param } => {
@@ -1078,6 +1080,22 @@ impl<'p> Printer<'p> {
             Op::ContextStatus { param } => {
                 b.stack.push(Operand::expr(format!("s{param}.status_code()")))
             }
+            Op::ContextMessage { param, part } => {
+                let read = match part {
+                    lir::MessagePart::Type => "kind()",
+                    lir::MessagePart::Client => "message()?.client",
+                    lir::MessagePart::Data => "message()?.data",
+                    lir::MessagePart::Pattern => "message()?.pattern",
+                };
+                b.stack.push(Operand::expr(format!("s{param}.{read}")))
+            }
+            Op::BaseWsFilter { param } => {
+                let exception = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "gateway::base_filter({}, &s{param})?",
+                    exception.by_ref()
+                )));
+            }
             Op::ContextName { param, target } => b.stack.push(Operand::expr(format!(
                 "s{param}.name({})",
                 reflect_target(*target)
@@ -1263,6 +1281,9 @@ impl<'p> Printer<'p> {
                         format!("Resolve {{ provider: {provider} }}")
                     }
                     lir::BootCall::Site { site } => format!("Site {{ site: {site} }}"),
+                    lir::BootCall::WebSocketAdapter { options } => {
+                        format!("WebSocketAdapter {{ options: {options} }}")
+                    }
                     lir::BootCall::EnableCors { options } => {
                         format!("EnableCors {{ options: {options} }}")
                     }
@@ -1851,6 +1872,8 @@ mod tests {
             packages: vec![],
             schemas: vec![],
             package_classes: vec![],
+            gateways: Vec::new(),
+            gateway_releases: None,
             routes: vec![],
         };
         let cx = Context {

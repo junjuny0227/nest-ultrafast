@@ -28,7 +28,14 @@
 //! each value and each factory function ([`Code`]); everything about tokens, modules and
 //! order is decided here.
 
-use std::{any::Any, collections::HashMap, sync::Arc};
+use std::{
+    any::Any,
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use crate::{
     exception::Thrown,
@@ -1491,6 +1498,25 @@ pub struct Container {
     init: Vec<(String, Option<Hook>, Option<Hook>)>,
 }
 
+/// Runs `done` in the job that settles the last promise of `outcomes`, if none is rejected.
+fn when_fulfilled<'a>(outcomes: impl Iterator<Item = &'a Result<Value, Thrown>>, done: fn()) {
+    let pending: Vec<_> = outcomes
+        .filter_map(|outcome| match outcome {
+            Ok(Value::Promise(promise)) => Some(Arc::clone(promise)),
+            _ => None,
+        })
+        .collect();
+    let left = Arc::new(AtomicUsize::new(pending.len()));
+    for promise in pending {
+        let left = Arc::clone(&left);
+        promise.then(move |settled| {
+            if settled.is_ok() && left.fetch_sub(1, Ordering::Relaxed) == 1 {
+                done();
+            }
+        });
+    }
+}
+
 impl Container {
     /// `NestFactory.create()` and `app.init()`: plans the graph, creates every instance
     /// and runs `onModuleInit`, then `onApplicationBootstrap`. An error is what Nest
@@ -1629,7 +1655,7 @@ impl Container {
     /// after them) go to the application's own logger, if set; Nest's `ConsoleLogger`
     /// prints them, the binary does not, but they count for the next timestamped line.
     pub fn init(&self) -> Result<(), String> {
-        self.initialize().map_err(|failed| match failed {
+        self.initialize(None).map_err(|failed| match failed {
             InitError::Hook(message) => message,
             InitError::Logger(thrown) => {
                 format!("the application's logger threw {}", thrown.report())
@@ -1638,8 +1664,9 @@ impl Container {
     }
 
     /// [`Container::init`], with what failed: a hook (Nest's message), or the
-    /// application's own logger (what it threw, which `init()` rejects with).
-    pub fn initialize(&self) -> Result<(), InitError> {
+    /// application's own logger (what it threw, which `init()` rejects with). `ready` runs
+    /// when the hooks are done, before any other event: gateways take clients from then on.
+    pub fn initialize(&self, ready: Option<fn()>) -> Result<(), InitError> {
         let controllers = self
             .plan
             .instances
@@ -1647,7 +1674,7 @@ impl Container {
             .any(|p| p.role == Role::Controller);
         let result = crate::log::nest_routes(controllers)
             .map_err(InitError::Logger)
-            .and_then(|()| self.call_init_hooks().map_err(InitError::Hook))
+            .and_then(|()| self.call_init_hooks(ready).map_err(InitError::Hook))
             .and_then(|()| crate::log::nest_ready().map_err(InitError::Logger));
         // `finally { this.flushLogsIfAutoFlushEnabled() }`: a throw there replaces the
         // outcome. Before @nestjs/core 12.1.3 only a successful `init()` flushes (at its
@@ -1666,14 +1693,15 @@ impl Container {
     /// the lines `bufferLogs` kept (from @nestjs/core 12.1.3; before, never): a
     /// successful one leaves them to `app.useLogger()` or `app.flushLogs()`.
     pub fn initialize_context(&self) -> Result<(), InitError> {
-        let result = self.call_init_hooks().map_err(InitError::Hook);
+        let result = self.call_init_hooks(None).map_err(InitError::Hook);
         if result.is_err() && crate::releases::get().flush_on_init_failure {
             crate::log::flush().map_err(InitError::Logger)?;
         }
         result
     }
 
-    fn call_init_hooks(&self) -> Result<(), String> {
+    /// `ready` runs once every hook is done, maybe twice.
+    fn call_init_hooks(&self, ready: Option<fn()>) -> Result<(), String> {
         let mut realm = Some(realm::enter());
         let plan = &self.plan;
         type HookOf = fn(&(String, Option<Hook>, Option<Hook>)) -> Option<&Hook>;
@@ -1681,37 +1709,60 @@ impl Container {
             ("onModuleInit", |class| class.1.as_ref()),
             ("onApplicationBootstrap", |class| class.2.as_ref()),
         ];
+        let has_hook = |group: &Vec<usize>, hook_of: HookOf| {
+            group.iter().any(|&i| {
+                plan.instances[i]
+                    .class()
+                    .is_some_and(|class| hook_of(&self.init[class]).is_some())
+            })
+        };
+        let mut groups: Vec<(&str, HookOf, &Vec<usize>)> = Vec::new();
         for (name, hook_of) in hooks {
-            for group in &plan.hook_groups {
-                // `await Promise.all(group.map(async (i) => i.hook()))`: every hook of
-                // the group starts before any of them continues after an `await`.
-                let mut called = Vec::new();
-                for &i in group {
-                    let (Some(class), Injected::Object { instance, .. }) =
-                        (plan.instances[i].class(), &self.instances[i])
-                    else {
-                        continue;
-                    };
-                    if let Some(hook) = hook_of(&self.init[class]) {
-                        called.push((class, hook(instance)));
-                    }
-                }
-                js::run_microtasks();
-                for (class, outcome) in called {
-                    let settled = match outcome {
-                        Ok(Value::Promise(promise)) => {
-                            crate::io::wait(&promise, &mut realm);
-                            promise.result().unwrap_or_else(|| {
-                                Err(Thrown::unsupported("a hook that never settles".to_owned()))
-                            })
-                        }
-                        other => other,
-                    };
-                    settled.map_err(|thrown| {
-                        format!("{}.{name}() threw {}", self.init[class].0, thrown.report())
-                    })?;
+            let own = plan
+                .hook_groups
+                .iter()
+                .filter(|group| has_hook(group, hook_of));
+            groups.extend(own.map(|group| (name, hook_of, group)));
+        }
+        let last = groups.len().saturating_sub(1);
+        for (at, (name, hook_of, group)) in groups.into_iter().enumerate() {
+            // `await Promise.all(group.map(async (i) => i.hook()))`: every hook of
+            // the group starts before any of them continues after an `await`.
+            let mut called = Vec::new();
+            for &i in group {
+                let (Some(class), Injected::Object { instance, .. }) =
+                    (plan.instances[i].class(), &self.instances[i])
+                else {
+                    continue;
+                };
+                if let Some(hook) = hook_of(&self.init[class]) {
+                    called.push((class, hook(instance)));
                 }
             }
+            js::run_microtasks();
+            if let Some(ready) = ready.filter(|_| at == last) {
+                // In the turn in which the last one settles: this thread is woken
+                // later, when a client may have come.
+                when_fulfilled(called.iter().map(|(_, outcome)| outcome), ready);
+                js::run_microtasks();
+            }
+            for (class, outcome) in called {
+                let settled = match outcome {
+                    Ok(Value::Promise(promise)) => {
+                        crate::io::wait(&promise, &mut realm);
+                        promise.result().unwrap_or_else(|| {
+                            Err(Thrown::unsupported("a hook that never settles".to_owned()))
+                        })
+                    }
+                    other => other,
+                };
+                settled.map_err(|thrown| {
+                    format!("{}.{name}() threw {}", self.init[class].0, thrown.report())
+                })?;
+            }
+        }
+        if let Some(ready) = ready {
+            ready();
         }
         Ok(())
     }
@@ -1790,6 +1841,11 @@ impl Container {
     /// The instance of controller `class` in `module`.
     pub fn controller<T: Any + Send + Sync>(&self, module: usize, class: usize) -> Arc<T> {
         self.instance(module, class, Role::Controller)
+    }
+
+    /// The instance of provider class `class` in `module`.
+    pub fn provider<T: Any + Send + Sync>(&self, module: usize, class: usize) -> Arc<T> {
+        self.instance(module, class, Role::Provider)
     }
 
     /// The instance of `class` in `module` in the given role.

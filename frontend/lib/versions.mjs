@@ -106,6 +106,9 @@ export const FIXED_IN = {
   fastifyAdapter: { specifier: '@nestjs/platform-fastify', version: '12.6.2' },
   fastifyCore: { specifier: '@nestjs/core', version: '12.6.2' },
   fastifyCommon: { specifier: '@nestjs/common', version: '12.6.2' },
+  // adapters/ws-adapter.js and what it runs (M24): before, the adapter answers handshakes,
+  // limits and closes clients in other ways. gateways.mjs refuses every gateway.
+  gateways: { specifier: '@nestjs/websockets', version: '12.5.0' },
 };
 
 /**
@@ -330,6 +333,47 @@ export function releasesOf(coreDir, handlebarsDir = null) {
       return [name, [specifier, ...also].every((pkg) => !installedBefore(dirs.get(pkg) ?? null, version))];
     }),
   );
+}
+
+/** Gateways (M24): Nest core's range; `FIXED_IN.gateways` refuses the releases below the floor. */
+export const WEBSOCKETS = { specifier: '@nestjs/websockets', versions: [NEST] };
+/** Its adapter, with the ws it creates its servers with. */
+export const PLATFORM_WS = {
+  specifier: '@nestjs/platform-ws',
+  versions: [NEST],
+  runtime: [['ws', '>=8.22.1 <9.0.0', '@nestjs/platform-ws']],
+};
+
+/** The switches of the gateways' packages: `[package, the release that changed it]`. */
+const GATEWAY_RELEASES = {
+  // context/ws-context-creator.js: a parameter without a pipe has no promise.
+  plainParameters: ['websockets', '12.6.0'],
+  // interceptors/interceptors-consumer.js: the levels subscribe each other directly.
+  directInterceptors: ['core', '12.6.0'],
+  // socket-server-provider.js compares paths as the adapter normalizes them.
+  normalizedPaths: ['websockets', '12.6.2'],
+  // context/ws-proxy.js: the filters of a failing Observable get no message data.
+  streamsDropData: ['websockets', '12.7.0'],
+  // context/ws-context-creator.js: no `intercept()` without interceptors.
+  skipsInterceptors: ['websockets', '12.7.2'],
+  // adapters/ws-adapter.js, and what ws itself changed (runtime `ws::Releases`).
+  dropsWaiting: ['platform', '12.7.0'],
+  answers426: ['platform', '12.2.0'],
+  cleanRefusals: ['platform', '12.5.0'],
+  refusedCloseStaysOpen: ['ws', '8.22.0'],
+  pongLimit: ['ws', '8.23.0'],
+  exactVersion: ['ws', '8.23.2'],
+  allowOn405: ['ws', '8.23.4'],
+  probesSendBuffer: ['platform', '12.7.0'],
+  cutsOwnPorts: ['platform', '12.7.0'],
+};
+
+/**
+ * The IR's `gatewayReleases` for the installed packages (`dirs`: `core`, `websockets`,
+ * `platform` and `ws`): each switch is true at the release that made the change, or later.
+ */
+export function gatewayReleasesOf(dirs) {
+  return Object.fromEntries(Object.entries(GATEWAY_RELEASES).map(([name, [pkg, version]]) => [name, !installedBefore(dirs[pkg], version)]));
 }
 
 /**

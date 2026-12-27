@@ -11,7 +11,7 @@ use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::{
     App, Host, Method, Port, Request, Route, Thrown, Value, boot, cors,
     di::{self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Graph, ModuleDef},
-    js, log,
+    gateway, js, log,
     pipeline::{
         self, ArgumentMetadata, Handler, Metadata, Metatype, ParamSpec, ParamType, RouteInfo,
     },
@@ -91,6 +91,28 @@ pub fn releases(releases: &lir::Releases) -> nest_ultrafast_runtime::releases::R
     }
 }
 
+/// The runtime's record of the gateways' packages ([`lir::GatewayReleases`]).
+fn gateway_releases(releases: &lir::GatewayReleases) -> gateway::Releases {
+    gateway::Releases {
+        plain_parameters: releases.plain_parameters,
+        direct_interceptors: releases.direct_interceptors,
+        normalized_paths: releases.normalized_paths,
+        streams_drop_data: releases.streams_drop_data,
+        skips_interceptors: releases.skips_interceptors,
+        drops_waiting: releases.drops_waiting,
+        ws: nest_ultrafast_runtime::ws::Releases {
+            answers_426: releases.answers_426,
+            clean_refusals: releases.clean_refusals,
+            refused_close_stays_open: releases.refused_close_stays_open,
+            pong_limit: releases.pong_limit,
+            exact_version: releases.exact_version,
+            allow_on_405: releases.allow_on_405,
+            probes_send_buffer: releases.probes_send_buffer,
+            cuts_own_ports: releases.cuts_own_ports,
+        },
+    }
+}
+
 /// Why [`build`] gave no application.
 #[derive(Debug)]
 pub enum NotStarted {
@@ -140,7 +162,18 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
                 .collect(),
         );
     }
+    let instances = Arc::new(instances);
     boot::plan(boot::Plan {
+        gateways: program.gateway_releases.as_ref().map(|releases| {
+            let instances = Arc::clone(&instances);
+            Box::new(move |container: &Container| {
+                let enhancers = Enhancers::new(program, vm, container, &instances);
+                let gateways = program.gateways.iter();
+                let made = gateways.map(|gateway| enhancers.gateway(gateway));
+                let made = made.collect::<Result<Vec<_>, _>>().map_err(Thrown::error)?;
+                Ok((made, gateway_releases(releases)))
+            }) as boot::Gateways
+        }),
         create: Box::new(move || {
             let container = Container::create(&graph(&program.graph), code(vm)?)?;
             let providers = bootstrap
@@ -375,83 +408,21 @@ fn routes(
     mut app: App,
 ) -> Result<App, String> {
     let bootstrap = &program.bootstrap;
-    let dtos: Vec<Arc<Dto>> = program.dtos.iter().map(dto).collect();
-    let schemas: Vec<Arc<standard_schema::Schema>> = program
-        .schemas
-        .iter()
-        .map(|schema| Arc::new(schema_of(vm, &schema.tree)))
-        .collect();
-    let enhancers = Enhancers {
-        vm,
-        container,
-        instances,
-        schemas: &schemas,
-    };
+    let enhancers = Enhancers::new(program, vm, container, instances);
     for route in &program.routes {
         let controller =
             container.controller::<Instance>(route.module as usize, route.class as usize);
-        let metadata = |entries: &'static [lir::Metadata]| -> Result<Metadata, String> {
-            let mut out = Vec::new();
-            for entry in entries {
-                let value = vm.call(entry.value, None, Vec::new()).map_err(|thrown| {
-                    format!("metadata `{}` threw {}", entry.key, thrown.report())
-                })?;
-                out.push((entry.key.as_str(), value));
-            }
-            Ok(Metadata::new(out))
-        };
-        let params = route
-            .params
-            .iter()
-            .map(|param| -> Result<ParamSpec, String> {
-                Ok(ParamSpec {
-                    index: param.index as usize,
-                    extract: extract(vm, &param.extract, param.data.as_deref()),
-                    metadata: ArgumentMetadata {
-                        param_type: match param.param_type {
-                            lir::ParamType::Body => ParamType::Body,
-                            lir::ParamType::Query => ParamType::Query,
-                            lir::ParamType::Param => ParamType::Param,
-                            lir::ParamType::Headers => ParamType::Headers,
-                            lir::ParamType::Custom => ParamType::Custom,
-                        },
-                        data: param.data.as_deref(),
-                        metatype: match &param.metatype {
-                            lir::Metatype::Undefined => Metatype::Undefined,
-                            lir::Metatype::Global { name } => Metatype::Global(name),
-                            lir::Metatype::Dto { index } => {
-                                Metatype::Class(Arc::clone(&dtos[*index as usize]))
-                            }
-                        },
-                        schema: param.schema.map(|i| Arc::clone(&schemas[i as usize])),
-                    },
-                    pipes: param
-                        .pipes
-                        .iter()
-                        .map(|e| enhancers.pipe(e))
-                        .collect::<Result<_, _>>()?,
-                })
-            })
-            .collect::<Result<_, String>>()?;
         let handler = route.handler;
         let handler = Handler {
             route: Arc::new(RouteInfo {
                 class_name: &route.class_name,
                 handler_name: &route.handler_name,
-                class_metadata: metadata(&route.class_metadata)?,
-                handler_metadata: metadata(&route.handler_metadata)?,
+                class_metadata: enhancers.metadata(&route.class_metadata)?,
+                handler_metadata: enhancers.metadata(&route.handler_metadata)?,
             }),
-            guards: route
-                .guards
-                .iter()
-                .map(|e| enhancers.guard(e))
-                .collect::<Result<_, _>>()?,
-            interceptors: route
-                .interceptors
-                .iter()
-                .map(|e| enhancers.interceptor(e))
-                .collect::<Result<_, _>>()?,
-            params,
+            guards: enhancers.guards(&route.guards)?,
+            interceptors: enhancers.interceptors(&route.interceptors)?,
+            params: enhancers.params(&route.params)?,
             arity: route.arity as usize,
             call: Box::new(move |args| vm.call(handler, Some(Arc::clone(&controller)), args)),
         };
@@ -562,6 +533,9 @@ fn extract(
         lir::Extract::File => Box::new(|req: &Request| req.uploaded_file()),
         lir::Extract::Files => Box::new(|req: &Request| req.uploaded_files()),
         lir::Extract::Response => return pipeline::Extract::Response,
+        lir::Extract::Socket => return pipeline::Extract::Socket,
+        lir::Extract::Payload { name } => return pipeline::Extract::Payload(name.as_deref()),
+        lir::Extract::Acknowledgement => return pipeline::Extract::Acknowledgement,
         // `factory(data, ctx)`: the context is no value, the frame holds it.
         lir::Extract::Custom { function } => {
             let function = *function;
@@ -589,7 +563,9 @@ struct Enhancers<'a> {
     /// [`lir::Program::instances`]
     instances: &'a [Arc<Instance>],
     /// [`lir::Program::schemas`]
-    schemas: &'a [Arc<standard_schema::Schema>],
+    schemas: Vec<Arc<standard_schema::Schema>>,
+    /// [`lir::Program::dtos`]
+    dtos: Vec<Arc<Dto>>,
 }
 
 /// The runtime's schema of a schema tree (M21): a valibot transform calls into the VM.
@@ -713,6 +689,184 @@ fn enhancer_call(
         },
         values,
     )
+}
+
+impl<'a> Enhancers<'a> {
+    fn new(
+        program: &'static lir::Program,
+        vm: &'static Vm,
+        container: &'a Container,
+        instances: &'a [Arc<Instance>],
+    ) -> Self {
+        let schemas = program.schemas.iter();
+        Enhancers {
+            vm,
+            container,
+            instances,
+            schemas: schemas
+                .map(|schema| Arc::new(schema_of(vm, &schema.tree)))
+                .collect(),
+            dtos: program.dtos.iter().map(dto).collect(),
+        }
+    }
+
+    fn metadata(&self, entries: &'static [lir::Metadata]) -> Result<Metadata, String> {
+        let mut out = Vec::new();
+        for entry in entries {
+            let value = self
+                .vm
+                .call(entry.value, None, Vec::new())
+                .map_err(|thrown| format!("metadata `{}` threw {}", entry.key, thrown.report()))?;
+            out.push((entry.key.as_str(), value));
+        }
+        Ok(Metadata::new(out))
+    }
+
+    fn params(&self, params: &'static [lir::Param]) -> Result<Vec<ParamSpec>, String> {
+        params
+            .iter()
+            .map(|param| -> Result<ParamSpec, String> {
+                Ok(ParamSpec {
+                    index: param.index as usize,
+                    extract: extract(self.vm, &param.extract, param.data.as_deref()),
+                    metadata: ArgumentMetadata {
+                        param_type: match param.param_type {
+                            lir::ParamType::Body => ParamType::Body,
+                            lir::ParamType::Query => ParamType::Query,
+                            lir::ParamType::Param => ParamType::Param,
+                            lir::ParamType::Headers => ParamType::Headers,
+                            lir::ParamType::Custom => ParamType::Custom,
+                            lir::ParamType::Socket => ParamType::Socket,
+                            lir::ParamType::Payload => ParamType::Payload,
+                            lir::ParamType::Acknowledgement => ParamType::Acknowledgement,
+                        },
+                        data: param.data.as_deref(),
+                        metatype: match &param.metatype {
+                            lir::Metatype::Undefined => Metatype::Undefined,
+                            lir::Metatype::Global { name } => Metatype::Global(name),
+                            lir::Metatype::Dto { index } => {
+                                Metatype::Class(Arc::clone(&self.dtos[*index as usize]))
+                            }
+                        },
+                        schema: param.schema.map(|i| Arc::clone(&self.schemas[i as usize])),
+                    },
+                    pipes: param
+                        .pipes
+                        .iter()
+                        .map(|e| self.pipe(e))
+                        .collect::<Result<_, _>>()?,
+                })
+            })
+            .collect()
+    }
+
+    fn guards(&self, guards: &'static [lir::Enhancer]) -> Result<Vec<pipeline::Guard>, String> {
+        guards.iter().map(|e| self.guard(e)).collect()
+    }
+
+    fn interceptors(
+        &self,
+        interceptors: &'static [lir::Enhancer],
+    ) -> Result<Vec<pipeline::Interceptor>, String> {
+        interceptors.iter().map(|e| self.interceptor(e)).collect()
+    }
+
+    fn filters(&self, filters: &'static [lir::Filter]) -> Result<Vec<gateway::Filter>, String> {
+        let vm = self.vm;
+        filters
+            .iter()
+            .map(|filter| {
+                let (this, function, args) = self
+                    .target(&filter.filter)
+                    .ok_or("an exception filter that is no class")?;
+                Ok(gateway::Filter {
+                    catches: filter.catches.iter().map(String::as_str).collect(),
+                    call: Box::new(move |exception, host| {
+                        enhancer_call(
+                            vm,
+                            function,
+                            &this,
+                            args,
+                            Given {
+                                context: Some(host),
+                                next: None,
+                                value: exception,
+                                metadata: None,
+                            },
+                        )
+                    }),
+                })
+            })
+            .collect()
+    }
+
+    /// A gateway with its handlers ([`lir::Gateway`]).
+    fn gateway(&self, gateway: &'static lir::Gateway) -> Result<gateway::Gateway, String> {
+        let vm = self.vm;
+        let value = |id: lir::FuncId| -> Result<Value, String> {
+            vm.call(id, None, Vec::new()).map_err(|thrown| {
+                format!(
+                    "the decorators of `{}` threw {}",
+                    gateway.name,
+                    thrown.report()
+                )
+            })
+        };
+        let this = self
+            .container
+            .provider::<Instance>(gateway.module as usize, gateway.class as usize);
+        let method = |function: lir::FuncId| {
+            let this = Arc::clone(&this);
+            Box::new(move |args| vm.call(function, Some(Arc::clone(&this)), args))
+        };
+        let hook = |hook: &'static Option<lir::GatewayHook>| {
+            let made = hook.as_ref().map(|hook| {
+                Ok::<_, String>(gateway::Hook {
+                    call: method(hook.function),
+                    filters: self.filters(&hook.filters)?,
+                })
+            });
+            made.transpose()
+        };
+        let mut handlers = Vec::new();
+        for handler in &gateway.handlers {
+            handlers.push(gateway::MessageHandler {
+                message: value(handler.message)?,
+                filters: self.filters(&handler.filters)?,
+                handler: Arc::new(Handler {
+                    route: Arc::new(RouteInfo {
+                        class_name: &gateway.name,
+                        handler_name: &handler.handler_name,
+                        class_metadata: self.metadata(&handler.class_metadata)?,
+                        handler_metadata: self.metadata(&handler.handler_metadata)?,
+                    }),
+                    guards: self.guards(&handler.guards)?,
+                    interceptors: self.interceptors(&handler.interceptors)?,
+                    params: self.params(&handler.params)?,
+                    arity: handler.arity as usize,
+                    call: method(handler.handler),
+                }),
+            });
+        }
+        let argument = |id: Option<lir::FuncId>| id.map_or(Ok(Value::Undefined), value);
+        let set_server = gateway.set_server.map(method);
+        Ok(gateway::Gateway {
+            name: &gateway.name,
+            port: argument(gateway.port)?,
+            options: argument(gateway.options)?,
+            set_server: Box::new(move |server| match &set_server {
+                Some(set) => set(vec![server.clone()]).map(drop),
+                None => Ok(()),
+            }),
+            after_init: gateway.after_init.map(|function| gateway::Hook {
+                call: method(function),
+                filters: Vec::new(),
+            }),
+            handle_connection: hook(&gateway.handle_connection)?,
+            handle_disconnect: hook(&gateway.handle_disconnect)?,
+            handlers,
+        })
+    }
 }
 
 impl Enhancers<'_> {
@@ -920,8 +1074,11 @@ impl Enhancers<'_> {
                     },
                 ));
             }
-            lir::Enhancer::ValidationPipe { options } => {
-                return Ok(validation::validation_pipe(validation::Options {
+            lir::Enhancer::ValidationPipe {
+                options,
+                exception_factory,
+            } => {
+                let options = validation::Options {
                     transform: options.transform,
                     disable_error_messages: options.disable_error_messages,
                     whitelist: options.whitelist,
@@ -930,7 +1087,14 @@ impl Enhancers<'_> {
                     skip_missing_properties: options.skip_missing_properties,
                     stop_at_first_error: options.stop_at_first_error,
                     validate_custom_decorators: options.validate_custom_decorators,
-                }));
+                };
+                return Ok(match *exception_factory {
+                    None => validation::validation_pipe(options),
+                    Some(function) => validation::validation_pipe_with(
+                        options,
+                        Arc::new(move |errors| vm.invoke(function, Call::default(), vec![errors])),
+                    ),
+                });
             }
             _ => {}
         }
@@ -1310,6 +1474,8 @@ mod tests {
             packages: vec![],
             schemas: vec![],
             package_classes: vec![],
+            gateways: Vec::new(),
+            gateway_releases: None,
             routes: vec![],
         };
         lir::verify(&program).unwrap();

@@ -3,8 +3,8 @@
 //! an error at startup instead of a crash in the middle of a request.
 
 use crate::{
-    Class, Enhancer, Export, Extract, FieldInit, Function, Host, Metatype, Op, ParamKind, Port,
-    Program, Provide, Receiver, RxOperatorKind, Token,
+    Class, Enhancer, Export, Extract, FieldInit, Function, Host, Metatype, Op, Param, ParamKind,
+    Port, Program, Provide, Receiver, RxOperatorKind, Token,
 };
 
 pub fn verify(program: &Program) -> Result<(), String> {
@@ -134,37 +134,110 @@ pub fn verify(program: &Program) -> Result<(), String> {
         for entry in route.class_metadata.iter().chain(&route.handler_metadata) {
             function(entry.value, &what)?;
         }
-        for param in &route.params {
-            if param.index >= route.arity {
-                return Err(format!("{what} has a parameter past its arity"));
-            }
-            if let Metatype::Dto { index } = param.metatype
-                && index as usize >= program.dtos.len()
-            {
-                return Err(format!("{what} names a DTO that does not exist"));
-            }
-            if let Extract::Custom { function: id } = param.extract {
-                function(id, &what)?;
-                let f = &program.functions[id as usize];
-                if f.params != 2
-                    || f.param_kinds != [ParamKind::Value, ParamKind::Context]
-                    || f.is_async
-                    || f.class.is_some()
-                    || f.entity.is_some()
-                {
-                    return Err(format!(
-                        "{what}: a parameter factory must be a plain function of `data` and an `ExecutionContext`"
-                    ));
-                }
-            }
-        }
-        let pipes = route.params.iter().flat_map(|p| &p.pipes);
-        for enhancer in route.guards.iter().chain(&route.interceptors).chain(pipes) {
+        parameters(program, &route.params, route.arity, &what)?;
+        for enhancer in route.guards.iter().chain(&route.interceptors) {
             self::enhancer(program, enhancer).map_err(|error| format!("{what}: {error}"))?;
         }
     }
+    gateways(program)?;
     for f in &program.functions {
         function_body(program, f).map_err(|error| format!("`{}`: {error}", f.name))?;
+    }
+    Ok(())
+}
+
+/// The parameters of a route or a message handler, with their pipes.
+fn parameters(program: &Program, params: &[Param], arity: u32, what: &str) -> Result<(), String> {
+    for param in params {
+        if param.index >= arity {
+            return Err(format!("{what} has a parameter past its arity"));
+        }
+        if let Metatype::Dto { index } = param.metatype
+            && index as usize >= program.dtos.len()
+        {
+            return Err(format!("{what} names a DTO that does not exist"));
+        }
+        if let Extract::Custom { function: id } = param.extract {
+            let factory = program.functions.get(id as usize).is_some_and(|f| {
+                f.params == 2
+                    && f.param_kinds == [ParamKind::Value, ParamKind::Context]
+                    && !f.is_async
+                    && f.class.is_none()
+                    && f.entity.is_none()
+            });
+            if !factory {
+                return Err(format!(
+                    "{what}: a parameter factory must be a plain function of `data` and an `ExecutionContext`"
+                ));
+            }
+        }
+        for pipe in &param.pipes {
+            self::enhancer(program, pipe).map_err(|error| format!("{what}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The gateways: methods of their class, and plain functions for the decorators' arguments.
+fn gateways(program: &Program) -> Result<(), String> {
+    if !program.gateways.is_empty() && program.gateway_releases.is_none() {
+        return Err("gateways without the releases of their packages".to_owned());
+    }
+    for gateway in &program.gateways {
+        let what = format!("gateway `{}`", gateway.name);
+        if gateway.class as usize >= program.classes.len()
+            || gateway.module as usize >= program.graph.modules.len()
+        {
+            return Err(format!("{what} is an instance that does not exist"));
+        }
+        let plain = |id: u32| match program.functions.get(id as usize) {
+            Some(f) if f.params == 0 && f.class.is_none() && !f.is_async => Ok(()),
+            _ => Err(format!("{what}: function {id} is no value")),
+        };
+        let method = |id: u32| match program.functions.get(id as usize) {
+            Some(f) if f.class == Some(gateway.class) => Ok(()),
+            _ => Err(format!("{what}: function {id} is not one of its methods")),
+        };
+        let filters = |filters: &[crate::Filter]| {
+            filters.iter().try_for_each(|filter| match &filter.filter {
+                Enhancer::Class { .. } | Enhancer::Instance { .. } => {
+                    enhancer(program, &filter.filter).map_err(|error| format!("{what}: {error}"))
+                }
+                _ => Err(format!("{what} has a filter that is no class")),
+            })
+        };
+        for id in [gateway.port, gateway.options].into_iter().flatten() {
+            plain(id)?;
+        }
+        for id in [gateway.set_server, gateway.after_init]
+            .into_iter()
+            .flatten()
+        {
+            method(id)?;
+        }
+        for hook in [&gateway.handle_connection, &gateway.handle_disconnect]
+            .into_iter()
+            .flatten()
+        {
+            method(hook.function)?;
+            filters(&hook.filters)?;
+        }
+        for handler in &gateway.handlers {
+            plain(handler.message)?;
+            method(handler.handler)?;
+            filters(&handler.filters)?;
+            for entry in handler
+                .class_metadata
+                .iter()
+                .chain(&handler.handler_metadata)
+            {
+                plain(entry.value)?;
+            }
+            parameters(program, &handler.params, handler.arity, &what)?;
+            for enhancer in handler.guards.iter().chain(&handler.interceptors) {
+                self::enhancer(program, enhancer).map_err(|error| format!("{what}: {error}"))?;
+            }
+        }
     }
     Ok(())
 }
@@ -263,9 +336,14 @@ fn enhancer(program: &Program, enhancer: &Enhancer) -> Result<(), String> {
     match enhancer {
         Enhancer::ParsePipe { .. }
         | Enhancer::ParseFilePipe { .. }
-        | Enhancer::ValidationPipe { .. }
         | Enhancer::StandardSchemaPipe { .. }
         | Enhancer::ClassSerializer => Ok(()),
+        Enhancer::ValidationPipe {
+            exception_factory, ..
+        } => match exception_factory.map(|id| program.functions.get(id as usize)) {
+            Some(None) => Err("an `exceptionFactory` that does not exist".to_owned()),
+            _ => Ok(()),
+        },
         Enhancer::StandardSchemaSerializer {
             default,
             handler,
@@ -663,6 +741,8 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
             }
             Op::ContextRequest { param }
             | Op::ContextStatus { param }
+            | Op::ContextMessage { param, .. }
+            | Op::BaseWsFilter { param }
             | Op::ContextName { param, .. }
             | Op::Reflect { param, .. } => scope.param(*param, ParamKind::Context)?,
             Op::Handle { param } => scope.param(*param, ParamKind::CallHandler)?,

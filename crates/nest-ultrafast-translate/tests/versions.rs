@@ -177,9 +177,9 @@ fn installed_before_a_fixing_release_in_the_frontend() {
     ));
     let fixes = fixes.as_array().unwrap();
     // Nest core (1, M18's 3 refusals below 12.5.0, and ParseUUIDPipe's versions and the
-    // Logger instances), swagger, M17's schedule (3) and throttler (4), and M23's three
-    // packages of an application on Fastify.
-    assert_eq!(fixes.len(), 17, "{fixes:?}");
+    // Logger instances), swagger, M17's schedule (3) and throttler (4), M23's three packages
+    // of an application on Fastify, and M24's gateways.
+    assert_eq!(fixes.len(), 18, "{fixes:?}");
     for fix in fixes {
         let (specifier, version) = (fix[0].as_str().unwrap(), fix[1].as_str().unwrap());
         let ranges = fix[2].as_array().expect(specifier);
@@ -535,8 +535,8 @@ fn the_frontend_registries_follow_the_policy() {
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        25,
-        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, cron and luxon (M17b), zod and valibot (M21), hbs (M22), two passport strategies, Nest core, three Nest classes and the two packages still pending (M17)"
+        26,
+        "eleven packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, cron and luxon (M17b), zod and valibot (M21), hbs (M22), two passport strategies, Nest core, three Nest classes and the two packages still pending (M17)"
     );
     let mut pinned = Vec::new();
     for entry in specs {

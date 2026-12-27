@@ -936,6 +936,22 @@ impl Vm {
                 }
                 Op::ContextRequest { .. } => stack.push(context(frame)?.request()),
                 Op::ContextStatus { .. } => stack.push(context(frame)?.status_code()),
+                Op::ContextMessage { part, .. } => {
+                    let context = context(frame)?;
+                    stack.push(match part {
+                        lir::MessagePart::Type => context.kind(),
+                        lir::MessagePart::Client => context.message()?.client,
+                        lir::MessagePart::Data => context.message()?.data,
+                        lir::MessagePart::Pattern => context.message()?.pattern,
+                    });
+                }
+                Op::BaseWsFilter { .. } => {
+                    let exception = pop(&mut stack)?;
+                    stack.push(nest_ultrafast_runtime::gateway::base_filter(
+                        &exception,
+                        context(frame)?,
+                    )?);
+                }
                 Op::ContextName { target, .. } => {
                     stack.push(context(frame)?.name(target_of(*target)))
                 }
@@ -1063,6 +1079,7 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
         lir::BootCall::Resolve { provider } => Call::Resolve { provider },
         lir::BootCall::Site { site } => Call::Site { site },
         lir::BootCall::EnableCors { options } => Call::EnableCors { options },
+        lir::BootCall::WebSocketAdapter { options } => Call::WebSocketAdapter { options },
         lir::BootCall::Listen { host, callback } => Call::Listen { host, callback },
         lir::BootCall::Url => Call::Url,
         lir::BootCall::Set { setting, express } => Call::Set {

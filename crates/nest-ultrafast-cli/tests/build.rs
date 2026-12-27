@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":38"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":39"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":38",
+        "\"irVersion\":39",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -783,7 +783,7 @@ fn unsupported_pipeline_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/cats.guard.ts:6:12",
-            "`context.getType()` is not supported yet",
+            "`context.getArgs()` is not supported yet",
         ),
         (
             "NU0004",

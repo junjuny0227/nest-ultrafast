@@ -40,6 +40,7 @@ use crate::{
     cors::Cors,
     di::{Container, CreateError, Injected},
     dispatch::Stage,
+    gateway,
     js::{self, Object},
     log,
     middleware::{Error, Flow, HeaderChange, Middleware},
@@ -64,11 +65,17 @@ pub enum Provided {
 }
 /// What `app.listen()` mounts once `init()` ran: the routes and the modules' layers.
 pub type Routes = Box<dyn FnOnce(&Container) -> Result<App, String>>;
+/// What `init()` registers before it: the gateways, in Nest's order, and how the installed
+/// Nest runs them.
+pub type Gateways =
+    Box<dyn FnOnce(&Container) -> Result<(Vec<gateway::Gateway>, gateway::Releases), Thrown>>;
 
 /// What the backend gives the bootstrap's code before it runs.
 pub struct Plan {
     pub create: Create,
     pub routes: Routes,
+    /// `None` for an application without gateways.
+    pub gateways: Option<Gateways>,
     /// The `logger` option of `NestFactory.create()`.
     pub logger: Option<log::Setting>,
     /// `bufferLogs: true`.
@@ -137,24 +144,25 @@ struct State {
     on_fastify: bool,
     /// [`Plan::fastify`], and what the bootstrap registered on it.
     fastify: Option<crate::fastify::Setup>,
+    /// The options of the `WsAdapter` of `app.useWebSocketAdapter()`, once it was called.
+    websockets: Option<Value>,
     /// What `app.getUrl()` resolves to, once the server listens.
     url: Option<String>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+type Hooks = (Option<Create>, Option<Routes>, Option<Gateways>);
+
 thread_local! {
-    /// The backend's [`Plan::create`] and [`Plan::routes`]: code of the thread that runs
+    /// The backend's [`Plan::create`], [`Plan::routes`] and [`Plan::gateways`]: code of the thread that runs
     /// the bootstrap (native closures are not `Send`).
-    static HOOKS: std::cell::RefCell<(Option<Create>, Option<Routes>)> =
-        const { std::cell::RefCell::new((None, None)) };
+    static HOOKS: std::cell::RefCell<Hooks> =
+        const { std::cell::RefCell::new((None, None, None)) };
 }
 
 /// The backend's hook, taken: on the thread that started the bootstrap's code.
-fn hook<T>(
-    take: impl FnOnce(&mut (Option<Create>, Option<Routes>)) -> Option<T>,
-    what: &str,
-) -> Result<T, Thrown> {
+fn hook<T>(take: impl FnOnce(&mut Hooks) -> Option<T>, what: &str) -> Result<T, Thrown> {
     HOOKS.with(|hooks| take(&mut hooks.borrow_mut())).ok_or_else(|| {
         Thrown::unsupported(format!(
             "{what} running a second time, or after the bootstrap waited for I/O or a timer (on another thread of the binary then)"
@@ -168,7 +176,9 @@ fn state() -> MutexGuard<'static, Option<State>> {
 
 /// Sets up what the bootstrap's code then does.
 pub fn plan(plan: Plan) {
-    HOOKS.with(|hooks| *hooks.borrow_mut() = (Some(plan.create), Some(plan.routes)));
+    HOOKS.with(|hooks| {
+        *hooks.borrow_mut() = (Some(plan.create), Some(plan.routes), plan.gateways);
+    });
     *state() = Some(State {
         logger: plan.logger,
         buffer_logs: plan.buffer_logs,
@@ -188,6 +198,7 @@ pub fn plan(plan: Plan) {
         on_fastify: plan.fastify.is_some(),
         fastify: plan.fastify.map(crate::fastify::Setup::new),
         url: None,
+        websockets: None,
         context: plan.context,
         closing: false,
     });
@@ -965,8 +976,10 @@ pub fn listen(
             "CORS enabled twice (`app.enableCors()` or the `cors` option of `NestFactory.create()`)".to_owned(),
         ));
     }
+    let websockets = websockets(&container)?;
     // `init()`: a hook or the application's logger that throws rejects `listen()`.
-    match container.initialize() {
+    let ready = websockets.as_ref().map(|_| gateway::accept_clients as fn());
+    match container.initialize(ready) {
         Ok(()) => {}
         Err(crate::di::InitError::Hook(message)) => return Err(Thrown::error(message)),
         Err(crate::di::InitError::Logger(thrown)) => return Err(thrown),
@@ -975,7 +988,8 @@ pub fn listen(
     let mut app = routes(&container)
         .map_err(Thrown::unsupported)?
         .stages(stages)
-        .fastify(fastify);
+        .fastify(fastify)
+        .gateways(websockets);
     // As the statement form: the line, then the start fails.
     let port = if on_fastify {
         crate::fastify::listen::port(&port)
@@ -1039,6 +1053,40 @@ pub fn listen(
         js::run_microtasks();
     }
     Ok(Value::Undefined)
+}
+
+/// `registerWsModule()` of `init()`: the gateways get their servers, and the ports of their
+/// own open, before any lifecycle hook runs. Clients are turned away until those are done.
+fn websockets(container: &Container) -> Result<Option<crate::server::WebSockets>, Thrown> {
+    let Some(gateways) = HOOKS.with(|hooks| hooks.borrow_mut().2.take()) else {
+        return Ok(None);
+    };
+    let Some(adapter) = with(|state| Ok(state.websockets.take()))? else {
+        return Err(Thrown::unsupported(
+            "a gateway without `app.useWebSocketAdapter(new WsAdapter(app))` before `app.listen()` (Socket.IO)"
+                .to_owned(),
+        ));
+    };
+    let (gateways, releases) = gateways(container)?;
+    let setup = gateway::register(gateways, &adapter, releases)?;
+    js::run_microtasks();
+    crate::server::open(setup)
+        .map(Some)
+        .map_err(|error| Thrown::error(error.to_string()))
+}
+
+/// `app.useWebSocketAdapter(new WsAdapter(app, options))`
+fn web_socket_adapter(options: Value) -> Result<Value, Thrown> {
+    with(|state| {
+        if state.url.is_some() {
+            return Err(Thrown::unsupported(
+                "`app.useWebSocketAdapter()` after `app.listen()`, when the gateways have theirs"
+                    .to_owned(),
+            ));
+        }
+        state.websockets = Some(options);
+        Ok(app_value())
+    })
 }
 
 /// The binary's line for an application logger that threw while the server's
@@ -1199,6 +1247,10 @@ pub enum Call {
         /// `ExceptionsZone`.
         express: bool,
     },
+    /// `app.useWebSocketAdapter(new WsAdapter(app, options))`
+    WebSocketAdapter {
+        options: bool,
+    },
     /// `next()` / `next(err)` of the application's middleware.
     Next {
         error: bool,
@@ -1232,7 +1284,9 @@ impl Call {
             | Call::FastifyViews { .. }
             | Call::SwaggerDocument { .. }
             | Call::Swagger { .. } => 1,
-            Call::EnableCors { options } => 1 + usize::from(options),
+            Call::EnableCors { options } | Call::WebSocketAdapter { options } => {
+                1 + usize::from(options)
+            }
             Call::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
             Call::Set { .. } => 2,
             Call::BodyParser {
@@ -1401,6 +1455,12 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
                     Middleware::Cookies(parser),
                 ),
             )
+        }
+        Call::WebSocketAdapter { options } => {
+            next();
+            zoned(web_socket_adapter(
+                options.then(&mut next).unwrap_or(Value::Undefined),
+            ))
         }
         Call::Next { error } => self::next(error.then(&mut next)),
         // Functions of @nestjs/swagger, not methods of Nest's application.

@@ -26,6 +26,11 @@
 //! its callback with the value and its own index, `take(n)` completes after its n-th
 //! value (`take(0)` subscribes nothing), and an error or completion unsubscribes the
 //! source (the timer is cleared).
+//!
+//! What `next.handle()` returns around the message handler of a gateway is a [`Stream`]
+//! too ([`chain`], [`crate::gateway`]): the handler may return an Observable of many
+//! values, and the order of the replies to several messages shows whether an operator
+//! passes a value on at once, as RxJS does.
 
 use std::{
     fmt,
@@ -164,6 +169,16 @@ pub enum Source {
     From(Value),
     /// `EMPTY`
     Empty,
+    /// Values other code of the runtime gives to the subscription ([`chain`]).
+    Chain(Arc<Feed>),
+}
+
+/// Starts a subscription of [`Source::Chain`]: gives it its values, now or later.
+type Feed = dyn Fn(&Arc<Subscription>) + Send + Sync;
+
+/// `new Observable(subscriber => ...)`: `feed` runs at each subscription.
+pub(crate) fn chain(feed: impl Fn(&Arc<Subscription>) + Send + Sync + 'static) -> Value {
+    source(Source::Chain(Arc::new(feed)))
 }
 
 /// The Observable of an `@Sse()` handler: a source and the operators piped to it.
@@ -200,6 +215,8 @@ struct SubscriptionState {
     closed: bool,
     /// The source's timer, while it runs.
     timer: Option<u64>,
+    /// The subscription whose values a [`Source::Chain`] passes on ([`Subscription::follow`]).
+    inner: Option<Arc<Subscription>>,
     /// Each operator's index (`map`, `filter`) or `seen` count (`take`).
     counts: Vec<f64>,
 }
@@ -214,6 +231,7 @@ impl Stream {
             state: Mutex::new(SubscriptionState {
                 closed: false,
                 timer: None,
+                inner: None,
                 counts: vec![0.0; self.operators.len()],
             }),
         });
@@ -288,6 +306,7 @@ impl Stream {
                 subscription.complete();
             }
             Source::Empty => subscription.complete(),
+            Source::Chain(feed) => feed(&subscription),
         }
         subscription
     }
@@ -313,6 +332,11 @@ impl Subscription {
         if let Some(id) = state.timer.take() {
             super::timers::cancel(id);
         }
+        let inner = state.inner.take();
+        drop(state);
+        if let Some(inner) = inner {
+            inner.unsubscribe();
+        }
         true
     }
 
@@ -321,20 +345,53 @@ impl Subscription {
         self.close();
     }
 
-    fn complete(&self) {
+    /// `observable.subscribe(subscriber)`: what `observable` emits is emitted here, and it
+    /// is unsubscribed with this one. A value that is no such Observable cannot be followed.
+    pub(crate) fn follow(self: &Arc<Self>, observable: &Observable) {
+        let Some(stream) = observable.stream() else {
+            // (An interceptor's Observable of one value: only HTTP routes make those.)
+            let outer = Arc::clone(self);
+            observable.subscribe().then(move |settled| match settled {
+                Ok(value) => {
+                    outer.emit(value);
+                    outer.complete();
+                }
+                Err(thrown) => outer.fail(thrown),
+            });
+            return;
+        };
+        let inner = stream.subscribe(Arc::new(Outer(Arc::clone(self))));
+        self.adopt(inner);
+    }
+
+    /// Unsubscribes `inner` with this one.
+    pub(crate) fn adopt(&self, inner: Arc<Subscription>) {
+        if inner.closed() {
+            return;
+        }
+        let mut state = self.lock();
+        if state.closed {
+            drop(state);
+            inner.unsubscribe();
+        } else {
+            state.inner = Some(inner);
+        }
+    }
+
+    pub(crate) fn complete(&self) {
         if self.close() {
             self.sink.complete();
         }
     }
 
-    fn fail(&self, thrown: Thrown) {
+    pub(crate) fn fail(&self, thrown: Thrown) {
         if self.close() {
             self.sink.error(thrown);
         }
     }
 
     /// A value from the source, through the operators to the sink.
-    fn emit(&self, value: Value) {
+    pub(crate) fn emit(&self, value: Value) {
         if self.closed() {
             return;
         }
@@ -403,6 +460,23 @@ impl Subscription {
     }
 }
 
+/// The sink of a subscription that another one follows.
+struct Outer(Arc<Subscription>);
+
+impl Sink for Outer {
+    fn next(&self, value: Value) {
+        self.0.emit(value);
+    }
+
+    fn error(&self, thrown: Thrown) {
+        self.0.fail(thrown);
+    }
+
+    fn complete(&self) {
+        self.0.complete();
+    }
+}
+
 /// `source.pipe(...operators)`. `callee` is the source text of `source.pipe`, for the
 /// `TypeError` when `source` is not an Observable.
 pub fn pipe(source: &Value, callee: &str, operators: Vec<Operator>) -> Result<Value, Thrown> {
@@ -418,6 +492,7 @@ pub fn pipe(source: &Value, callee: &str, operators: Vec<Operator>) -> Result<Va
                     Source::Of(values) => Source::Of(values.clone()),
                     Source::From(array) => Source::From(array.clone()),
                     Source::Empty => Source::Empty,
+                    Source::Chain(feed) => Source::Chain(Arc::clone(feed)),
                 },
                 operators: stream.operators.iter().cloned().chain(operators).collect(),
             })),

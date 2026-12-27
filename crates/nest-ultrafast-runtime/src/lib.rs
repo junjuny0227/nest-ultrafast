@@ -26,7 +26,8 @@
 //!   query string, replies and listen addresses.
 //! - [`middleware`]: Express layers that modules mount after the routes;
 //!   [`packages`]: what official Nest packages do at run time, one module each.
-//! - [`ws`]: WebSockets, as `ws` and `@nestjs/platform-ws` run them.
+//! - [`ws`]: WebSockets, as `ws` and `@nestjs/platform-ws` run them; [`gateway`]: Nest's
+//!   gateways on them.
 //! - `server`: the hyper HTTP/1.1 listener; `signal`: `enableShutdownHooks()` signals.
 
 mod app;
@@ -40,6 +41,7 @@ pub mod env;
 pub mod exception;
 pub mod express;
 pub mod fastify;
+pub mod gateway;
 pub mod io;
 pub mod js;
 pub mod log;
@@ -87,6 +89,7 @@ pub mod prelude {
             Instance, ModuleDef, Provide, ProviderDef, Token,
         },
         exception::{self, Completion},
+        gateway,
         js::{self, Object},
         packages::{self, FsPath},
         pipeline::{

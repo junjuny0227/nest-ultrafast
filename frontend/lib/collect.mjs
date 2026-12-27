@@ -9,6 +9,7 @@ import { FASTIFY_HELP, onFastify } from './fastify.mjs';
 import {
   classChain,
   compileConstructor,
+  compileExceptionFactory,
   compileInheritedConstructor,
   compileExpression,
   compileFactory,
@@ -31,14 +32,15 @@ import {
   isExpressRequestParameter,
   parameterName,
 } from './handler.mjs';
+import { GATEWAY_HELP, HOOKS, gatewayDecorator, readGatewayArguments, serverReader, websocketsDecorator } from './gateways.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { SCHEMA_HELP, readSchema } from './standard-schema.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
 import { FASTIFY_VIEW_HELP } from './packages/fastify-plugins.mjs';
 import { VIEW_HELP } from './packages/hbs.mjs';
-import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageOf, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
+import { isInertPackageDecorator, isPackageMethodDecorator, packageErrorClass, isPackageModuleClass, packageFactoryBinding, packageOf, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { CLASS_SERIALIZER, FILE_TYPE_HELP, FIXED_IN, NEST_HELP, VALIDATION_PIPE, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
+import { CLASS_SERIALIZER, FILE_TYPE_HELP, FIXED_IN, NEST_HELP, VALIDATION_PIPE, WEBSOCKETS, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
 
 const ROUTE_DECORATORS = new Map([
   ['Get', 'GET'],
@@ -71,8 +73,8 @@ const CUSTOM_PARAM_HELP =
 const HTTP_ERROR_BY_CODE = new Set([400, 401, 403, 404, 405, 406, 408, 409, 410, 412, 413, 415, 418, 421, 422, 500, 501, 502, 503, 504, 505]);
 const UUID_VERSIONS = new Set(['1', '2', '3', '4', '5', '6', '7', '8', 'all']);
 
-const ENHANCER_DECORATORS = { UseGuards: 'guard', UseInterceptors: 'interceptor', UsePipes: 'pipe' };
-const ENHANCER_METHODS = { guard: 'canActivate', interceptor: 'intercept', pipe: 'transform' };
+const ENHANCER_DECORATORS = { UseGuards: 'guard', UseInterceptors: 'interceptor', UsePipes: 'pipe', UseFilters: 'filter' };
+const ENHANCER_METHODS = { guard: 'canActivate', interceptor: 'intercept', pipe: 'transform', filter: 'catch' };
 const ENHANCER_HELP =
   'guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest\'s `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes';
 const APP_TOKENS = { APP_GUARD: 'guard', APP_INTERCEPTOR: 'interceptor', APP_PIPE: 'pipe' };
@@ -118,11 +120,17 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
   const globals = [];
   for (const { kind, node } of bootstrapGlobals) {
     const enhancer = reader.enhancer(kind, node, Code.BOOTSTRAP, { instanceOnly: true });
-    if (enhancer) globals.push({ kind, enhancer, source: bag.source(node) });
+    if (!enhancer || !reader.enhancerFits(enhancer, node, false)) continue;
+    reader.globalEnhancers.push({ enhancer, node });
+    globals.push({ kind, enhancer, source: bag.source(node) });
   }
   reader.module(rootModule, []);
   const modules = [...reader.modules.values()].filter(Boolean);
   reader.checkValidatedTypes(globals, modules);
+  // They run around the messages of every gateway, too.
+  if (reader.gateways.length > 0) {
+    for (const { enhancer, node } of reader.globalEnhancers) reader.enhancerFits(enhancer, node, true);
+  }
   // Global interceptors wrap an `@Sse()` handler too (M20, not supported yet).
   const globalInterceptor = globals.some((g) => g.kind === 'interceptor') || modules.some((m) => m.enhancers.some((e) => e.kind === 'interceptor'));
   if (globalInterceptor) {
@@ -140,6 +148,7 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
     // The module IR read for a module class or a dynamic module's call (`app.select()`).
     moduleOf: (key) => reader.modules.get(key) ?? null,
     renders: reader.renders,
+    gateways: reader.gateways,
   };
 }
 
@@ -175,6 +184,13 @@ class AppReader {
     this.ids = new IdAllocator();
     /** The `@Sse()` decorators read (M20): their routes refuse interceptors. */
     this.sseRoutes = [];
+    /** The enhancers of the whole application: `{ enhancer, node }`. */
+    this.globalEnhancers = [];
+    /** The `@WebSocketGateway()` decorators read (M24): `{ node, dir }`. */
+    this.gateways = [];
+    /** Classes whose code only works around an HTTP route, or only in a gateway: id -> why. */
+    this.httpOnly = new Map();
+    this.gatewayOnly = new Map();
     /** The `@Render()` decorators read (M22): `{ node, name }` (packages/hbs.mjs `checkViews`). */
     this.renders = [];
     /** declaration -> IR (null while being read or when it failed) */
@@ -751,13 +767,19 @@ class AppReader {
     const decorators = this.decorators(declaration);
     const injectable = decorators.find((d) => d.nest?.name === 'Injectable');
     const takesParameters = declaration.members.some((m) => ts.isConstructorDeclaration(m) && m.parameters.length > 0);
-    if (!injectable && (requireInjectable || takesParameters)) {
+    const gatewayNode = gatewayDecorator(this.checker, decorators);
+    const catchNode = decorators.find((d) => d.nest?.name === 'Catch');
+    if (!injectable && !gatewayNode && !catchNode && (requireInjectable || takesParameters)) {
       bag.at(element, Code.MODULE_METADATA, `\`${declaration.name.text}\` is not an @Injectable() class`, { help: DI_HELP });
       return;
     }
-    rejectOtherDecorators(decorators, injectable, bag);
+    const gateway = gatewayNode ? this.gateway(declaration, gatewayNode, decorators) : null;
+    if (gatewayNode && !gateway) return;
+    if (!gateway) rejectOtherDecorators(decorators.filter((d) => d !== catchNode), injectable, bag);
+    const catches = catchNode ? this.caughtClasses(catchNode) : null;
+    if (catchNode && !catches) return;
     if (!injectable) {
-      // A plain class under `useClass`.
+      // A plain class under `useClass`, a gateway or an exception filter.
     } else if (injectable.args === null) {
       bag.at(injectable.node, Code.DECORATOR, '`@Injectable` must be called: `@Injectable()`');
     } else if (injectable.args.length > 0) {
@@ -765,11 +787,131 @@ class AppReader {
         help: 'M2 translates default (singleton) scoped providers',
       });
     }
-    const members = this.classMembers(declaration, { routes: false });
+    const members = this.classMembers(declaration, { routes: false, gateway, catches });
     if (members) {
-      const { id, name, source, deps, fields, methods, constructorBody } = members;
-      this.providers.set(declaration, { id, name, source, deps, fields, methods, ...(constructorBody?.length ? { constructor: constructorBody } : {}) });
+      const { id, name, source, deps, fields, methods, constructorBody, base, streams } = members;
+      if (base && base.kind !== 'filter') this.httpOnly.set(id, `it extends \`${base.text}\`, which reads an HTTP request`);
+      if (streams) this.gatewayOnly.set(id, 'it makes an Observable of its own (`of()`, `from()`, ...) or uses `filter()` or `take()`, which is supported around the message handlers of a gateway only');
+      this.providers.set(declaration, {
+        id,
+        name,
+        source,
+        deps,
+        fields,
+        methods,
+        ...(constructorBody?.length ? { constructor: constructorBody } : {}),
+        ...(catches ? { catches } : {}),
+        ...(gateway ? { gateway: gateway.ir } : {}),
+      });
     }
+  }
+
+  /**
+   * What the decorators of a `@WebSocketGateway()` class say (M24): `{ ir, servers }`,
+   * filled in further while its members are read; null after a diagnostic.
+   */
+  gateway(declaration, decorator, decorators) {
+    const { bag, checker, project } = this;
+    this.gateways.push({ node: decorator.node, dir: packageDirOf(resolveSymbol(checker, decorator.callee).declarations[0].getSourceFile().fileName, WEBSOCKETS.specifier) });
+    const enhanced = { guards: [], interceptors: [], pipes: [], filters: [], metadata: [] };
+    for (const other of decorators) {
+      if (other === decorator || other.nest?.name === 'Injectable') continue;
+      if (!this.enhancerDecorator(other, enhanced, 'class')) bag.at(other.node, Code.DECORATOR, `\`@${other.text}\` is not supported yet`);
+    }
+    const args = readGatewayArguments(checker, bag, decorator, (node) => compileInitializer(project, node, bag, decorator.node));
+    return args && { ir: { ...args, ...enhanced, handlers: [], hookFilters: [] }, servers: [], pipes: enhanced.pipes, declaration };
+  }
+
+  /** The classes of `@Catch(...)`, by name, or null after a diagnostic. */
+  caughtClasses(decorator) {
+    const { bag, checker } = this;
+    const names = [];
+    for (const arg of decorator.args ?? []) {
+      const node = unwrapExpression(arg);
+      const nest = ts.isIdentifier(node) ? packageExport(checker, node, ['@nestjs/common']) : null;
+      const known = ts.isIdentifier(node) && ((nest && /(Exception|^HttpException)$/.test(nest.name)) || packageErrorClass(checker, node)?.fields || (node.text === 'Error' && resolveSymbol(checker, node)?.declarations?.some((d) => /\/lib\.[^/]*\.d\.ts$/.test(d.getSourceFile().fileName))));
+      if (!known) {
+        bag.at(arg, Code.DECORATOR, '`@Catch()` takes `Error`, exception classes of @nestjs/common and `WsException` here', { help: ENHANCER_HELP });
+        return null;
+      }
+      names.push(nest?.name ?? resolveSymbol(checker, node).name);
+    }
+    return names;
+  }
+
+  /**
+   * A method of a gateway with decorators: a `@SubscribeMessage()` handler, or a hook with
+   * `@UseFilters()`. The IR of the method, or null after a diagnostic.
+   */
+  gatewayMethod(member, owner, gateway) {
+    const { bag, checker, project } = this;
+    const name = member.name.text;
+    const decorators = this.decorators(member);
+    const subscribe = decorators.filter((d) => websocketsDecorator(checker, d) === 'SubscribeMessage');
+    const enhanced = { guards: [], interceptors: [], pipes: [], filters: [], metadata: [] };
+    for (const decorator of decorators) {
+      if (subscribe.includes(decorator)) continue;
+      if (!this.enhancerDecorator(decorator, enhanced)) {
+        const known = websocketsDecorator(checker, decorator);
+        bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported ${known ? `on a method${known === 'WebSocketServer' ? ': Nest sets a property' : ' yet'}` : 'on a method of a gateway yet'}`, { help: GATEWAY_HELP });
+        return null;
+      }
+    }
+    if (subscribe.length === 0) {
+      // Nest runs a hook with the exception filters only; its other decorators do nothing.
+      if (HOOKS.has(name) && enhanced.filters.length > 0) gateway.ir.hookFilters.push({ method: name, filters: enhanced.filters });
+      return this.method(member, owner, { clients: HOOKS.has(name) ? 1 : 0 });
+    }
+    const [decorator, ...more] = subscribe;
+    const fail = (node, message) => {
+      bag.at(node, Code.DECORATOR, message, { help: GATEWAY_HELP });
+      return null;
+    };
+    // (The decorators run bottom up, so the top one's message stays.)
+    if (more.length > 0) return fail(more[0].node, 'a method may have only one `@SubscribeMessage()`: Nest keeps the message of the first');
+    if (decorator.args?.length !== 1) return fail(decorator.node, '`@SubscribeMessage()` takes one message');
+    const message = compileInitializer(project, decorator.args[0], bag, decorator.node);
+    const params = readMessageParams(this, member, owner.declaration, [...gateway.pipes, ...enhanced.pipes]);
+    if (!message || !params) return null;
+    const locals = params.locals;
+    const body = compileFunction(project, member, locals, bag, owner, { message: true, clients: params.clients });
+    if (!body) return null;
+    gateway.ir.handlers.push({ method: name, message, params: params.ir, ...enhanced });
+    return { name, params: locals.map(([, local]) => local), async: isAsync(member), body, source: bag.source(member.name) };
+  }
+
+  /** A `@WebSocketServer()` field of a gateway: whether `member` is one. */
+  serverField(member, owner, gateway) {
+    const decorators = gateway ? this.decorators(member) : [];
+    const server = decorators.find((d) => websocketsDecorator(this.checker, d) === 'WebSocketServer');
+    if (!server) return false;
+    const fail = (node, message) => this.bag.at(node, Code.DECORATOR, message, { help: GATEWAY_HELP });
+    if (server.args?.length !== 0) fail(server.node, '`@WebSocketServer` must be called without arguments: `@WebSocketServer()`');
+    else if (decorators.length > 1) fail(decorators.find((d) => d !== server).node, 'a property with `@WebSocketServer()` may have no other decorator here');
+    else if (!ts.isIdentifier(member.name) || !parameterName(member.name)) fail(member.name, 'fields need a plain ASCII identifier name here');
+    // Nest sets the property while it reads the instance's own ones: without a value
+    // assigned in the class, that takes class fields that are defined.
+    else if (member.initializer) fail(member.initializer, 'a property with `@WebSocketServer()` may have no value here: Nest replaces it');
+    else {
+      owner.fields.add(member.name.text);
+      gateway.servers.push(member.name.text);
+    }
+    return true;
+  }
+
+  /**
+   * The methods behind the `@WebSocketServer()` fields: the one that gives them their value,
+   * and one for each that other providers read it with (`this.gateway.server`).
+   */
+  serverMethods(gateway, source) {
+    if (!gateway || gateway.servers.length === 0) return [];
+    gateway.ir.setServer = '#gateway.setServer';
+    const value = { kind: 'local', name: 'server' };
+    const body = gateway.servers.map((name) => ({ kind: 'expression', value: { kind: 'assign', target: { kind: 'field', name }, op: '=', value } }));
+    return [
+      { name: gateway.ir.setServer, params: ['server'], async: false, body, source },
+      ...gateway.servers.map((name) => ({ name: serverReader(name), params: [], async: false, body: [{ kind: 'return', value: { kind: 'field', name } }], source })),
+    ];
   }
 
   /** An entry of `controllers`: a `@Controller()` class and its routes. */
@@ -818,7 +960,7 @@ class AppReader {
    * The constructor's injected parameters, the fields and the methods of a provider or
    * controller (and its routes, for a controller).
    */
-  classMembers(declaration, { routes: withRoutes, controllerParams = [], controllerPipes = [] }) {
+  classMembers(declaration, { routes: withRoutes, controllerParams = [], controllerPipes = [], gateway = null, catches = null }) {
     const { bag, project } = this;
     const chain = classChain(this.checker, declaration, (node, message) => bag.at(node, Code.CLASS_MEMBER, message), (expression) => readPackageBase(project, bag, expression));
     if (!chain) return null;
@@ -838,8 +980,10 @@ class AppReader {
       idOf: (target) => this.ids.idOf(target),
       /** A package's class the chain ends with (`AuthGuard('jwt')`), if any. */
       base: chain.base ?? null,
+      /** The class has `@Catch()`: `catch()` gets what was thrown. */
+      catches: catches !== null,
     };
-    if (chain.length > 1 || chain.base) return this.inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes });
+    if (chain.length > 1 || chain.base) return this.inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes, gateway });
     const deps = [];
     const propertyDeps = [];
     const fieldMembers = [];
@@ -874,7 +1018,8 @@ class AppReader {
         bag.at(member, Code.CLASS_MEMBER, 'setters are not supported yet');
       } else if (ts.isPropertyDeclaration(member) && ts.getDecorators(member)?.length) {
         // `@Inject(TOKEN) private readonly x: T;`: set by Nest after the constructor.
-        propertyDeps.push(member);
+        if (this.serverField(member, owner, gateway)) fieldMembers.push(member);
+        else propertyDeps.push(member);
       } else if (ts.isPropertyDeclaration(member)) {
         if (!this.checkMember(member, 'fields')) continue;
         // `private readonly logger = new Logger(Cats.name)`: its lines are written by
@@ -912,13 +1057,18 @@ class AppReader {
         const value = compileInitializer(project, member.initializer, bag);
         if (value) fields.push({ name: member.name.text, value, source: bag.source(member) });
       } else {
-        fields.push({ name: member.name.text, value: null, source: bag.source(member) });
+        fields.push({ name: member.name.text, value: this.unsetField(member, gateway), source: bag.source(member) });
       }
     }
     const methods = [];
     const routes = [];
     for (const member of methodMembers) {
       const decorators = this.decorators(member);
+      if (gateway && decorators.length > 0) {
+        const method = this.gatewayMethod(member, owner, gateway);
+        if (method) methods.push(method);
+        continue;
+      }
       // A controller's method with a decorator is a route handler, unless its only
       // decorators are a package's method decorators (`@OnEvent()`).
       if (withRoutes && decorators.some((d) => !isPackageMethodDecorator(this.checker, d))) {
@@ -937,7 +1087,7 @@ class AppReader {
           packageDecorators.push(read.method);
         }
       }
-      const method = this.method(member, owner);
+      const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0 });
       // Decorators apply bottom up, and each appends its entry to the method's metadata.
       if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
       if (method) methods.push(method);
@@ -948,7 +1098,8 @@ class AppReader {
       if (body) methods.push({ name: member.name.text, params: [], async: false, body, source: bag.source(member.name), getter: true });
     }
     const constructorBody = constructorMember ? compileConstructor(project, constructorMember, constructorParams, bag, owner) : null;
-    return { id: owner.id, name: owner.name, source: bag.source(declaration.name), deps, fields, methods, routes, constructorBody };
+    methods.push(...this.serverMethods(gateway, bag.source(declaration.name)));
+    return { id: owner.id, name: owner.name, source: bag.source(declaration.name), deps, fields, methods, routes, constructorBody, streams: owner.streams };
   }
 
   /**
@@ -960,7 +1111,7 @@ class AppReader {
    * `super.method()` calls get the base method compiled for this class under a hidden
    * name. The construction is one constructor body (`compileInheritedConstructor`).
    */
-  inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes }) {
+  inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes, gateway }) {
     const { bag, project } = this;
     owner.chain = chain;
     owner.superMethods = new Map();
@@ -1014,7 +1165,8 @@ class AppReader {
         if (isStaticMember(member) && !ts.isClassStaticBlockDeclaration(member)) continue;
         if (ts.isConstructorDeclaration(member) || ts.isSemicolonClassElement(member)) continue;
         if (ts.isPropertyDeclaration(member) && ts.getDecorators(member)?.length) {
-          propertyDeps.push([c, member]);
+          if (!this.serverField(member, owner, gateway)) propertyDeps.push([c, member]);
+          else if (!fields.has(member.name.text)) fields.set(member.name.text, member);
         } else if (ts.isPropertyDeclaration(member)) {
           if (!this.checkMember(member, 'fields')) continue;
           if (member.initializer && newNestLogger(this.checker, member.initializer)) {
@@ -1071,6 +1223,11 @@ class AppReader {
     const routes = [];
     for (const member of owner.methods.values()) {
       const decorators = this.decorators(member);
+      if (gateway && decorators.length > 0) {
+        const method = this.gatewayMethod(member, owner, gateway);
+        if (method) methods.push(method);
+        continue;
+      }
       if (withRoutes && decorators.some((d) => !isPackageMethodDecorator(this.checker, d))) {
         const route = readRoute(this, member, controllerParams, owner, controllerPipes);
         if (route) routes.push(route);
@@ -1083,7 +1240,7 @@ class AppReader {
         else if (read?.metadata) bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` is supported on controllers and route handlers only`);
         else if (read) packageDecorators.push(read.method);
       }
-      const method = this.method(member, owner);
+      const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0 });
       if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
       if (method) methods.push(method);
     }
@@ -1103,15 +1260,18 @@ class AppReader {
     if (base) {
       for (const method of base.methods(owner.id, new Set(owner.methods.keys()))) methods.push({ ...method, source: bag.source(declaration.name) });
     }
+    methods.push(...this.serverMethods(gateway, bag.source(declaration.name)));
     return {
       id: owner.id,
       name: owner.name,
       source: bag.source(declaration.name),
       deps,
-      fields: [...fields].map(([name, member]) => ({ name, value: null, source: bag.source(member) })),
+      fields: [...fields].map(([name, member]) => ({ name, value: this.unsetField(member, gateway), source: bag.source(member) })),
       methods,
       routes,
       constructorBody,
+      base,
+      streams: owner.streams,
     };
   }
 
@@ -1162,7 +1322,7 @@ class AppReader {
   }
 
   /** A method without a route decorator: a helper, a service method or a lifecycle hook. */
-  method(member, owner) {
+  method(member, owner, { clients = 0 } = {}) {
     const params = [];
     const kinds = [];
     for (const parameter of member.parameters) {
@@ -1189,12 +1349,14 @@ class AppReader {
         return null;
       }
       let kind = given ?? parameterKind(this.checker, parameter);
+      // `catch(exception, host)` of an exception filter gets what was thrown.
+      if (owner?.catches && member.name.text === 'catch' && params.length === 0) kind = 'caught';
       // A helper's parameter typed with Express's `Request`: its callers pass the request.
       if (kind === 'value' && !given && isExpressRequestParameter(this.checker, parameter)) kind = 'request';
-      kinds.push(['metadata', 'passportCaught', 'unused', 'request'].includes(kind) ? 'value' : kind);
+      kinds.push(['metadata', 'passportCaught', 'unused', 'request', 'caught'].includes(kind) ? 'value' : kind);
       params.push([symbol, parameter.name.text, kind]);
     }
-    const body = compileFunction(this.project, member, params, this.bag, owner);
+    const body = compileFunction(this.project, member, params, this.bag, owner, { hook: clients > 0, clients: params.slice(0, clients).map(([symbol]) => symbol) });
     if (!body) return null;
     const method = { name: member.name.text, params: params.map(([, name]) => name), async: isAsync(member), body, source: this.bag.source(member.name) };
     if (kinds.some((kind) => kind !== 'value')) method.paramKinds = kinds;
@@ -1207,6 +1369,8 @@ class AppReader {
    */
   enhancerDecorator(decorator, target, where = 'route') {
     const kind = ENHANCER_DECORATORS[decorator.nest?.name];
+    // Exception filters of an HTTP route are not supported yet.
+    if (kind === 'filter' && !target.filters) return false;
     if (kind) {
       if (decorator.args === null) {
         this.bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` must be called`);
@@ -1214,7 +1378,7 @@ class AppReader {
       }
       for (const arg of decorator.args) {
         const enhancer = this.enhancer(kind, arg, Code.DECORATOR);
-        if (enhancer) target[`${kind}s`].push(enhancer);
+        if (enhancer && this.enhancerFits(enhancer, arg, Boolean(target.filters))) target[`${kind}s`].push(enhancer);
       }
       return true;
     }
@@ -1297,6 +1461,25 @@ class AppReader {
     return value && { key: helper.key, value };
   }
 
+  /** The value of a field without an initializer: `@WebSocketServer()` puts `null` on the prototype. */
+  unsetField(member, gateway) {
+    const unset = gateway?.servers.includes(member.name.text) && !definesFields(this.project.program);
+    return unset ? { kind: 'null' } : null;
+  }
+
+  /**
+   * Whether an enhancer can run where `node` names it: around a gateway's messages
+   * (`gateway`), or around HTTP routes. Reports it if not.
+   */
+  enhancerFits(enhancer, node, gateway) {
+    const why = gateway
+      ? { package: 'it is part of a package that reads an HTTP request', parseFilePipe: 'a message has no uploaded files', standardSchemaSerializer: 'it is reproduced for HTTP routes only' }[enhancer.kind] ?? this.httpOnly.get(enhancer.class)
+      : this.gatewayOnly.get(enhancer.class);
+    if (!why) return true;
+    this.bag.at(node, Code.DECORATOR, `\`${unwrapExpression(node).getText()}\` is not supported ${gateway ? 'on a gateway' : 'on an HTTP route'}: ${why}`, { help: gateway ? GATEWAY_HELP : ENHANCER_HELP });
+    return false;
+  }
+
   /**
    * A guard, interceptor or pipe as the application names it (`kind` is `guard`,
    * `interceptor` or `pipe`): IR `{ kind: 'class' | 'instance' | 'validationPipe' |
@@ -1377,7 +1560,7 @@ class AppReader {
       }
       if (kind === 'pipe' && nest.name === 'ValidationPipe') {
         if (!this.nestRunsSupported(VALIDATION_PIPE, reference, node)) return null;
-        const options = this.validationOptions(args, fail);
+        const options = this.validationOptions(args, fail, reference);
         return options && { kind: 'validationPipe', options };
       }
       if (kind === 'pipe' && nest.name === 'StandardSchemaValidationPipe') {
@@ -1422,6 +1605,7 @@ class AppReader {
       return fail(node, `${article} ${kind} must be a class of this application${kind === 'pipe' ? " or one of Nest's pipes" : ''}`);
     }
     if (args.length > 0) return fail(args[0], `constructor arguments of a ${kind} are not supported yet`);
+    if (kind === 'filter' && !(ts.getDecorators(declaration) ?? []).some((d) => describeDecorator(checker, d).nest?.name === 'Catch')) return fail(node, `\`${declaration.name?.text ?? 'the class'}\` has no \`@Catch()\` decorator: Nest would never call it`);
     this.provider(declaration, reference);
     const ir = this.providers.get(declaration);
     if (!ir) return null;
@@ -1434,9 +1618,9 @@ class AppReader {
       return declared ? null : fail(node, `\`${ir.name}\` has no \`${methodName}()\` method to use as ${article} ${kind}`);
     }
     const kinds = method.paramKinds ?? method.params.map(() => 'value');
-    const expected = { guard: ['context'], interceptor: ['context', 'callHandler'], pipe: ['value', 'value'] }[kind];
+    const expected = { guard: ['context'], interceptor: ['context', 'callHandler'], pipe: ['value', 'value'], filter: ['value', 'context'] }[kind];
     if (kinds.length > expected.length || kinds.some((k, i) => k !== expected[i])) {
-      const types = { guard: '`(context: ExecutionContext)`', interceptor: '`(context: ExecutionContext, next: CallHandler)`', pipe: '`(value, metadata: ArgumentMetadata)`' }[kind];
+      const types = { guard: '`(context: ExecutionContext)`', interceptor: '`(context: ExecutionContext, next: CallHandler)`', pipe: '`(value, metadata: ArgumentMetadata)`', filter: '`(exception, host: ArgumentsHost)`' }[kind];
       return fail(node, `\`${ir.name}.${methodName}()\` must take ${types} here`);
     }
     return { kind: isNew ? 'instance' : 'class', class: ir.id };
@@ -1583,15 +1767,24 @@ class AppReader {
   }
 
   /** `new ValidationPipe({ whitelist: true, ... })`: boolean literal options. */
-  validationOptions(args, fail) {
+  validationOptions(args, fail, reference) {
     if (args.length === 0) return {};
     const [object, ...rest] = args.map(unwrapExpression);
     if (rest.length > 0 || !ts.isObjectLiteralExpression(object)) return fail(args[0], '`ValidationPipe` options must be one object literal');
     const options = {};
     for (const property of object.properties) {
       const name = ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? property.name.text : null;
+      if (name === 'exceptionFactory') {
+        // Before, the errors hold the whole object (`target`).
+        const older = installedBefore(packageDirOf(resolveSymbol(this.checker, reference).declarations[0].getSourceFile().fileName, VALIDATION_PIPE.specifier), '12.2.0');
+        if (older) return fail(property, `\`exceptionFactory\` of \`ValidationPipe\` is supported from ${VALIDATION_PIPE.specifier} 12.2.0 (installed: ${older})`);
+        const factory = compileExceptionFactory(this.project, property.initializer, this.bag);
+        if (!factory) return null;
+        options.exceptionFactory = factory;
+        continue;
+      }
       if (!name || !VALIDATION_OPTIONS.has(name)) {
-        return fail(property, `this \`ValidationPipe\` option is not supported yet (supported: ${[...VALIDATION_OPTIONS].join(', ')})`);
+        return fail(property, `this \`ValidationPipe\` option is not supported yet (supported: ${[...VALIDATION_OPTIONS, 'exceptionFactory'].join(', ')})`);
       }
       const value = unwrapExpression(property.initializer);
       if (value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.FalseKeyword) {
@@ -1626,7 +1819,9 @@ class AppReader {
       return null;
     }
     const enhancer = this.enhancer(kind, value, Code.MODULE_METADATA);
-    return enhancer && { kind, enhancer, source: this.bag.source(element) };
+    if (!enhancer || !this.enhancerFits(enhancer, value, false)) return null;
+    this.globalEnhancers.push({ enhancer, node: value });
+    return { kind, enhancer, source: this.bag.source(element) };
   }
 
   /** `design:paramtypes` of a handler parameter, with the DTO class it names. */
@@ -2295,6 +2490,68 @@ function readHeader(decorator, bag) {
 }
 
 /** The handler's parameters: one `@Param`/`@Query`/`@Body`/`@Headers` decorator each. */
+/**
+ * The parameters of a `@SubscribeMessage()` method (M24): `{ ir, locals, clients }`, by
+ * position. Without a decorator on any of them, Nest passes the client, the data and an
+ * acknowledgement (`undefined` with `ws`); beside a decorated one, the others get nothing.
+ */
+function readMessageParams(reader, method, host, pipes) {
+  const { checker, bag } = reader;
+  const fail = (node, message) => {
+    bag.at(node, Code.HANDLER_PARAMETERS, message, { help: GATEWAY_HELP });
+    return null;
+  };
+  const decorated = method.parameters.some((p) => ts.getDecorators(p)?.length);
+  const ir = [];
+  const locals = [];
+  const clients = [];
+  let ok = true;
+  for (const [index, parameter] of method.parameters.entries()) {
+    const decorators = (ts.getDecorators(parameter) ?? []).map((d) => describeDecorator(checker, d));
+    if (parameter.dotDotDotToken) return fail(parameter, 'rest parameters of a message handler are not supported yet');
+    const hidden = hiddenParameter(parameter, index);
+    const name = hidden ?? parameterName(parameter.name);
+    if (!name) return fail(parameter.name, 'non-ASCII parameter names are not supported yet');
+    const symbol = hidden ? null : resolveSymbol(checker, parameter.name);
+    const place = decorated ? null : ['ConnectedSocket', 'MessageBody', 'Acknowledgement'][index];
+    let param = null;
+    if (decorators.length > 1) return fail(decorators[1].node, 'a parameter may have only one decorator');
+    if (decorators.length === 1) {
+      const [decorator] = decorators;
+      const custom = decorator.nest ? null : paramDecoratorOf(checker, decorator.callee);
+      const kind = custom ? 'Custom' : websocketsDecorator(checker, decorator);
+      if (kind === 'Ack') return fail(decorator.node, '`@Ack()` is not supported: an acknowledgement is part of Socket.IO, and with `WsAdapter` the parameter is `undefined`');
+      if (!custom && !['MessageBody', 'ConnectedSocket'].includes(kind)) {
+        return fail(decorator.node, `\`@${decorator.text}()\` reads an HTTP request: the parameters of a message handler take \`@MessageBody()\` and \`@ConnectedSocket()\``);
+      }
+      if (decorator.args === null) return fail(decorator.node, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``);
+      if (kind === 'ConnectedSocket' && decorator.args.length > 0) return fail(decorator.args[0], 'pipes of `@ConnectedSocket()` are not supported yet');
+      const read = readParamAs(reader, parameter, { ...decorator, nest: custom ? null : { pkg: WEBSOCKETS.specifier, name: kind } }, custom, name, host, pipes);
+      if (!read) {
+        ok = false;
+        continue;
+      }
+      param = read.ir;
+    } else if (place) {
+      const { declaration, ...metatype } = reader.metatype(host, parameter);
+      // Nest names every parameter but the data `custom`.
+      if (declaration) reader.typedParams.push({ node: parameter, declaration, pipes, custom: place !== 'MessageBody' });
+      param = { name, decorator: place, key: null, pipes: [], metatype };
+    }
+    if (param?.decorator === 'ConnectedSocket' && symbol) clients.push(symbol);
+    ir.push(param);
+    locals.push([symbol, name, 'value', hidden ? parameter : undefined]);
+  }
+  if (!decorated) {
+    for (const [index, decorator] of ['ConnectedSocket', 'MessageBody', 'Acknowledgement'].entries()) {
+      ir[index] ??= { name: `#p${index}`, decorator, key: null, pipes: [], metatype: { kind: 'undefined' } };
+    }
+  }
+  // A class of a package as a type (`client: WebSocket` of a value import) is what a
+  // `ValidationPipe` would validate the client as.
+  return ok ? { ir, locals, clients } : null;
+}
+
 function readParams(reader, method, host, routePipes) {
   const params = [];
   let ok = true;
@@ -2395,7 +2652,7 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
   for (const arg of [...pipeArgs, ...args]) {
     if (kind === 'Headers') return fail(arg, '`@Headers()` takes no pipes');
     const pipe = reader.enhancer('pipe', arg, Code.HANDLER_PARAMETERS);
-    if (!pipe) return null;
+    if (!pipe || !reader.enhancerFits(pipe, arg, kind === 'MessageBody')) return null;
     pipes.push(pipe);
   }
   const { declaration, ...metatype } = reader.metatype(host, parameter);

@@ -45,6 +45,7 @@ import { Code } from './diagnostics.mjs';
 import { FASTIFY_REQUEST_HELP, fastifyRequestProblem, onFastify } from './fastify.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
+import { gatewayCall, gatewayMember, gatewayObjectName, gatewaySetter, readsServerField, serverReader, usesGateways } from './gateways.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
 import { compiledFile, isImportMetaUrl } from './packages/values.mjs';
 import { isEsmFile } from './loadorder.mjs';
@@ -339,6 +340,35 @@ export const BOOT_REPORTED = Symbol('boot-reported');
 const POISONED = Symbol('poisoned');
 /** The entry functions compiled from entry files, for the IR's `functions`. */
 const entryFunctions = [];
+
+/**
+ * `exceptionFactory: (errors) => new WsException(...)` of a `ValidationPipe` (M24): the id
+ * of a function of the module scope that throws what the factory returns, or null after a
+ * diagnostic.
+ */
+export function compileExceptionFactory({ program, checker }, node, bag) {
+  const fn = unwrap(node);
+  const id = uniqueId(helperIds, usedHelperIds, node, '#exceptionFactory');
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  const params = [];
+  const body = compiler.run(bag, () => {
+    if ((!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) || isAsync(fn) || fn.asteriskToken) throw new Unsupported(node, '`exceptionFactory` takes a function written here, not `async`: `(errors) => new WsException(...)`', EXCEPTION_FACTORY_HELP);
+    if (fn.parameters.length > 1) throw new Unsupported(fn.parameters[1], '`exceptionFactory` gets one argument, the errors', EXCEPTION_FACTORY_HELP);
+    compiler.assigned = assignedSymbols(checker, fn.body);
+    compiler.fn.throwsReturned = true;
+    for (const parameter of fn.parameters) {
+      if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) throw new Unsupported(parameter, 'the parameter of `exceptionFactory` must be a plain name here', EXCEPTION_FACTORY_HELP);
+      const name = asciiName(parameter.name);
+      compiler.declare(resolveSymbol(checker, parameter.name), name);
+      params.push(name);
+    }
+    return ts.isBlock(fn.body) ? compiler.statements(fn.body.statements) : [compiler.throwStatement({ expression: fn.body })];
+  });
+  helperIds.delete(node);
+  if (!body) return null;
+  if (!entryFunctions.some((f) => f.id === id)) entryFunctions.push({ id, name: 'exceptionFactory', source: bag.source(node), params, async: false, body });
+  return id;
+}
 /**
  * The `const`s of the entry file that its entry function computes, in order with its other
  * statements (`const app = await NestFactory.create(...)`): only those statements read them.
@@ -365,7 +395,7 @@ export function compileEntry({ program, checker }, entryFile, statements, bag, {
   return { id };
 }
 
-export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false } = {}) {
+export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false, message = false, hook = false, clients = [] } = {}) {
   if (method.asteriskToken) {
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
@@ -374,11 +404,16 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   // A method whose return type is a promise may return one; its callers are checked.
   const signature = checker.getSignatureFromDeclaration(method);
   const returnType = signature && checker.getReturnTypeOfSignature(signature);
-  const returnsPromise = async || route || Boolean(returnType && isPromiseType(returnType));
+  const returnsPromise = async || route || message || hook || Boolean(returnType && isPromiseType(returnType));
   // `intercept(context, next)` returns an Observable (or a promise of one).
   // An `@Sse()` handler returns the Observable Nest streams (M20).
-  const returnsObservable = sse || params.some(([, , kind]) => kind === 'callHandler');
-  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable, response, sse });
+  // In an application with gateways (M24), so may a message handler and any method whose
+  // type says it.
+  const streams = !sse && !route && usesGateways(program);
+  const typed = returnType && [returnType, checker.getAwaitedType(returnType)].some((type) => type && isObservableType(type));
+  const returnsObservable = sse || params.some(([, , kind]) => kind === 'callHandler') || (streams && (message || Boolean(typed)));
+  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable, response, sse, streams, message });
+  compiler.clients = new Set(clients);
   compiler.assigned = assignedSymbols(checker, method.body);
   compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
   for (const [symbol, name, kind = 'value', parameter] of params) {
@@ -426,7 +461,7 @@ export function isExpressRequestParameter(checker, parameter) {
 export function parameterKind(checker, parameter) {
   const typeName = parameter.type && ts.isTypeReferenceNode(parameter.type) ? parameter.type.typeName : null;
   const exported = typeName && packageExport(checker, typeName, ['@nestjs/common']);
-  if (exported?.name === 'ExecutionContext') return 'context';
+  if (exported?.name === 'ExecutionContext' || exported?.name === 'ArgumentsHost') return 'context';
   if (exported?.name === 'CallHandler') return 'callHandler';
   if (exported?.name === 'ArgumentMetadata') return 'metadata';
   return 'value';
@@ -914,6 +949,13 @@ export function compileFactory({ program, checker }, fn, bag, locals = [], uses 
   });
 }
 
+/** RxJS's `Observable`. */
+function isObservableType(type) {
+  const symbol = type.getSymbol() ?? type.aliasSymbol;
+  const declaration = symbol?.declarations?.[0];
+  return Boolean(symbol?.name === 'Observable' && declaration && declaration.getSourceFile().fileName.includes('/node_modules/rxjs/'));
+}
+
 class Compiler {
   constructor(program, checker, owner, fn) {
     this.program = program;
@@ -928,6 +970,8 @@ class Compiler {
     this.promiseOk = false;
     /** The expression being read may be an Observable (`intercept()`'s return value). */
     this.observableOk = false;
+    /** Parameters and `const`s that hold a client of a gateway, typed or not (M24). */
+    this.clients = new Set();
     /** Symbols the function assigns somewhere. */
     this.assigned = new Set();
     /** The locals of enclosing functions each arrow being read uses: `{ depth, names }`. */
@@ -1022,6 +1066,7 @@ class Compiler {
     }
     if (ts.isReturnStatement(node)) {
       if (!node.expression) return [{ kind: 'return', value: null }];
+      if (this.fn.throwsReturned && this.depth === 0) return [this.throwStatement(node)];
       // Nest awaits what a route handler returns, and so does whoever awaits an async
       // method (or calls a method typed to return a promise): they may return a promise.
       this.promiseOk = this.fn.returnsPromise;
@@ -1043,6 +1088,7 @@ class Compiler {
       }
       // Nest sends what a route handler returns as JSON.
       if (this.fn.route && this.depth === 0 && this.fn.response !== 'owned') this.serializable(node.expression, 'returning', ' from a route handler (Nest sends it with `JSON.stringify()`)');
+      if (this.fn.message && this.depth === 0) this.serializable(node.expression, 'returning', ' from a message handler (Nest sends it with `JSON.stringify()`)');
       return [{ kind: 'return', value: this.expression(node.expression) }];
     }
     if (ts.isIfStatement(node)) {
@@ -1134,6 +1180,13 @@ class Compiler {
         this.locals.set(symbol, { name, depth: this.depth, kind: 'contextResponse', context: responseOf });
         return [];
       }
+      // `const socket = context.switchToWs()`: its methods are called by name.
+      const host = kind === 'const' && initializer && !ts.isIdentifier(initializer) ? this.messageHost(initializer) : null;
+      if (host) {
+        this.locals.set(symbol, { name, depth: this.depth, kind: 'messageHost', context: host });
+        return [];
+      }
+      if (kind === 'const' && initializer && this.contextMessage(initializer)?.part === 'client') this.clients.add(symbol);
       // `const request = context.switchToHttp().getRequest()`
       if (kind === 'const' && initializer && this.isGetRequest(initializer)) {
         const value = this.expression(initializer);
@@ -1539,6 +1592,7 @@ class Compiler {
     }
     // A method of a package's base class (`super.canActivate(context)` of `AuthGuard()`).
     const base = chain?.base;
+    if (base?.superCall) return base.superCall(this.baseApi(), name, [...node.arguments], callee);
     const hidden = base?.superMethod(name);
     if (hidden) {
       for (const arg of node.arguments) {
@@ -1554,6 +1608,11 @@ class Compiler {
     return {
       expression: (node) => this.expression(node),
       localOf: (node) => this.localOf(node),
+      // `new WsException(...)`, as `throw` takes it.
+      exception: (node) => {
+        const thrown = ts.isNewExpression(unwrap(node)) ? this.throwStatement({ expression: node }) : null;
+        return thrown?.kind === 'rethrow' ? thrown.value : null;
+      },
       fail: (node, message) => {
         throw new Unsupported(node, message, this.owner?.chain?.base?.help, Code.PACKAGE);
       },
@@ -1672,8 +1731,12 @@ class Compiler {
     }
     // An own property of a package's error TypeScript narrowed it to (`e.code` inside
     // `if (e instanceof Prisma.PrismaClientKnownRequestError)`).
-    const packageError = !call ? packageErrorOfType(this.checker, this.checker.getTypeAtLocation(object)) : undefined;
-    if (packageError?.fields?.includes(property)) return { kind: 'member', object: { kind: 'local', name: local.name }, property };
+    const packageError = packageErrorOfType(this.checker, this.checker.getTypeAtLocation(object));
+    // `e.getError()` where TypeScript knows a `WsException` (M24).
+    if (call && property === 'getError' && node.arguments.length === 0 && packageError?.name === 'WsException') {
+      return { kind: 'package', function: 'ws.error', args: [{ kind: 'local', name: local.name }] };
+    }
+    if (!call && packageError?.fields?.includes(property)) return { kind: 'member', object: { kind: 'local', name: local.name }, property };
     if (!Object.hasOwn(reads, property)) {
       throw new Unsupported(node, `\`${text}\` of a caught error is not supported: ${CAUGHT_USES}`, CATCH_HELP);
     }
@@ -1817,9 +1880,10 @@ class Compiler {
     this.observableOk = false;
     if (!observableOk && this.isObservable(node)) {
       if (this.fn.sse) throw new Unsupported(node, 'an Observable is supported here only as the value the `@Sse()` handler returns', SSE_HELP);
+      if (this.fn.streams) throw new Unsupported(node, 'an Observable is supported here only as the value a message handler, `intercept()` or a method of that type returns', STREAM_HELP);
       throw new Unsupported(node, 'an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`', RX_HELP);
     }
-    if (observableOk && this.fn.sse) {
+    if (observableOk && (this.fn.sse || this.fn.streams)) {
       const source = this.rxSource(node);
       if (source) return source;
     }
@@ -1980,6 +2044,7 @@ class Compiler {
         metadata: '`metadata.type` and `metadata.data`',
         request: 'reading and writing its properties (`request.user`)',
         response: `calling its methods as a statement (\`${node.text}.status(201).json(value);\`)`,
+        messageHost: 'calling its `getClient()`, `getData()` and `getPattern()`',
         contextResponse: `reading its status (\`${node.text}.statusCode\`)`,
         function: 'calling it',
         next: `calling it as the last thing the middleware does (\`${node.text}();\`, \`${node.text}(err);\`, \`return ${node.text}();\`)`,
@@ -2216,6 +2281,9 @@ class Compiler {
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
     if (this.isProcessEnv(node.expression)) return this.processEnv(node.name, node.name.text);
     if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
+    const socket = gatewayMember(this.gatewayContext(), node);
+    if (socket?.problem) throw new Unsupported(socket.node, socket.problem, socket.help);
+    if (socket) return socket.ir;
     // `Math.PI`, `Number.MAX_SAFE_INTEGER`: constants of the standard library.
     const constant = constantOf(this.checker, this.program, node);
     if (typeof constant === 'string') return this.string(node, constant);
@@ -2230,6 +2298,12 @@ class Compiler {
     if (isThis(node.expression)) {
       if (this.entity) return { kind: 'member', object: { kind: 'this' }, property: this.propertyName(node.name, node.name.text) };
       return this.thisMember(node, node.name.text);
+    }
+    // `this.gateway.server` of an injected gateway.
+    const provider = unwrap(node.expression);
+    if (ts.isPropertyAccessExpression(provider) && isThis(provider.expression) && this.owner?.deps.has(provider.name.text) && usesGateways(this.program) && readsServerField(this.checker, node)) {
+      const target = this.owner.deps.get(provider.name.text);
+      return { kind: 'methodCall', receiver: { kind: 'dependency', name: provider.name.text }, class: target ? this.owner.idOf(target) : null, method: serverReader(node.name.text), args: [] };
     }
     // `job.isActive` of cron's `CronJob`: a getter of a registered package's object.
     const getter = packagePropertyOf(this.checker, node);
@@ -2535,10 +2609,54 @@ class Compiler {
 
   /** The type of the node is RxJS's `Observable`. */
   isObservable(node) {
-    const type = this.checker.getTypeAtLocation(node);
-    const symbol = type.getSymbol() ?? type.aliasSymbol;
-    const declaration = symbol?.declarations?.[0];
-    return Boolean(symbol?.name === 'Observable' && declaration && declaration.getSourceFile().fileName.includes('/node_modules/rxjs/'));
+    return isObservableType(this.checker.getTypeAtLocation(node));
+  }
+
+  /**
+   * `context.getType()`, or `getClient()`, `getData()` or `getPattern()` of
+   * `context.switchToWs()` (or of a `const` of it) (M24): `{ context, part }`, or null.
+   */
+  contextMessage(node) {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || node.arguments.length > 0) return null;
+    const callee = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return null;
+    if (callee.name.text === 'getType') {
+      const local = this.localOf(callee.expression);
+      return local?.kind === 'context' ? { context: local.name, part: 'type' } : null;
+    }
+    const part = { getClient: 'client', getData: 'data', getPattern: 'pattern' }[callee.name.text];
+    const context = part && this.messageHost(callee.expression);
+    return context ? { context, part } : null;
+  }
+
+  /** The `ExecutionContext` local behind `context.switchToWs()` or a `const` of it, or null. */
+  messageHost(node) {
+    node = unwrap(node);
+    const local = this.localOf(node);
+    if (local) return local.kind === 'messageHost' ? local.context : null;
+    if (!ts.isCallExpression(node) || node.arguments.length > 0) return null;
+    const callee = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'switchToWs') return null;
+    const context = this.localOf(callee.expression);
+    return context?.kind === 'context' ? context.name : null;
+  }
+
+  /** What gateways.mjs asks of the compiler. */
+  gatewayContext() {
+    return {
+      checker: this.checker,
+      clients: this.clients,
+      gateways: usesGateways(this.program),
+      symbolOf: (node) => resolveSymbol(this.checker, node),
+      expression: (node) => this.expression(node),
+    };
+  }
+
+  /** Refuses `node` where its text would be an object of `ws` (`what`: the use). */
+  notGatewayObject(node, what) {
+    const object = gatewayObjectName(this.gatewayContext(), node);
+    if (object) throw new Unsupported(node, `${what} ${object} is not supported: its internal fields are not reproduced`, SUBSET_HELP);
   }
 
   /** `app.getUrl()` of the bootstrap's `app`. */
@@ -2699,6 +2817,8 @@ class Compiler {
         }
         return this.scopeRead(node, statik.declaration);
       }
+      const socket = gatewaySetter(this.gatewayContext(), node);
+      if (socket) throw new Unsupported(socket.node, socket.problem, socket.help);
       const local = this.localOf(node.expression);
       if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, node.name.text, true);
       if (local?.kind === 'metadata') throw new Unsupported(node, 'assigning to `metadata` is not supported', ENHANCER_HELP);
@@ -2769,6 +2889,10 @@ class Compiler {
     if (packaged?.problem) throw new Unsupported(node, packaged.problem, undefined, Code.PACKAGE);
     if (packaged) return packaged;
     const callee = unwrap(node.expression);
+    // `client.send(...)` of a gateway's client.
+    const socket = gatewayCall(this.gatewayContext(), node, callee);
+    if (socket?.problem) throw new Unsupported(socket.node, socket.problem, socket.help);
+    if (socket) return socket.ir;
     // A call a package recognizes by its receiver (Prisma's `this.prisma.user.findMany()`).
     const member = packageMemberCall({ checker: this.checker, expression: (n) => this.expression(n), functionValue: (n, options) => this.functionValue(n, options) }, node, callee);
     if (member?.problem) throw new Unsupported(member.node ?? node, member.problem, member.help, Code.PACKAGE);
@@ -3139,6 +3263,8 @@ class Compiler {
     if (this.getResponseContext(node)) {
       throw new Unsupported(node, '`getResponse()` is supported as `const response = context.switchToHttp().getResponse()` read for `response.statusCode` here', ENHANCER_HELP);
     }
+    const message = this.contextMessage(node);
+    if (message) return { kind: 'contextMessage', ...message };
     if (this.contextTarget(node)) {
       throw new Unsupported(node, '`context.getHandler()` and `context.getClass()` can only be passed to a `Reflector` method or read for `.name` here', ENHANCER_HELP);
     }
@@ -3211,24 +3337,28 @@ class Compiler {
     node = unwrap(node);
     if (ts.isIdentifier(node)) {
       const exported = packageExport(this.checker, node, ['rxjs']);
-      return exported?.name === 'EMPTY' ? { kind: 'rxSource', source: 'empty', args: [] } : null;
+      if (exported?.name !== 'EMPTY') return null;
+      if (this.fn.streams && this.owner) this.owner.streams = true;
+      return { kind: 'rxSource', source: 'empty', args: [] };
     }
     if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return null;
     const exported = packageExport(this.checker, node.expression, ['rxjs']);
     if (!exported || !RX_SOURCES.has(exported.name)) return null;
     const args = node.arguments;
+    const help = this.fn.sse ? SSE_HELP : STREAM_HELP;
+    if (this.fn.streams && this.owner) this.owner.streams = true;
     const spread = args.find(ts.isSpreadElement);
-    if (spread) throw new Unsupported(spread, `a spread argument of \`${exported.name}()\` is not supported yet`, SSE_HELP);
+    if (spread) throw new Unsupported(spread, `a spread argument of \`${exported.name}()\` is not supported yet`, help);
     if (exported.name === 'interval' || exported.name === 'timer') {
       // A scheduler, `timer(due, period)` or a `Date` due time: not supported.
-      if (args.length > 1) throw new Unsupported(args[1], `\`${exported.name}()\` takes one number of milliseconds here`, SSE_HELP);
+      if (args.length > 1) throw new Unsupported(args[1], `\`${exported.name}()\` takes one number of milliseconds here`, help);
       if (args[0] && !(this.checker.getTypeAtLocation(args[0]).flags & ts.TypeFlags.NumberLike)) {
-        throw new Unsupported(args[0], `\`${exported.name}()\` takes one number of milliseconds here`, SSE_HELP);
+        throw new Unsupported(args[0], `\`${exported.name}()\` takes one number of milliseconds here`, help);
       }
     } else if (exported.name === 'from') {
       const type = args[0] && this.checker.getTypeAtLocation(args[0]);
       if (args.length !== 1 || !(this.checker.isArrayType(type) || this.checker.isTupleType(type))) {
-        throw new Unsupported(args[0] ?? node, '`from()` takes one array here', SSE_HELP);
+        throw new Unsupported(args[0] ?? node, '`from()` takes one array here', help);
       }
     }
     return { kind: 'rxSource', source: exported.name, args: args.map((arg) => this.expression(arg)) };
@@ -3241,12 +3371,14 @@ class Compiler {
   rxOperator(arg) {
     const call = unwrap(arg);
     const exported = ts.isCallExpression(call) && ts.isIdentifier(call.expression) ? packageExport(this.checker, call.expression, ['rxjs']) : null;
-    if (this.fn.sse) {
+    const help = this.fn.sse ? SSE_HELP : STREAM_HELP;
+    if (this.fn.sse || this.fn.streams) {
       if (!exported || !['map', 'tap', 'filter', 'take'].includes(exported.name)) {
-        throw new Unsupported(arg, 'only the RxJS operators `map(callback)`, `filter(callback)`, `take(count)` and `tap(callback)` are supported in an `@Sse()` handler yet', SSE_HELP);
+        throw new Unsupported(arg, `only the RxJS operators \`map(callback)\`, \`filter(callback)\`, \`take(count)\` and \`tap(callback)\` are supported ${this.fn.sse ? 'in an \`@Sse()\` handler' : 'here'} yet`, help);
       }
+      if (this.fn.streams && this.owner && ['filter', 'take'].includes(exported.name)) this.owner.streams = true;
       if (exported.name === 'take') {
-        if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) throw new Unsupported(call, '`take()` takes one count here', SSE_HELP);
+        if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) throw new Unsupported(call, '`take()` takes one count here', help);
         return { kind: 'take', count: this.expression(call.arguments[0]) };
       }
     } else if (!exported || !['map', 'tap'].includes(exported.name)) {
@@ -3627,6 +3759,7 @@ class Compiler {
    * not reproduced).
    */
   notTimeout(node) {
+    this.notGatewayObject(node, 'the text or number of');
     if (this.isTimeout(node)) {
       throw new Unsupported(node, 'a `Timeout` used as a number or a string is not supported: Node gives its async id (`[Symbol.toPrimitive]`), which nest-ultrafast does not reproduce', SUBSET_HELP);
     }
@@ -3683,6 +3816,7 @@ class Compiler {
 
   /** Refuses printing (`console.*`) `node` where it is or holds a `Timeout` or a luxon `DateTime` ([`heldValue`]). */
   printable(node) {
+    this.notGatewayObject(node, 'printing');
     const held = this.heldValue(node);
     if (held?.what === 'Timeout') {
       throw new Unsupported(held.at, `printing ${held.of} is not supported: its \`util.inspect\` form (Node's internal fields) is not reproduced`, SUBSET_HELP);
@@ -3695,6 +3829,7 @@ class Compiler {
    * where it is or holds a `Timeout` ([`heldValue`]); a luxon `DateTime` is its ISO text there.
    */
   serializable(node, what, where = '') {
+    this.notGatewayObject(node, what);
     const held = this.heldValue(node);
     if (held?.what === 'Timeout') {
       throw new Unsupported(held.at, `${what} ${held.of}${where} is not supported: Node throws its circular-structure \`TypeError\`, whose text is not reproduced`, SUBSET_HELP);
@@ -4593,6 +4728,9 @@ const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `t
 const LOGGER_HELP =
   'a `Logger` of @nestjs/common is supported as a field `logger = new Logger(context)` (the context `X.name` of a class, a literal or a `const`; the options `{ timestamp: true }` or `false`) whose `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines a method writes (`this.logger.log(...)`), and as the static `Logger.log(...)`; their arguments may be strings (template literals too), numbers, booleans, `null` or `undefined`, a caught error (`this.logger.error(message, e)`) or its stack (`this.logger.error(message, e.stack)`), not objects';
 const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
+const STREAM_HELP =
+  'around the message handlers of a gateway, nest-ultrafast supports the Observables `of(...values)`, `from(array)`, `interval(ms)`, `timer(ms)` and `EMPTY`, `next.handle()` of an interceptor, and `.pipe()` with `map`, `filter`, `take` and `tap`, returned where they are made';
+const EXCEPTION_FACTORY_HELP = 'write `exceptionFactory: (errors) => new WsException(...)`, or another exception that `throw new X(...)` can throw here';
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common (`throw new NotFoundException()`), `new Error(message)` with a string message, or a caught error again (`throw e`)';
 const CATCH_HELP =
   'a caught error can be thrown again (`throw e`), tested with `instanceof` (an HttpException class, `Error`, `TypeError`, ...), read with `e.message`, `e.name`, `String(e)`, `` `${e}` `` and `e.toString()` (exact for an HttpException, an error of the application and the errors of a ported package such as jsonwebtoken; a request that reads the text of another error, such as a `TypeError` of V8, answers a 500 and logs why), with `e.getStatus()` and `e.getResponse()` where it is an HttpException, and printed by `console` and `Logger` (`this.logger.error(message, e)`, `this.logger.error(message, e.stack)`), without V8\'s stack frames';

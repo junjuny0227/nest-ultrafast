@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 32;
+pub const LIR_VERSION: u32 = 33;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -77,6 +77,12 @@ pub struct Program {
     pub package_classes: Vec<PackageClass>,
     /// In Nest's registration order: Express uses the first match.
     pub routes: Vec<Route>,
+    /// The gateways (M24) in the order Nest registers them: by module, then provider.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gateways: Vec<Gateway>,
+    /// What the installed packages do for them; with [`Program::gateways`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_releases: Option<GatewayReleases>,
     /// Bytes that travel after the program's JSON ([`encode`]): the zstd frame of the
     /// files [`swagger::Swagger::assets`] describes. Empty without them.
     #[serde(skip)]
@@ -554,6 +560,9 @@ pub enum BootCall {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         express: bool,
     },
+    /// `app.useWebSocketAdapter(new WsAdapter(app, options))` (M24): pops the options (with
+    /// `options`) and the application.
+    WebSocketAdapter { options: bool },
     /// `next()` / `next(err)` of the application's middleware: pops the error (a caught
     /// error, with `error`).
     Next { error: bool },
@@ -634,7 +643,9 @@ impl BootCall {
             | BootCall::FastifyViews { .. }
             | BootCall::SwaggerDocument { .. }
             | BootCall::Swagger { .. } => 1,
-            BootCall::EnableCors { options } => 1 + usize::from(options),
+            BootCall::EnableCors { options } | BootCall::WebSocketAdapter { options } => {
+                1 + usize::from(options)
+            }
             BootCall::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
             BootCall::Set { .. } => 2,
             BootCall::BodyParser {
@@ -987,6 +998,85 @@ pub struct Route {
     pub render: Option<String>,
 }
 
+/// An instance of a `@WebSocketGateway()` class (M24).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Gateway {
+    /// The instance: its module and its class index.
+    pub module: u32,
+    pub class: u32,
+    pub name: String,
+    /// The arguments of the decorator, zero-parameter functions run at startup.
+    pub port: Option<FuncId>,
+    pub options: Option<FuncId>,
+    /// Sets the properties with `@WebSocketServer()` to its argument.
+    pub set_server: Option<FuncId>,
+    pub after_init: Option<FuncId>,
+    pub handle_connection: Option<GatewayHook>,
+    pub handle_disconnect: Option<GatewayHook>,
+    /// In the order of the methods.
+    pub handlers: Vec<MessageHandler>,
+}
+
+/// `handleConnection()` or `handleDisconnect()`, with the exception filters around it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GatewayHook {
+    pub function: FuncId,
+    pub filters: Vec<Filter>,
+}
+
+/// A `@SubscribeMessage()` method with everything Nest runs around it: the fields it
+/// shares with [`Route`] mean the same.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageHandler {
+    /// The argument of the decorator, a zero-parameter function run at startup.
+    pub message: FuncId,
+    pub handler: FuncId,
+    pub handler_name: String,
+    pub class_metadata: Vec<Metadata>,
+    pub handler_metadata: Vec<Metadata>,
+    pub guards: Vec<Enhancer>,
+    pub interceptors: Vec<Enhancer>,
+    pub params: Vec<Param>,
+    pub arity: u32,
+    /// Those of the class, then those of the method.
+    pub filters: Vec<Filter>,
+}
+
+/// An exception filter: its method `catch` gets the exception and the `ArgumentsHost`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Filter {
+    /// The names of the classes in `@Catch()`; empty for any exception.
+    pub catches: Vec<String>,
+    /// [`Enhancer::Class`] or [`Enhancer::Instance`].
+    pub filter: Enhancer,
+}
+
+/// The installed `@nestjs/websockets`, `@nestjs/platform-ws`, `@nestjs/core` and `ws`, as
+/// switches (`frontend/lib/versions.mjs` `gatewayReleasesOf`): what each means is written
+/// at `nest_ultrafast_runtime::gateway::Releases` and `ws::Releases`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GatewayReleases {
+    pub plain_parameters: bool,
+    pub direct_interceptors: bool,
+    pub normalized_paths: bool,
+    pub streams_drop_data: bool,
+    pub skips_interceptors: bool,
+    pub drops_waiting: bool,
+    pub answers_426: bool,
+    pub clean_refusals: bool,
+    pub refused_close_stays_open: bool,
+    pub pong_limit: bool,
+    pub exact_version: bool,
+    pub allow_on_405: bool,
+    pub probes_send_buffer: bool,
+    pub cuts_own_ports: bool,
+}
+
 /// How a route treats Express's response object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1111,6 +1201,13 @@ pub enum Extract {
     /// function of two parameters, a value (`data`, which [`Param::data`] holds) and a
     /// [`ParamKind::Context`].
     Custom { function: FuncId },
+    /// `@ConnectedSocket()` of a message handler, or its first parameter without
+    /// decorators.
+    Socket,
+    /// `@MessageBody()`, or a property of it.
+    Payload { name: Option<String> },
+    /// The third argument of a message handler without decorators: `undefined` with `ws`.
+    Acknowledgement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1122,6 +1219,10 @@ pub enum ParamType {
     Headers,
     /// A decorator made with `createParamDecorator()` (`metadata.type` is `custom`).
     Custom,
+    /// `WsParamtype.SOCKET`, `PAYLOAD` and `ACK`.
+    Socket,
+    Payload,
+    Acknowledgement,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1143,7 +1244,14 @@ pub enum Enhancer {
         options: ParseOptions,
     },
     /// `new ValidationPipe(options)` (or the class)
-    ValidationPipe { options: ValidationOptions },
+    #[serde(rename_all = "camelCase")]
+    ValidationPipe {
+        options: ValidationOptions,
+        /// `exceptionFactory`: a plain function of the errors that throws the exception
+        /// it is to return.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exception_factory: Option<FuncId>,
+    },
     /// `ClassSerializerInterceptor` with its default options
     ClassSerializer,
     /// `ParseFilePipe` with its options
@@ -1760,6 +1868,18 @@ pub enum Op {
     ContextStatus {
         param: u32,
     },
+    /// `context.getType()`, or `context.switchToWs()`'s `getClient()`, `getData()` or
+    /// `getPattern()`, of the `ExecutionContext` or `ArgumentsHost` parameter in slot
+    /// `param`.
+    ContextMessage {
+        param: u32,
+        part: MessagePart,
+    },
+    /// `super.catch(exception, host)` of an exception filter that extends
+    /// `BaseWsExceptionFilter`: pops the exception, pushes `undefined`.
+    BaseWsFilter {
+        param: u32,
+    },
     /// `context.getClass().name` or `context.getHandler().name`
     ContextName {
         param: u32,
@@ -1955,6 +2075,17 @@ pub enum InstanceClass {
     Error { name: String },
     /// A built-in class whose instances the runtime marks: `Date`.
     Builtin { name: String },
+}
+
+/// What [`Op::ContextMessage`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MessagePart {
+    /// `context.getType()`: `'http'` or `'ws'`.
+    Type,
+    Client,
+    Data,
+    Pattern,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

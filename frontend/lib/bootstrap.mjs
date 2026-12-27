@@ -14,6 +14,7 @@ import ts from 'typescript';
 import { Code, DiagnosticBag } from './diagnostics.mjs';
 import { BOOT_REPORTED, Unsupported, awaitIn, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
 import { adapterKind, checkFastifyCall, checkFastifyHost, checkFastifyOptions, choosesAdapter, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
+import { readAdapterCall } from './gateways.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { FASTIFY_VIEW_HELP, readFastifyStatic, readFastifyViews } from './packages/fastify-plugins.mjs';
@@ -1879,6 +1880,9 @@ function readBootstrapCode(project, bag) {
     fastify: null,
     // Its static mounts and its view engine (packages/fastify-plugins.mjs).
     fastifyMounts: [],
+    // `app.useWebSocketAdapter(new WsAdapter(app))` (M24): `{ node, dir }`.
+    webSocketAdapter: null,
+    usesWebSocketAdapter: false,
     fastifyViews: null,
     fastifyViewsNode: null,
     // Its `app.select(module)` calls: `{ node, key, name, ir }`, `ir` the boot call the
@@ -2016,6 +2020,9 @@ function readBootstrapCode(project, bag) {
     releases: releasesOf(state.coreDir, state.fastifyViews?.handlebarsDir),
     ...(state.context ? { context: true, selects: state.selects } : {}),
     ...(state.fastify ? { fastify: state.fastify } : {}),
+    webSocketAdapter: state.webSocketAdapter,
+    usesWebSocketAdapter: state.usesWebSocketAdapter,
+    coreDir: state.coreDir,
     ...(state.appLogger ? { appLogger: state.appLogger } : {}),
     ...(state.swagger.setups.length > 0 || state.swagger.documents.length > 0 ? { swagger: swaggerRequest(project, bag, state) } : {}),
   };
@@ -2913,6 +2920,12 @@ function bootRegistry(project, bag, state) {
           if (!signals) throw BOOT_REPORTED;
           if (!state.siteOf.has(node)) state.shutdownHooks.push(signals.list);
           return boot({ kind: 'site', site: site(node, 'app.enableShutdownHooks()') }, []);
+        }
+        case 'useWebSocketAdapter': {
+          state.usesWebSocketAdapter = true;
+          const adapter = readAdapterCall(checker, node, refuse, (arg) => isNestApplication(checker, unwrap(arg)));
+          state.webSocketAdapter ??= { node, dir: adapter.dir };
+          return boot({ kind: 'webSocketAdapter', options: adapter.options !== null }, adapter.options ? [compiler.expression(adapter.options)] : []);
         }
         case 'enableCors': {
           if (args.length > 1) throw refuse(args[1], '`app.enableCors()` takes one options object here', CORS_HELP);

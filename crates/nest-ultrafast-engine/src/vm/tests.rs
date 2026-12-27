@@ -111,6 +111,8 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
         packages: vec![],
         schemas: vec![],
         package_classes: vec![],
+        gateways: Vec::new(),
+        gateway_releases: None,
         routes: vec![],
     };
     lir::verify(&program).unwrap();

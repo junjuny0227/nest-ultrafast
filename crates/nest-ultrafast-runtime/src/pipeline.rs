@@ -22,7 +22,7 @@ use crate::{
     Outcome,
     exception::Thrown,
     js::{
-        self, Object, Value,
+        self, JsString, Object, Value,
         promise::{self, Promise},
         rx::{self, Observable},
     },
@@ -77,40 +77,101 @@ pub enum Reflect {
     GetAllAndMerge,
 }
 
-/// The `ExecutionContext` guards and interceptors get (an HTTP one).
+/// The `ExecutionContext` guards and interceptors get, and the `ArgumentsHost` of a
+/// gateway's exception filters.
 pub struct ExecutionContext {
-    request: Arc<Request>,
+    host: Host,
     route: Arc<RouteInfo>,
+}
+
+/// The arguments of what runs (`context.getArgs()`).
+enum Host {
+    Http(Arc<Request>),
+    Ws(Message),
+}
+
+/// The arguments of a gateway's message handler or hook ([`crate::gateway`]): what
+/// `context.switchToWs()` reads.
+#[derive(Clone)]
+pub struct Message {
+    pub client: Value,
+    pub data: Value,
+    /// What `@SubscribeMessage()` was given, or the hook's name.
+    pub pattern: Value,
 }
 
 impl ExecutionContext {
     pub fn new(request: Arc<Request>, route: Arc<RouteInfo>) -> Self {
-        ExecutionContext { request, route }
+        ExecutionContext {
+            host: Host::Http(request),
+            route,
+        }
+    }
+
+    /// The context of a message (`context.getType()` is `'ws'`).
+    pub fn ws(message: Message, route: Arc<RouteInfo>) -> Self {
+        ExecutionContext {
+            host: Host::Ws(message),
+            route,
+        }
+    }
+
+    /// `context.getType()`
+    pub fn kind(&self) -> Value {
+        Value::str(match self.host {
+            Host::Http(_) => "http",
+            Host::Ws(_) => "ws",
+        })
+    }
+
+    /// `context.switchToWs()`: the message. On a route, `getClient()` is `req`, `getData()`
+    /// `res`, and `getPattern()`, the last argument, `next`, which is not reproduced.
+    pub fn message(&self) -> Result<Message, Thrown> {
+        match &self.host {
+            Host::Ws(message) => Ok(message.clone()),
+            Host::Http(_) => Err(Thrown::unsupported(
+                "`context.switchToWs()` around an HTTP route".to_owned(),
+            )),
+        }
     }
 
     /// `context.switchToHttp().getRequest()`
     pub fn request(&self) -> Value {
-        self.request.js_object()
+        match &self.host {
+            Host::Http(request) => request.js_object(),
+            // The first argument, whatever it is.
+            Host::Ws(message) => message.client.clone(),
+        }
     }
 
     /// `context.switchToHttp().getResponse()`: the object of `@Res()`.
     pub fn response(&self) -> Value {
-        crate::response::object(Arc::clone(&self.request))
+        match &self.host {
+            Host::Http(request) => crate::response::object(Arc::clone(request)),
+            Host::Ws(message) => message.data.clone(),
+        }
     }
 
     /// `context.switchToHttp().getResponse().statusCode`
     pub fn status_code(&self) -> Value {
-        Value::Number(f64::from(self.request.status_code()))
+        match &self.host {
+            Host::Http(request) => Value::Number(f64::from(request.status_code())),
+            Host::Ws(message) => js::get(&message.data, "statusCode").unwrap_or(Value::Undefined),
+        }
     }
 
-    /// The request, as the route params factory reads it.
+    /// The request, as the route params factory reads it. A package's enhancer that needs
+    /// one is refused on gateways by the build.
     pub fn http_request(&self) -> &Request {
-        &self.request
+        match &self.host {
+            Host::Http(request) => request,
+            Host::Ws(_) => unreachable!("the build refuses what needs a request on a gateway"),
+        }
     }
 
     /// `httpAdapter.setHeader(context.switchToHttp().getResponse(), name, value)`
     pub fn set_response_header(&self, name: &str, value: &str) {
-        self.request.set_response_header(name, value);
+        self.http_request().set_response_header(name, value);
     }
 
     /// `context.getClass().name` or `context.getHandler().name`
@@ -217,6 +278,10 @@ pub fn parse_pipe(parse: impl Fn(Value) -> Outcome + Send + Sync + 'static) -> P
 pub struct CallHandler(Arc<dyn Fn() -> Value + Send + Sync>);
 
 impl CallHandler {
+    pub(crate) fn new(handle: impl Fn() -> Value + Send + Sync + 'static) -> Self {
+        CallHandler(Arc::new(handle))
+    }
+
     /// `next.handle()`: an Observable of the rest of the chain.
     pub fn handle(&self) -> Value {
         (self.0)()
@@ -232,17 +297,22 @@ pub enum ParamType {
     Param,
     Headers,
     Custom,
+    /// `WsParamtype` of a gateway's message handler.
+    Socket,
+    Payload,
+    Acknowledgement,
 }
 
 impl ParamType {
     /// `metadata.type`, as `ParamsTokenFactory` names it.
     pub fn token(self) -> &'static str {
         match self {
-            ParamType::Body => "body",
+            // `@MessageBody()` is `RouteParamtypes.BODY`, too.
+            ParamType::Body | ParamType::Payload => "body",
             ParamType::Query => "query",
             ParamType::Param => "param",
             ParamType::Headers => "headers",
-            ParamType::Custom => "custom",
+            ParamType::Custom | ParamType::Socket | ParamType::Acknowledgement => "custom",
         }
     }
 }
@@ -293,6 +363,55 @@ pub enum Extract {
     Custom(ParamFactory),
     /// `@Res()`: the response object ([`crate::response`]).
     Response,
+    /// `@ConnectedSocket()`
+    Socket,
+    /// `@MessageBody()`, or a property of it.
+    Payload(Option<&'static str>),
+    /// The third argument of a message handler without parameter decorators: Socket.IO's
+    /// acknowledgement, which `ws` does not have.
+    Acknowledgement,
+}
+
+impl Extract {
+    /// The parameter's value; an error is what its factory threw.
+    pub(crate) fn read(&self, context: &Arc<ExecutionContext>) -> Outcome {
+        Ok(match self {
+            Extract::Request(read) => read(context.http_request()),
+            // `(...args) => factory(data, contextFactory(args))`: a context of the same
+            // arguments, class and handler.
+            Extract::Custom(factory) => return factory(context),
+            Extract::Response => context.response(),
+            Extract::Socket => context.message()?.client,
+            Extract::Payload(None) => context.message()?.data,
+            Extract::Payload(Some(key)) => payload_property(&context.message()?.data, key),
+            Extract::Acknowledgement => Value::Undefined,
+        })
+    }
+}
+
+/// `getPayloadProperty()` of `@nestjs/websockets`: of an array or a primitive only an own
+/// property.
+fn payload_property(payload: &Value, key: &str) -> Value {
+    let own = match payload {
+        Value::Object(_) => true,
+        Value::Array(items) => {
+            key == "length"
+                || JsString::from(key)
+                    .array_index()
+                    .is_some_and(|index| (index as usize) < items.borrow().len())
+        }
+        Value::String(text) => {
+            key == "length"
+                || JsString::from(key)
+                    .array_index()
+                    .is_some_and(|index| (index as usize) < text.units().len())
+        }
+        _ => false,
+    };
+    if !own {
+        return Value::Undefined;
+    }
+    js::get(payload, key).unwrap_or(Value::Undefined)
 }
 
 /// A handler parameter: how to read it, and its pipes.
@@ -371,7 +490,7 @@ fn can_activate(handler: &Arc<Handler>, context: &Arc<ExecutionContext>) -> Valu
 }
 
 /// `GuardsConsumer.tryActivate`
-fn try_activate(handler: &Arc<Handler>, context: &Arc<ExecutionContext>) -> Value {
+pub(crate) fn try_activate(handler: &Arc<Handler>, context: &Arc<ExecutionContext>) -> Value {
     let (handler, context) = (Arc::clone(handler), Arc::clone(context));
     js::async_fn(async move {
         for guard in &handler.guards {
@@ -455,7 +574,7 @@ fn subscribe_level(
 /// RxJS's error for `mergeAll()` of something that is not an Observable (the frontend
 /// only lets `intercept()` return Observables; this is what an untranslated path would
 /// meet).
-fn not_a_stream(value: &Value) -> Thrown {
+pub(crate) fn not_a_stream(value: &Value) -> Thrown {
     let what = match value {
         Value::Undefined => "'undefined'".to_owned(),
         Value::Null => "'null'".to_owned(),
@@ -495,18 +614,12 @@ fn call_handler(handler: &Arc<Handler>, context: &Arc<ExecutionContext>) -> Valu
         // one `Promise.all()`.
         let mut pending = Vec::new();
         for (position, param) in handler.params.iter().enumerate() {
-            let value = match &param.extract {
-                Extract::Request(read) => read(context.http_request()),
-                // `(...args) => factory(data, contextFactory(args))`: a context of the
-                // same request, class and handler.
-                Extract::Custom(factory) => match factory(&context) {
-                    Ok(value) => value,
-                    Err(thrown) => {
-                        pending.push(Value::Promise(Promise::settled(Err(thrown))));
-                        continue;
-                    }
-                },
-                Extract::Response => context.response(),
+            let value = match param.extract.read(&context) {
+                Ok(value) => value,
+                Err(thrown) => {
+                    pending.push(Value::Promise(Promise::settled(Err(thrown))));
+                    continue;
+                }
             };
             if param.pipes.is_empty() {
                 lock(&args)[param.index] = value;
@@ -522,12 +635,12 @@ fn call_handler(handler: &Arc<Handler>, context: &Arc<ExecutionContext>) -> Valu
     })
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `applyPipes(args, param, value)`: `args[index] = await getParamValue(...)`.
-fn apply_param(
+pub(crate) fn apply_param(
     handler: &Arc<Handler>,
     position: usize,
     value: Value,

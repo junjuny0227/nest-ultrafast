@@ -603,6 +603,16 @@ pub fn injectable_classes<'a>(program: &'a Program, module: &'a ir::Module) -> V
             }
         }
     };
+    // The scanner reads the providers first; only gateways name enhancers there.
+    for entry in &module.providers {
+        let gateway = entry
+            .class_id()
+            .and_then(|id| program.providers.iter().find(|p| p.id == id))
+            .and_then(|provider| provider.gateway.as_ref());
+        for enhancer in gateway.iter().flat_map(|gateway| gateway.enhancers()) {
+            push(std::slice::from_ref(enhancer));
+        }
+    }
     for entry in &module.controllers {
         let Some(controller) = entry
             .class

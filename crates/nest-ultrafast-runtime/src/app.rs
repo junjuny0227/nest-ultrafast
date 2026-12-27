@@ -378,7 +378,7 @@ pub struct App {
     /// `stages` and `not_found` are then unused).
     pub(crate) fastify: Option<crate::fastify::Setup>,
     /// The gateways of `WsAdapter`.
-    pub(crate) websockets: Option<crate::ws::Setup>,
+    pub(crate) websockets: Option<crate::server::Gateways>,
 }
 
 /// `app.enableShutdownHooks()`: the container whose hooks run, and the signals.
@@ -416,7 +416,13 @@ impl App {
 
     /// `app.useWebSocketAdapter(new WsAdapter(app))`, and the gateways.
     pub fn websockets(mut self, setup: crate::ws::Setup) -> Self {
-        self.websockets = Some(setup);
+        self.websockets = Some(crate::server::Gateways::Closed(setup));
+        self
+    }
+
+    /// The same, with the ports of the gateways' own open.
+    pub(crate) fn gateways(mut self, open: Option<crate::server::WebSockets>) -> Self {
+        self.websockets = open.map(crate::server::Gateways::Open);
         self
     }
 

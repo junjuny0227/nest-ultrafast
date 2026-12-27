@@ -22,7 +22,12 @@ use std::{
 use bytes::Bytes;
 use tokio::{io::AsyncWrite, net::TcpStream, time::Instant};
 
-use crate::{express::RequestHead, js::JsString, js::run_microtasks, realm, wire::UpgradeBody};
+use crate::{
+    express::RequestHead,
+    js::{self, JsString, run_microtasks},
+    realm,
+    wire::UpgradeBody,
+};
 
 use super::{
     Report, Server,
@@ -324,14 +329,35 @@ impl Client {
 
     /// The adapter's `isBacklogged` of a gateway changed: more messages wait than it
     /// handles at the same time.
-    pub fn backlogged(&self, backlogged: bool) {
+    pub fn backlogged(self: &Arc<Self>, backlogged: bool) {
         let mut state = self.state();
         if backlogged {
             state.backlogs += 1;
         } else {
             state.backlogs = state.backlogs.saturating_sub(1);
         }
+        let paused = state.paused;
         state.update_paused();
+        if paused && !state.paused && !state.ahead.is_empty() {
+            // `socket.resume()`: what is read already flows in the next tick, in front of
+            // the timers that are due.
+            let client = Arc::clone(self);
+            js::next_tick(move || client.flow());
+        }
+    }
+
+    /// Gives what the socket had read while it was paused.
+    fn flow(self: &Arc<Self>) {
+        let chunks = {
+            let mut state = self.state();
+            if state.paused {
+                return;
+            }
+            std::mem::take(&mut state.ahead)
+        };
+        if !chunks.is_empty() {
+            self.turn(chunks);
+        }
     }
 
     /// A message is handled, and everything its handler returned is sent: the adapter's
@@ -754,7 +780,8 @@ impl State {
                 },
             }
         }
-        if gives && self.ended {
+        // Node ends a stream that has nothing left to give, paused or not.
+        if self.ended && (gives || self.ahead.is_empty()) {
             if !self.ends {
                 return Poll::Ready(Woken::Ended);
             }

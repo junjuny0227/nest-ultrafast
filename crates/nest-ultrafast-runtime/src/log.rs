@@ -519,6 +519,23 @@ pub fn nest_error(context: &str, text: &str) {
     nest(Level::Error, context, text);
 }
 
+/// `logger.error(err)` of Nest's `new Logger(context)` for any error, given to the
+/// application's own logger, too: an error whose text is Node's is printed, or handed over,
+/// as the application's own `logger.error(err)` would be.
+pub fn nest_caught(context: &str, thrown: &Thrown) {
+    if thrown.printed().is_some() {
+        let error = crate::exception::caught(thrown.clone());
+        return nest_call(Level::Error, context, vec![error]);
+    }
+    nest(Level::Error, context, &thrown.report());
+}
+
+/// `logger.log(message)` of Nest's own `new Logger(context, { timestamp: true })` while the
+/// application starts ([`Call::Nest`]).
+pub fn nest_own(context: &str, message: String) -> Result<(), Thrown> {
+    nest_line(context, Some(message))
+}
+
 /// `BaseExceptionFilter.logger.error(exception)` of an error that is no HttpException:
 /// `ConsoleLogger` prints its text (as [`nest`]); the application's own logger would
 /// get the error object itself, which is not reproduced: the binary says so on stderr

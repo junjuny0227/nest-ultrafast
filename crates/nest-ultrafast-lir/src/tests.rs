@@ -132,6 +132,8 @@ fn program() -> Program {
         packages: vec![],
         schemas: vec![],
         package_classes: vec![],
+        gateways: Vec::new(),
+        gateway_releases: None,
         routes: vec![Route {
             method: HttpMethod::Get,
             path: "/:id".into(),

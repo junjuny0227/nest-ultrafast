@@ -5,7 +5,7 @@ use nest_ultrafast_lir::{self as lir, Op};
 use nest_ultrafast_translate::{lower, parse_ir};
 
 const IR: &str = r#"{
-  "irVersion": 38,
+  "irVersion": 39,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -330,6 +330,7 @@ fn enhancers_are_lowered_in_nest_order_with_their_arguments() {
     assert_eq!(
         find.params[1].pipes[0],
         lir::Enhancer::ValidationPipe {
+            exception_factory: None,
             options: lir::ValidationOptions {
                 whitelist: Some(true),
                 ..Default::default()

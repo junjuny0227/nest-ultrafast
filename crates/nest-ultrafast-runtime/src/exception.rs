@@ -268,6 +268,46 @@ impl Thrown {
         })
     }
 
+    /// `new WsException(error)` of `@nestjs/websockets`. It sets its message after V8 made
+    /// the stack, so the stack does not show it: printing one is refused.
+    pub fn ws_exception(error: Value) -> Thrown {
+        let message = match &error {
+            Value::String(text) => text.to_string_lossy(),
+            _ => match error.get(&JsString::from("message")) {
+                Ok(Value::String(text)) if error.is_object() => text.to_string_lossy(),
+                // The words of the class's name.
+                _ => "Ws Exception".to_owned(),
+            },
+        };
+        let fields = Value::object(vec![("error", error), ("message", Value::str(&message))]);
+        let text = if message.is_empty() {
+            "Error".to_owned()
+        } else {
+            format!("Error: {message}")
+        };
+        match Thrown::exact_error(text)
+            .unprintable("its stack has no message, and its `error` is an own property")
+        {
+            Thrown::Error(made) => Thrown::Error(JsError {
+                class: Some("WsException"),
+                fields: Some(fields),
+                ..made
+            }),
+            other => other,
+        }
+    }
+
+    /// `exception.getError()` of a `WsException`, `None` for anything else.
+    pub fn ws_error(&self) -> Option<Value> {
+        match self {
+            Thrown::Error(error) if error.class == Some("WsException") => {
+                let fields = error.fields.as_ref()?;
+                fields.get(&JsString::from("error")).ok()
+            }
+            _ => None,
+        }
+    }
+
     /// An error of a package's class `class` whose own enumerable properties `fields`
     /// (an object) are reproduced: `instanceof class` and `instanceof Error` hold, and
     /// `JSON.stringify` and reads of those properties give them (`name` among them).

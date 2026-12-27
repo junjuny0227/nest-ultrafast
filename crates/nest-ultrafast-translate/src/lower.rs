@@ -124,6 +124,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
     let values = lowering.values()?;
     let factories = lowering.factories()?;
     let routes = lowering.routes(&plan.modules)?;
+    let gateways = lowering.gateways(&plan.modules)?;
     let mut bootstrap = lowering.bootstrap(&plan.modules)?;
     let mut diagnostics = std::mem::take(&mut lowering.diagnostics);
     // What the packages contribute, from their registry.
@@ -214,6 +215,8 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
             })
             .collect(),
         routes,
+        gateway_releases: program.gateway_releases.filter(|_| !gateways.is_empty()),
+        gateways,
         blob: swagger_blob(program)?,
     };
     lir::verify(&lowered).map_err(|error| format!("the lowered program is invalid: {error}"))?;
@@ -302,6 +305,9 @@ fn new_instances(program: &Program) -> Vec<(usize, String)> {
             .iter()
             .flat_map(|m| m.enhancers.iter().map(|e| &e.enhancer)),
     );
+    for gateway in program.providers.iter().filter_map(|p| p.gateway.as_ref()) {
+        all.extend(gateway.enhancers());
+    }
     for controller in &program.controllers {
         all.extend(
             controller
@@ -904,6 +910,13 @@ impl<'a> Lowering<'a> {
                             .validate_custom_decorators
                             .unwrap_or(false),
                     },
+                    exception_factory: match &options.exception_factory {
+                        Some(id) => Some(
+                            *(self.helpers.get(id))
+                                .ok_or_else(|| format!("unknown `exceptionFactory` `{id}`"))?,
+                        ),
+                        None => None,
+                    },
                 });
             }
             Enhancer::ClassSerializer => return Ok(lir::Enhancer::ClassSerializer),
@@ -970,6 +983,7 @@ impl<'a> Lowering<'a> {
             EnhancerKind::Guard => "canActivate",
             EnhancerKind::Interceptor => "intercept",
             EnhancerKind::Pipe => "transform",
+            EnhancerKind::Filter => "catch",
         };
         let method = wiring.classes[index]
             .methods()
@@ -990,7 +1004,9 @@ impl<'a> Lowering<'a> {
                 ) {
                     (ParamKind::Context, _, _) => lir::EnhancerArg::Context,
                     (ParamKind::CallHandler, _, _) => lir::EnhancerArg::Next,
-                    (ParamKind::Value, EnhancerKind::Pipe, 0) => lir::EnhancerArg::Value,
+                    (ParamKind::Value, EnhancerKind::Pipe | EnhancerKind::Filter, 0) => {
+                        lir::EnhancerArg::Value
+                    }
                     (ParamKind::Value, EnhancerKind::Pipe, 1) => lir::EnhancerArg::Metadata,
                     _ => lir::EnhancerArg::Undefined,
                 }
@@ -1013,6 +1029,271 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// `global`, then `own` for a route or a message handler of `module`.
+    fn enhancers<'e>(
+        &self,
+        kind: EnhancerKind,
+        global: &[lir::Enhancer],
+        own: impl Iterator<Item = &'e Enhancer>,
+        module: usize,
+    ) -> Result<Vec<lir::Enhancer>, String> {
+        let mut list = global.to_vec();
+        for enhancer in own {
+            list.push(self.enhancer(kind, enhancer, module, lir::Role::Injectable)?);
+        }
+        Ok(list)
+    }
+
+    /// The parameter at `index`. `factory` is that of a custom decorator.
+    fn param(
+        &self,
+        index: usize,
+        param: &crate::ir::Param,
+        factory: Option<lir::FuncId>,
+        pipes: Vec<lir::Enhancer>,
+    ) -> Result<lir::Param, String> {
+        let key = param.key.clone();
+        let (extract, param_type) = match param.decorator {
+            ParamDecorator::Param => (
+                lir::Extract::Param { name: key.clone() },
+                lir::ParamType::Param,
+            ),
+            ParamDecorator::Query => (
+                lir::Extract::Query { name: key.clone() },
+                lir::ParamType::Query,
+            ),
+            ParamDecorator::Body => (
+                lir::Extract::Body { name: key.clone() },
+                lir::ParamType::Body,
+            ),
+            // `req.headers[data.toLowerCase()]`
+            ParamDecorator::Headers => (
+                match &key {
+                    Some(name) => lir::Extract::Header {
+                        name: name.to_ascii_lowercase(),
+                    },
+                    None => lir::Extract::Headers,
+                },
+                lir::ParamType::Headers,
+            ),
+            // `req.ip`; Nest pipes no `@Ip()`.
+            ParamDecorator::Ip => (lir::Extract::Ip, lir::ParamType::Custom),
+            // `metadata.type` is `custom` for both (`ParamsTokenFactory`); no
+            // pipe reads it.
+            ParamDecorator::Req => (lir::Extract::Request, lir::ParamType::Custom),
+            ParamDecorator::Res => (lir::Extract::Response, lir::ParamType::Custom),
+            // `req[data || 'file']` (the frontend lets `data` be `file` only)
+            // and `req.files`, with `metadata.type` `custom`.
+            ParamDecorator::UploadedFile => (lir::Extract::File, lir::ParamType::Custom),
+            ParamDecorator::UploadedFiles => (lir::Extract::Files, lir::ParamType::Custom),
+            ParamDecorator::ConnectedSocket => (lir::Extract::Socket, lir::ParamType::Socket),
+            ParamDecorator::MessageBody => (
+                lir::Extract::Payload { name: key.clone() },
+                lir::ParamType::Payload,
+            ),
+            ParamDecorator::Acknowledgement => (
+                lir::Extract::Acknowledgement,
+                lir::ParamType::Acknowledgement,
+            ),
+            ParamDecorator::Custom => (
+                lir::Extract::Custom {
+                    function: factory.ok_or("a custom parameter decorator without its factory")?,
+                },
+                lir::ParamType::Custom,
+            ),
+        };
+        let metatype = self.metatype(&param.metatype)?;
+        Ok(lir::Param {
+            index: index as u32,
+            extract,
+            param_type,
+            data: key,
+            metatype,
+            pipes,
+            schema: param.schema,
+        })
+    }
+
+    /// The factories of the custom decorators among `params`.
+    fn param_factories<'p>(
+        &mut self,
+        params: impl Iterator<Item = Option<&'p crate::ir::Param>>,
+    ) -> Result<Vec<Option<lir::FuncId>>, String> {
+        params
+            .map(|param| match param.and_then(|p| p.factory.as_ref()) {
+                Some(factory) => self.param_factory(factory).map(Some),
+                None => Ok(None),
+            })
+            .collect()
+    }
+
+    /// The gateways, as `SocketModule` finds them: every provider of every module.
+    fn gateways(&mut self, module_order: &[usize]) -> Result<Vec<lir::Gateway>, String> {
+        let (wiring, program) = (self.wiring, self.program);
+        if program.providers.iter().all(|p| p.gateway.is_none()) {
+            return Ok(Vec::new());
+        }
+        let guards = self.global_enhancers(EnhancerKind::Guard, module_order)?;
+        let interceptors = self.global_enhancers(EnhancerKind::Interceptor, module_order)?;
+        let pipes = self.global_enhancers(EnhancerKind::Pipe, module_order)?;
+        let mut out = Vec::new();
+        for &module in module_order {
+            // A `Map` by token: the last provider of a token, where the first was.
+            let mut providers: Vec<&di::ProviderDef> = Vec::new();
+            for entry in &wiring.graph.modules[module].providers {
+                let Entry::Defined(def) = entry else { continue };
+                match providers.iter_mut().find(|p| p.token == def.token) {
+                    Some(first) => *first = def,
+                    None => providers.push(def),
+                }
+            }
+            for def in providers {
+                let di::Provide::Class(class) = def.provide else {
+                    continue;
+                };
+                let Some(Class::Provider(provider)) = wiring.classes.get(class).copied() else {
+                    continue;
+                };
+                let Some(gateway) = &provider.gateway else {
+                    continue;
+                };
+                let lists = [guards.as_slice(), &interceptors, &pipes];
+                out.push(self.gateway(provider, gateway, module, class, lists)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// `global`: the guards, interceptors and pipes of the application.
+    fn gateway(
+        &mut self,
+        provider: &crate::ir::Provider,
+        gateway: &crate::ir::Gateway,
+        module: usize,
+        class: usize,
+        global: [&[lir::Enhancer]; 3],
+    ) -> Result<lir::Gateway, String> {
+        let source = &provider.source;
+        let mut value = |what: &str, value: &Expr| {
+            self.value_function(format!("{} {what}", provider.name), source, value, None)
+        };
+        let port = gateway.port.as_ref().map(|port| value("port", port));
+        let options = gateway
+            .options
+            .as_ref()
+            .map(|options| value("options", options));
+        let (port, options) = (port.transpose()?, options.transpose()?);
+        let method = |name: &str| provider.methods.iter().any(|m| m.name == name);
+        let hook = |name: &str| -> Result<Option<lir::GatewayHook>, String> {
+            if !method(name) {
+                return Ok(None);
+            }
+            let own = gateway.hook_filters.iter().filter(|h| h.method == name);
+            let own = own.flat_map(|h| &h.filters);
+            Ok(Some(lir::GatewayHook {
+                function: self.method(&provider.id, name),
+                filters: self.filters(gateway.filters.iter().chain(own), module)?,
+            }))
+        };
+        let (handle_connection, handle_disconnect) =
+            (hook("handleConnection")?, hook("handleDisconnect")?);
+        let after_init = method("afterInit").then(|| self.method(&provider.id, "afterInit"));
+        let set_server = gateway.set_server.as_ref();
+        let set_server = set_server.map(|name| self.method(&provider.id, name));
+        let mut handlers = Vec::new();
+        for handler in &gateway.handlers {
+            let factories = self.param_factories(handler.params.iter().map(Option::as_ref))?;
+            // `Object.keys()` of the parameters' metadata: the last one first.
+            let mut params = Vec::new();
+            for (index, param) in handler.params.iter().enumerate().rev() {
+                let Some(param) = param else { continue };
+                let own = gateway.pipes.iter().chain(&handler.pipes);
+                let own = own.chain(&param.pipes);
+                let pipes = self.enhancers(EnhancerKind::Pipe, global[2], own, module)?;
+                params.push(self.param(index, param, factories[index], pipes)?);
+            }
+            // `getArgumentsLength()`: up to the last one with a decorator.
+            let arity = params.first().map_or(0, |param| param.index + 1);
+            let guards = gateway.guards.iter().chain(&handler.guards);
+            let interceptors = gateway.interceptors.iter().chain(&handler.interceptors);
+            let filters = gateway.filters.iter().chain(&handler.filters);
+            handlers.push(lir::MessageHandler {
+                message: self.value_function(
+                    format!("{}.{} message", provider.name, handler.method),
+                    source,
+                    &handler.message,
+                    None,
+                )?,
+                handler: self.method(&provider.id, &handler.method),
+                handler_name: handler.method.clone(),
+                class_metadata: self.metadata(&gateway.metadata, source)?,
+                handler_metadata: self.metadata(&handler.metadata, source)?,
+                guards: self.enhancers(EnhancerKind::Guard, global[0], guards, module)?,
+                interceptors: self.enhancers(
+                    EnhancerKind::Interceptor,
+                    global[1],
+                    interceptors,
+                    module,
+                )?,
+                params,
+                arity,
+                filters: self.filters(filters, module)?,
+            });
+        }
+        Ok(lir::Gateway {
+            module: module as u32,
+            class: class as u32,
+            name: provider.name.clone(),
+            port,
+            options,
+            set_server,
+            after_init,
+            handle_connection,
+            handle_disconnect,
+            handlers,
+        })
+    }
+
+    fn filters<'e>(
+        &self,
+        filters: impl Iterator<Item = &'e Enhancer>,
+        module: usize,
+    ) -> Result<Vec<lir::Filter>, String> {
+        filters
+            .map(|filter| {
+                let (Enhancer::Class { class } | Enhancer::Instance { class }) = filter else {
+                    return Err("an exception filter that is no class".to_owned());
+                };
+                let provider = self.program.providers.iter().find(|p| &p.id == class);
+                let catches = provider.and_then(|p| p.catches.clone());
+                Ok(lir::Filter {
+                    catches: catches.ok_or_else(|| format!("`{class}` has no `@Catch()`"))?,
+                    filter: self.enhancer(
+                        EnhancerKind::Filter,
+                        filter,
+                        module,
+                        lir::Role::Injectable,
+                    )?,
+                })
+            })
+            .collect()
+    }
+
+    fn metatype(&self, metatype: &Metatype) -> Result<lir::Metatype, String> {
+        Ok(match metatype {
+            Metatype::Undefined => lir::Metatype::Undefined,
+            Metatype::Global { name } => lir::Metatype::Global { name: name.clone() },
+            Metatype::Class { id } => lir::Metatype::Dto {
+                index: self
+                    .program
+                    .dtos
+                    .iter()
+                    .position(|d| &d.id == id)
+                    .ok_or_else(|| format!("unknown DTO `{id}`"))? as u32,
+            },
+        })
+    }
+
     fn routes(&mut self, module_order: &[usize]) -> Result<Vec<lir::Route>, String> {
         let (wiring, program) = (self.wiring, self.program);
         let mapped = mapped_routes(
@@ -1031,37 +1312,18 @@ impl<'a> Lowering<'a> {
             let controller = route.controller;
             let r = route.route;
             // The factories of custom decorators, by parameter.
-            let mut factories = Vec::new();
-            for param in &r.params {
-                factories.push(match &param.factory {
-                    Some(factory) => Some(self.param_factory(factory)?),
-                    None => None,
-                });
-            }
-            let list = |kind: EnhancerKind,
-                        global: &[lir::Enhancer],
-                        own: &mut dyn Iterator<Item = &Enhancer>|
-             -> Result<Vec<lir::Enhancer>, String> {
-                let mut list = global.to_vec();
-                for enhancer in own {
-                    list.push(self.enhancer(
-                        kind,
-                        enhancer,
-                        route.module,
-                        lir::Role::Injectable,
-                    )?);
-                }
-                Ok(list)
-            };
-            let guards = list(
+            let factories = self.param_factories(r.params.iter().map(Some))?;
+            let guards = self.enhancers(
                 EnhancerKind::Guard,
                 &global_guards,
-                &mut controller.guards.iter().chain(&r.guards),
+                controller.guards.iter().chain(&r.guards),
+                route.module,
             )?;
-            let mut interceptors = list(
+            let mut interceptors = self.enhancers(
                 EnhancerKind::Interceptor,
                 &global_interceptors,
-                &mut controller.interceptors.iter().chain(&r.interceptors),
+                controller.interceptors.iter().chain(&r.interceptors),
+                route.module,
             )?;
             // What `StandardSchemaSerializerInterceptor` reads through the Reflector.
             for interceptor in &mut interceptors {
@@ -1085,75 +1347,14 @@ impl<'a> Lowering<'a> {
                 ) {
                     Vec::new()
                 } else {
-                    list(
+                    self.enhancers(
                         EnhancerKind::Pipe,
                         &global_pipes,
-                        &mut controller.pipes.iter().chain(&r.pipes).chain(&param.pipes),
+                        controller.pipes.iter().chain(&r.pipes).chain(&param.pipes),
+                        route.module,
                     )?
                 };
-                let key = param.key.clone();
-                let (extract, param_type) = match param.decorator {
-                    ParamDecorator::Param => (
-                        lir::Extract::Param { name: key.clone() },
-                        lir::ParamType::Param,
-                    ),
-                    ParamDecorator::Query => (
-                        lir::Extract::Query { name: key.clone() },
-                        lir::ParamType::Query,
-                    ),
-                    ParamDecorator::Body => (
-                        lir::Extract::Body { name: key.clone() },
-                        lir::ParamType::Body,
-                    ),
-                    // `req.headers[data.toLowerCase()]`
-                    ParamDecorator::Headers => (
-                        match &key {
-                            Some(name) => lir::Extract::Header {
-                                name: name.to_ascii_lowercase(),
-                            },
-                            None => lir::Extract::Headers,
-                        },
-                        lir::ParamType::Headers,
-                    ),
-                    // `req.ip`; Nest pipes no `@Ip()`.
-                    ParamDecorator::Ip => (lir::Extract::Ip, lir::ParamType::Custom),
-                    // `metadata.type` is `custom` for both (`ParamsTokenFactory`); no
-                    // pipe reads it.
-                    ParamDecorator::Req => (lir::Extract::Request, lir::ParamType::Custom),
-                    ParamDecorator::Res => (lir::Extract::Response, lir::ParamType::Custom),
-                    // `req[data || 'file']` (the frontend lets `data` be `file` only)
-                    // and `req.files`, with `metadata.type` `custom`.
-                    ParamDecorator::UploadedFile => (lir::Extract::File, lir::ParamType::Custom),
-                    ParamDecorator::UploadedFiles => (lir::Extract::Files, lir::ParamType::Custom),
-                    ParamDecorator::Custom => (
-                        lir::Extract::Custom {
-                            function: factories[index]
-                                .ok_or("a custom parameter decorator without its factory")?,
-                        },
-                        lir::ParamType::Custom,
-                    ),
-                };
-                let metatype = match &param.metatype {
-                    Metatype::Undefined => lir::Metatype::Undefined,
-                    Metatype::Global { name } => lir::Metatype::Global { name: name.clone() },
-                    Metatype::Class { id } => lir::Metatype::Dto {
-                        index: program
-                            .dtos
-                            .iter()
-                            .position(|d| &d.id == id)
-                            .ok_or_else(|| format!("unknown DTO `{id}`"))?
-                            as u32,
-                    },
-                };
-                params.push(lir::Param {
-                    index: index as u32,
-                    extract,
-                    param_type,
-                    data: key,
-                    metatype,
-                    pipes,
-                    schema: param.schema,
-                });
+                params.push(self.param(index, param, factories[index], pipes)?);
             }
             out.push(lir::Route {
                 method: match r.http_method {
@@ -2525,6 +2726,15 @@ impl Builder<'_, '_> {
             Expr::ContextStatus { context } => {
                 let param = self.context(context)?;
                 code.push(Op::ContextStatus { param });
+            }
+            Expr::ContextMessage { context, part } => {
+                let param = self.context(context)?;
+                code.push(Op::ContextMessage { param, part: *part });
+            }
+            Expr::BaseWsFilter { exception, context } => {
+                self.expr(exception, code)?;
+                let param = self.context(context)?;
+                code.push(Op::BaseWsFilter { param });
             }
             Expr::ContextName { context, target } => {
                 let param = self.context(context)?;
