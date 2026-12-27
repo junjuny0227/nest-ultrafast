@@ -1490,7 +1490,9 @@ answers before them, multer), `wire-mounted` (`bodyParser: false` and one JSON p
 a path) and `wire-fastify`. After every step it waits until the server is quiet and notes
 what arrived. Compared per row: the bytes of every step, when the connection was closed, and
 which handlers ran with which body. So the rows tell an answer given from the head from one
-that waits for the body, and see a handler that runs for a body that broke off.
+that waits for the body, and see a handler that runs for a body that broke off. Clients
+also close their side right behind a request and reset the connection in each phase of one.
+After each group of rows the binary must have closed every socket.
 
 `node difftest/wire.mjs [--native] [app...] [--only=text] [--show]`; `--oracle` prints what
 Node answers and builds nothing else. Last, per application, the binary gets four bodies of

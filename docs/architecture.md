@@ -269,7 +269,17 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   as Node's parser reads them; at the first one Node refuses, and at an end inside a
   request, hyper sees the end of the stream and the client Node's own answer. hyper is
   more lenient in places, and tells the service only that a body failed, so checks in the
-  service would come too late.
+  service would come too late. hyper gets a head, a chunk's size and a trailer only whole,
+  and no chunk extensions or trailers, which the application cannot see and hyper limits
+  more tightly than Node.
+  The stream also owns the socket and decides when the connection ends. hyper does not read
+  while the application works, so the connection's task then reads the socket itself (up to
+  64 KiB ahead, Node's `highWaterMark`): a reset frees the socket at once, bytes Node
+  refuses end the connection, and after the client's `FIN` every request that came whole
+  still runs, as in Node. A service whose request's body broke off returns an error, which
+  ends hyper's connection. Rejected: hyper's own end-of-stream check, which drops a request
+  whose body is being handed over, and its half-close support alone, which does not notice
+  a client that left an event stream or a slow handler.
 - `payload.rs`: the one owner of a request's body. An adapter runs until something wants
   the body (a parser, multer) and says up to which limit; `payload.rs` reads that much and
   drops the rest. What nobody asked for is dropped after the answer. Rejected: reading the

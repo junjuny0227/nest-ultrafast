@@ -1,5 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Injectable, Module, OnApplicationShutdown } from '@nestjs/common';
 import { WireController } from './wire.controller.js';
 
-@Module({ controllers: [WireController] })
+@Injectable()
+class Last implements OnApplicationShutdown {
+  onApplicationShutdown(signal?: string): void {
+    console.log(`SHUTDOWN ${signal}`);
+  }
+}
+
+@Module({ controllers: [WireController], providers: [Last] })
 export class AppModule {}

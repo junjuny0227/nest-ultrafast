@@ -3371,6 +3371,8 @@ the source code does not show it:
   - a request line with more than one space between its parts, without a version, or with
     `HTTP/0.9` or `HTTP/2.0`, and `Transfer-Encoding` in an HTTP/1.0 request: Node answers
     the request, the binary `400 Bad Request` with `Content-Length: 0`;
+  - a `Content-Length` of 18446744073709551614 or 18446744073709551615 (larger ones get
+    `400` from both): Node waits for such a body, the binary answers `431`;
   - Node refuses a head at its first wrong byte, the binary once the line with it is
     complete (a wrong method and a wrong chunk size at once);
   - of requests pipelined in front of bytes Node refuses, in one piece, Node starts every
@@ -3380,7 +3382,11 @@ the source code does not show it:
     nobody registered); the binary answers it as any other request;
   - Node closes a connection that is idle after an answer (5 seconds on Express, 72 on
     Fastify), and answers 408 to a head that takes longer than 60 seconds; the binary
-    waits. On Express a body has Node's 300 seconds in both; Fastify sets no limit.
+    waits. On Express a body has Node's 300 seconds in both; Fastify sets no limit;
+  - an answer with `Connection: close` in front of a large body still on its way: Node
+    closes at once, and the system may reset the connection before the client has read the
+    answer; the binary takes the rest of the body for up to half a second, so the client
+    gets the answer.
 
 - **Swagger UI's files carry the build machine's dates.** The binary serves
   swagger-ui-dist's files as they were when it was built, with the size and modification

@@ -284,7 +284,7 @@ async fn accept_loop(
                 let mut closed = closed.clone();
                 connections.spawn(async move {
                     let talk = Arc::new(Talk::new());
-                    let mut stream = wire::Connection::new(stream, Arc::clone(&talk), title_case);
+                    let stream = wire::Connection::new(stream, Arc::clone(&talk), title_case);
                     let mut service = service_fn({
                         let (adapter, talk) = (Arc::clone(&adapter), Arc::clone(&talk));
                         move |request| {
@@ -293,50 +293,59 @@ async fn accept_loop(
                             async move {
                                 talk.asked();
                                 let response = respond(&adapter, request, &talk, remote).await;
+                                if response.is_err() {
+                                    // Whoever refused it: Node's answer, and the end.
+                                    talk.refuse(400);
+                                }
                                 talk.answered();
-                                Ok::<_, Infallible>(response)
+                                response
                             }
                         }
                     });
                     let mut http = http1::Builder::new();
-                    http.title_case_headers(title_case);
+                    // hyper leaves the end of the client's side to `stream`.
+                    http.title_case_headers(title_case).half_close(true);
                     let mut checks = tokio::time::interval(wire::CHECK_INTERVAL);
                     let mut slow = None;
                     let mut closing = false;
-                    loop {
-                        let mut connection = http.serve_connection(TokioIo::new(stream), service);
+                    let last_word = loop {
+                        let mut connection =
+                            http.serve_connection(TokioIo::new(stream.clone()), service);
                         loop {
-                            // A broken connection only ends that connection, as in Node,
-                            // which also drops a request whose body breaks off.
+                            // A broken connection only ends that connection, as in Node.
+                            // Its end never depends on hyper or the application: `watch()`
+                            // asks the socket when they wait.
                             let served = std::future::poll_fn(|cx| {
-                                let over = Pin::new(&mut connection).poll(cx).map(drop);
-                                if talk.gave_up() { Poll::Ready(()) } else { over }
+                                match Pin::new(&mut connection).poll(cx) {
+                                    Poll::Ready(_) => Poll::Ready(()),
+                                    Poll::Pending => stream.watch(cx),
+                                }
                             });
                             tokio::select! {
                                 () = served => break,
                                 // Fastify sets `requestTimeout: 0`.
                                 _ = checks.tick(), if express => {
-                                    if talk.timed_out(&mut slow) {
+                                    if stream.timed_out(&mut slow) {
                                         break;
                                     }
                                 }
                                 _ = closed.changed(), if !closing => {
                                     // `server.close()`: an idle connection closes now, a
-                                    // busy one after its response.
+                                    // busy one after its last answer.
                                     closing = true;
-                                    Pin::new(&mut connection).graceful_shutdown();
+                                    stream.close();
                                 }
                             }
                         }
-                        let parts = connection.into_parts();
-                        stream = parts.io.into_inner();
-                        if closing || !stream.widen(&parts.read_buf) {
-                            break;
+                        // Before hyper lets go of an answer whose head is out.
+                        let last_word = stream.last_word();
+                        if !stream.widen() {
+                            break last_word;
                         }
                         http.max_headers(wire::MAX_HEADERS);
-                        service = parts.service;
-                    }
-                    stream.finish(|status| adapter.last_word(main, status)).await;
+                        service = connection.into_parts().service;
+                    };
+                    stream.finish(last_word.map(|status| adapter.last_word(main, status))).await;
                 });
             }
             name = next_signal(&mut signals) => break name,
@@ -435,14 +444,14 @@ async fn respond(
     request: Request<Incoming>,
     talk: &Arc<Talk>,
     remote: String,
-) -> Response<Body> {
+) -> Result<Response<Body>, Broken> {
     let (parts, incoming) = request.into_parts();
     let http_1_0 = parts.version == hyper::Version::HTTP_10;
     if http_1_0 {
         talk.change(Change::Version);
     }
     if !http_1_0 && !parts.headers.contains_key(hyper::header::HOST) {
-        return without_body(400, true);
+        return Ok(without_body(400, true));
     }
     let mut payload = Payload::new(incoming, talk);
     // `Expect`, before the application sees the request.
@@ -451,7 +460,7 @@ async fn respond(
             if let Some(rest) = payload {
                 drop_rest(rest, closes(&parts, &[]));
             }
-            return without_body(417, closes(&parts, &[]));
+            return Ok(without_body(417, closes(&parts, &[])));
         }
         match &mut payload {
             Some(payload) => payload.expected().await,
@@ -463,6 +472,7 @@ async fn respond(
     let unread = payload.map(Unread::new);
     let mut exchange = adapter.exchange(&head, unread.clone());
     let mut read = None;
+    let mut waited = false;
     let (dispatched, set_by_cors, routed) = loop {
         match exchange.run(read.take()) {
             Step::Answer {
@@ -474,43 +484,48 @@ async fn respond(
                 let payload = unread.as_ref().and_then(Unread::take);
                 read = Some(match payload {
                     None => Read::Whole(Bytes::new()),
-                    Some(mut payload) => match payload.read(wanted).await {
-                        Ok(read) => read,
-                        // The connection ends with Node's own answer, not with this one.
-                        Err(Broken) => return std::future::pending().await,
-                    },
+                    Some(mut payload) => payload.read(wanted).await?,
                 });
+                waited = true;
             }
         }
     };
     drop(exchange);
+    // Node's parser is past the body before its reader gets it.
+    if waited && talk.refused() {
+        return Err(Broken);
+    }
     if talk.refused_early() {
         // Bytes Node refuses right behind the head: it comes to them before the microtask
         // in which a route answers, but after what the framework answers at once. Express
         // then leaves the socket to Node, which sees an answer and adds nothing.
         if routed {
-            return std::future::pending().await;
+            return Err(Broken);
         }
         talk.silence(matches!(adapter, Adapter::Express { .. }));
     }
     let (mut outgoing, body) = match dispatched {
         Dispatched::Ready(outgoing) => (outgoing, None),
         // The handler waits for a timer; the realm is free meanwhile.
-        Dispatched::Pending(reply) => (
-            reply
+        Dispatched::Pending(reply) => {
+            talk.park(true);
+            let outgoing = reply
                 .await
-                .expect("the timer that settles a handler's promise sends its reply"),
-            None,
-        ),
+                .expect("the timer that settles a handler's promise sends its reply");
+            talk.park(false);
+            (outgoing, None)
+        }
         // An event stream: its head once Nest writes it, then its chunks as they come.
         Dispatched::Stream(reply) => {
+            talk.park(true);
             let streamed = reply
                 .await
                 .expect("an event stream sends its head or an error reply");
+            talk.park(false);
             let body = match (streamed.body, streamed.head) {
                 (Some(chunks), _) => Some(Body::Stream {
                     chunks,
-                    _streaming: Streaming::start(Arc::clone(talk)),
+                    streaming: Streaming::start(Arc::clone(talk)),
                 }),
                 (None, true) => Some(Body::Head),
                 (None, false) => None,
@@ -536,7 +551,7 @@ async fn respond(
     if let Some(body) = body {
         *response.body_mut() = body;
     }
-    response
+    Ok(response)
 }
 
 /// A response's body: all of it at once, or an event stream's chunks as they are
@@ -546,26 +561,27 @@ pub(crate) enum Body {
     Full(Full<Bytes>),
     Stream {
         chunks: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
-        _streaming: Streaming,
+        streaming: Streaming,
     },
     Head,
     /// Nothing, in the chunked encoding.
     Empty,
 }
 
-/// While a response's body streams, Node's answer to refused bytes cannot follow.
+/// While a response's body streams: Node's answer to refused bytes cannot follow, and the
+/// stream ends when the client is gone.
 pub(crate) struct Streaming(Arc<Talk>);
 
 impl Streaming {
     fn start(talk: Arc<Talk>) -> Streaming {
-        talk.silence(true);
+        talk.stream(true);
         Streaming(talk)
     }
 }
 
 impl Drop for Streaming {
     fn drop(&mut self) {
-        self.0.silence(false);
+        self.0.stream(false);
     }
 }
 
@@ -659,6 +675,7 @@ impl hyper::body::Body for Body {
     ) -> Poll<Option<Result<hyper::body::Frame<Bytes>, Infallible>>> {
         match self.get_mut() {
             Body::Full(full) => Pin::new(full).poll_frame(cx),
+            Body::Stream { streaming, .. } if streaming.0.is_gone() => Poll::Ready(None),
             Body::Stream { chunks, .. } => chunks
                 .poll_recv(cx)
                 .map(|chunk| chunk.map(|bytes| Ok(hyper::body::Frame::data(bytes)))),

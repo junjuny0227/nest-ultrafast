@@ -15,10 +15,12 @@
 //   node difftest/wire.mjs --show           # also print what Node answered per row
 //   node difftest/wire.mjs --only=chunk     # the rows whose name contains the text
 //
-// Last, per app, the binary alone reads bodies of 64 MiB nobody asked for, and its memory
-// is measured: it may keep a parser's limit, not what a client sends.
+// After each group of rows the binary must have given back every socket. Last, it reads
+// bodies of 64 MiB nobody asked for, and its memory is measured: it may keep a parser's
+// limit, not what a client sends.
 
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,8 +91,10 @@ function send(port, steps) {
         now = '';
         last = Date.now();
         if (!closed) {
-          if (step === 'FIN') socket.end();
-          else socket.write(Buffer.from(step, 'latin1'));
+          const { send: bytes, then } = typeof step === 'object' ? step : step === 'FIN' || step === 'RST' ? { then: step } : { send: step };
+          if (then === 'FIN') socket.end(Buffer.from(bytes ?? '', 'latin1'));
+          else if (then === 'RST') socket.resetAndDestroy();
+          else socket.write(Buffer.from(bytes, 'latin1'));
         }
         while (Date.now() - last < QUIET) await sleep(10);
         seen.push(now);
@@ -107,17 +111,56 @@ const normalize = (text) => text
   .replace(/\r\nkeep-alive: [^\r]*/gi, '')
   .replace(/\r\nconnection: keep-alive/gi, '');
 
-async function observe(server, rows) {
-  const results = new Array(rows.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    while (next < rows.length) {
-      const index = next++;
-      const steps = rows[index].steps.map((step) => step.replaceAll('ROW', String(index)));
-      results[index] = (await send(server.port, steps)).map(normalize);
-    }
-  }));
+/** The TCP sockets `pid` has open. */
+function sockets(pid) {
+  if (process.platform === 'linux') {
+    return fs.readdirSync(`/proc/${pid}/fd`).filter((fd) => {
+      try {
+        return fs.readlinkSync(`/proc/${pid}/fd/${fd}`).startsWith('socket:');
+      } catch {
+        return false;
+      }
+    }).length;
+  }
+  return spawnSync('lsof', ['-nP', '-a', '-iTCP', '-p', String(pid)], { encoding: 'utf8' }).stdout.split('\n').filter((line) => line.includes('TCP')).length;
+}
+
+/** How many sockets more than `before` the server keeps, once it had time to close them. */
+async function left(server, before) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const now = sockets(server.child.pid) - before;
+    if (now <= 0 || Date.now() > deadline) return now;
+    await sleep(100);
+  }
+}
+
+/** `groups` as [name, rows] one after another; `leaks` gets the ones that left sockets. */
+async function observe(server, groups, leaks) {
+  const results = [];
   await sleep(100);
+  const before = sockets(server.child.pid);
+  for (const [name, rows] of groups) {
+    let next = 0;
+    const first = results.length;
+    results.length += rows.length;
+    await Promise.all(Array.from({ length: PARALLEL }, async () => {
+      while (next < rows.length) {
+        const row = rows[next];
+        const index = first + next++;
+        const own = (text) => text.replaceAll('ROW', String(index));
+        const steps = row.steps.map((step) => (typeof step === 'object' ? { ...step, send: own(step.send) } : own(step)));
+        const seen = (await send(server.port, steps)).map(normalize).map((text) => (row.stream ? text.replace(/(^|\r\n)[0-9a-f]+(?=\r\n)/gi, '') : text));
+        results[index] = row.joined ? [seen.join('')] : row.loose ? [String(seen.at(-1).endsWith('<closed>'))] : seen;
+      }
+    }));
+    if (leaks) {
+      const kept = await left(server, before);
+      if (kept > 0) leaks.push(`${kept} sockets left after ${name}`);
+    }
+  }
+  // Handlers whose client left run on.
+  await sleep(1000);
   return results.map((steps, index) => ({
     steps,
     ran: server.out.split('\n').filter((line) => line.startsWith(`RAN ${index} `)).map((line) => line.slice(`RAN ${index} `.length)).sort(),
@@ -156,6 +199,7 @@ async function memory(server) {
 }
 
 function stop(server) {
+  if (server.child.exitCode !== null || server.child.signalCode !== null) return undefined;
   return new Promise((resolve) => {
     server.child.once('exit', resolve);
     server.child.kill('SIGKILL');
@@ -175,14 +219,15 @@ async function main() {
   if (!native && !oracleOnly) run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
   let failed = 0;
   for (const app of named.length > 0 ? named : APPS.map(({ app }) => app)) {
-    const rows = ROWS[app].filter((row) => !only || row.name.includes(only));
+    const groups = Object.entries(ROWS[app]).map(([name, rows]) => [name, rows.filter((row) => !only || row.name.includes(only))]).filter(([, rows]) => rows.length > 0);
+    const rows = groups.flatMap(([, rows]) => rows);
     const appDir = path.join(root, 'difftest', 'apps', app);
     buildOracle(appDir);
     if (!oracleOnly) run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...mode, '--app', appDir], root, 'nest-ultrafast build');
     const oracle = await start(process.execPath, ['dist/main.js'], appDir);
     let nest;
     try {
-      nest = await observe(oracle, rows);
+      nest = await observe(oracle, groups);
     } finally {
       await stop(oracle);
     }
@@ -193,8 +238,9 @@ async function main() {
     const binary = await start(path.join(appDir, 'dist', 'app'), [], appDir);
     let ours;
     let used;
+    const leaks = [];
     try {
-      ours = await observe(binary, rows);
+      ours = await observe(binary, groups, leaks);
       used = await memory(binary);
     } finally {
       await stop(binary);
@@ -203,7 +249,7 @@ async function main() {
     rows.forEach((row, i) => {
       const equal = JSON.stringify(nest[i]) === JSON.stringify(ours[i]);
       // A known difference holds as long as the binary refuses what Node answers.
-      const refused = ours[i].ran.length === 0 && ours[i].steps[0].startsWith('HTTP/1.1 400 Bad Request\r\n') && ours[i].steps[0].endsWith('<closed>');
+      const refused = ours[i].ran.length === 0 && /^HTTP\/1\.1 (400 Bad Request|431 Request Header Fields Too Large)\r\n/.test(ours[i].steps[0]) && ours[i].steps[0].endsWith('<closed>');
       if (row.known ? !equal && refused : equal) {
         same += 1;
         if (show) console.log(`ok   ${row.name}${nest[i].ran.length ? ` RAN ${nest[i].ran}` : ''}\n${visible(nest[i].steps)}`);
@@ -214,6 +260,8 @@ async function main() {
     });
     const known = rows.filter((row) => row.known).length;
     console.log(`${app}: ${same}/${rows.length} rows matched (${native ? 'native' : 'engine'}${known > 0 ? `, ${known} of them known differences` : ''})`);
+    if (leaks.length > 0) failed += 1;
+    console.log(leaks.length > 0 ? `FAIL ${app}: ${leaks.join('; ')}` : `ok   ${app}: every socket closed after each of ${groups.length} groups`);
     const grown = Math.round(used.peak - used.before);
     const fine = grown < 32;
     if (!fine) failed += 1;

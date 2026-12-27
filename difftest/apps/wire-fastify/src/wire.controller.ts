@@ -32,6 +32,20 @@ export class WireController {
     return ran(row, null);
   }
 
+  @Get('slow')
+  async slow(@Query('row') row: string): Promise<string> {
+    ran(row, 'begins');
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return ran(row, 'ends');
+  }
+
+  @Post('slow')
+  async slowBody(@Query('row') row: string, @Body() body: any): Promise<string> {
+    ran(row, body);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return ran(row, 'ends');
+  }
+
   @UseGuards(Closed)
   @Post('guarded')
   guarded(@Query('row') row: string, @Body() body: any): string {

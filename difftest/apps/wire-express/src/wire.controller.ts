@@ -1,5 +1,6 @@
-import { Body, CanActivate, Controller, Get, HttpCode, HttpException, Injectable, Post, Query, UseGuards, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, CanActivate, Controller, Get, HttpCode, HttpException, Injectable, MessageEvent, Post, Query, Sse, UseGuards, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { filter, interval, map, Observable } from 'rxjs';
 
 // Each handler writes one line with the row it ran for, so that a handler that ran, and
 // the body it got, can be told from one that did not.
@@ -31,6 +32,37 @@ export class WireController {
   @Post('any')
   any(@Query('row') row: string): string {
     return ran(row, null);
+  }
+
+  @Get('slow')
+  async slow(@Query('row') row: string): Promise<string> {
+    ran(row, 'begins');
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return ran(row, 'ends');
+  }
+
+  @Post('slow')
+  async slowBody(@Query('row') row: string, @Body() body: any): Promise<string> {
+    ran(row, body);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return ran(row, 'ends');
+  }
+
+  @Post('slow-any')
+  async slowAny(@Query('row') row: string): Promise<string> {
+    ran(row, 'begins');
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return ran(row, 'ends');
+  }
+
+  // One event, then nothing, and no end.
+  @Sse('stream')
+  stream(@Query('row') row: string): Observable<MessageEvent> {
+    ran(row, 'stream');
+    return interval(100).pipe(
+      filter((i) => i === 0),
+      map(() => ({ data: 'one' })),
+    );
   }
 
   @UseGuards(Closed)

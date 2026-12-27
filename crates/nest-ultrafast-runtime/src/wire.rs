@@ -3,25 +3,33 @@
 //! Node answers a request that breaks the protocol, or a body that ends early, itself: a
 //! raw `400 Bad Request`, then the connection is closed, also after the request got its
 //! answer. hyper reads leniently, and tells the service nothing about such a body but an
-//! error. So the connection's stream follows the framing of what it hands to hyper
-//! ([`Gate`]); at the first byte Node refuses, hyper sees the end of the stream, and
-//! [`Connection::finish`] sends Node's answer once hyper is done.
+//! error. So the connection's stream follows the framing of what comes ([`Gate`]). hyper
+//! gets a request's head, a chunk's size and a trailer once they are whole, without what
+//! the application cannot see (chunk extensions, trailers); at the first byte Node refuses
+//! it sees the end of the stream, and [`Connection::finish`] sends Node's answer.
+//!
+//! The socket belongs to the stream, not to hyper: while hyper waits for the application
+//! it does not read, so the connection's task looks at the socket itself
+//! ([`Connection::watch`]) and decides when the connection is over. No request has to
+//! answer, and no body to be read, for a connection to end whose client is gone.
 //!
 //! What hyper writes otherwise than Node, the stream changes on its way out ([`Change`]).
 
 use std::{
     io,
-    pin::Pin,
+    ops::Range,
+    pin::{Pin, pin},
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering},
     },
-    task::{Context, Poll, ready},
+    task::{Context, Poll, Waker, ready},
     time::{Duration, Instant},
 };
 
+use bytes::{Buf, BytesMut};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
 };
 
@@ -32,8 +40,12 @@ pub(crate) const MAX_HEADERS: usize = 1000;
 /// The most hyper takes without a buffer of its own for them, which every request would
 /// pay for: a connection gets one with the first head that has more ([`Connection::widen`]).
 const FEW_HEADERS: usize = 100;
-/// Not a status: the head that comes has more than [`FEW_HEADERS`].
-const TOO_NARROW: u16 = 2;
+/// The most of a head that is held until it is whole, white space Node does not count
+/// included; hyper's own buffer takes no more.
+const MAX_HELD: usize = 400 * 1024;
+/// How much is read while hyper does not: as much of a body nobody reads as Node keeps
+/// before it stops reading the socket (`highWaterMark`).
+const AHEAD: usize = 64 * 1024;
 /// What Node answers to a `CONNECT` nobody listens for: nothing, it closes the connection.
 const WITHOUT_A_WORD: u16 = 1;
 
@@ -76,6 +88,8 @@ const METHODS: [&[u8]; 35] = [
     b"UNSUBSCRIBE",
 ];
 
+/// How long the rest of a body is still taken after the answer that closes the connection.
+const LINGER: Duration = Duration::from_millis(500);
 /// Node's `server.requestTimeout`: how long a request may take to arrive.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 /// Node's `connectionsCheckingInterval`.
@@ -83,8 +97,8 @@ pub(crate) const CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 /// What the connection's stream and the requests on it tell each other.
 pub(crate) struct Talk {
-    /// The status of Node's answer to bytes its parser refuses, once hyper came to them;
-    /// 0 before.
+    /// The status of Node's answer to bytes its parser refuses, or to a body that takes too
+    /// long; 0 before.
     refused: AtomicU16,
     /// The refused bytes came with the head of the request being answered, before any of
     /// its body.
@@ -93,13 +107,32 @@ pub(crate) struct Talk {
     requests: AtomicU64,
     /// One waits for its answer.
     waiting: AtomicBool,
-    /// Nothing may follow the answer that was sent: its body still streams, or Node
-    /// destroys the socket without a word.
+    /// It waits for the application: a timer, a database.
+    parked: AtomicBool,
+    /// The answer on its way is an event stream.
+    streaming: AtomicBool,
+    /// Nothing may follow the answer that was sent.
     silent: AtomicBool,
-    /// A request's body is still arriving.
-    receiving: AtomicBool,
+    /// Who has the request's body ([`Holder`]).
+    body: AtomicU8,
+    /// The client is gone, and the connection's task, which only the rest of a body keeps.
+    is_gone: AtomicBool,
+    gone: Mutex<Option<Waker>>,
+    /// hyper waits for the socket.
+    reading: AtomicBool,
     /// What the stream changes in what hyper writes ([`Change`]).
     changes: AtomicU8,
+}
+
+/// Where a request's body is.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Holder {
+    /// There is none, or all of it was read, or nobody will.
+    Nobody = 0,
+    /// Nobody has asked for it yet.
+    Unread = 1,
+    /// It is being read to its end.
+    Reader = 2,
 }
 
 /// Something hyper writes otherwise than Node, in the response on its way.
@@ -120,37 +153,41 @@ impl Talk {
             early: AtomicBool::new(false),
             requests: AtomicU64::new(0),
             waiting: AtomicBool::new(false),
+            parked: AtomicBool::new(false),
+            streaming: AtomicBool::new(false),
             silent: AtomicBool::new(false),
-            receiving: AtomicBool::new(false),
+            body: AtomicU8::new(Holder::Nobody as u8),
+            is_gone: AtomicBool::new(false),
+            gone: Mutex::new(None),
+            reading: AtomicBool::new(false),
             changes: AtomicU8::new(0),
         }
     }
 
-    /// A request's body begins to arrive, or nobody waits for more of it.
-    pub(crate) fn receiving(&self, on: bool) {
-        self.receiving.store(on, Ordering::Relaxed);
+    /// Who has the request's body now.
+    pub(crate) fn body(&self, holder: Holder) {
+        self.body.store(holder as u8, Ordering::SeqCst);
+        if holder == Holder::Nobody && self.is_gone.load(Ordering::SeqCst) {
+            let task = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(task) = &*task {
+                task.wake_by_ref();
+            }
+        }
     }
 
-    /// Whether the request's body takes longer than Node's `server.requestTimeout`: Node
-    /// answers 408 then. Asked every [`CHECK_INTERVAL`], as Node does; `slow` is the request
-    /// whose body was still arriving at the last check, and since when, so that requests
-    /// need no clock.
-    pub(crate) fn timed_out(&self, slow: &mut Option<(u64, Instant)>) -> bool {
-        if !self.receiving.load(Ordering::Relaxed) {
-            *slow = None;
-            return false;
-        }
-        let request = self.requests.load(Ordering::Relaxed);
-        let since = match *slow {
-            Some((seen, since)) if seen == request => since,
-            _ => slow.insert((request, Instant::now())).1,
-        };
-        // Checks come a few milliseconds early or late.
-        let late = since.elapsed() + Duration::from_secs(1) >= REQUEST_TIMEOUT;
-        if late {
-            self.refuse(408);
-        }
-        late
+    fn held_by(&self, holder: Holder) -> bool {
+        self.body.load(Ordering::SeqCst) == holder as u8
+    }
+
+    /// The client is gone: what is still written goes nowhere.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.is_gone.load(Ordering::SeqCst)
+    }
+
+    /// Names the task to wake when nobody reads the body any more; whether it is the first.
+    fn watched_by(&self, task: &Waker) -> bool {
+        let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+        gone.replace(task.clone()).is_none()
     }
 
     /// A request arrived, whose answer [`Talk::answered`] ends.
@@ -161,6 +198,15 @@ impl Talk {
 
     pub(crate) fn answered(&self) {
         self.waiting.store(false, Ordering::Relaxed);
+    }
+
+    /// The request waits for the application, or no longer.
+    pub(crate) fn park(&self, parked: bool) {
+        self.parked.store(parked, Ordering::Relaxed);
+    }
+
+    pub(crate) fn stream(&self, streaming: bool) {
+        self.streaming.store(streaming, Ordering::Relaxed);
     }
 
     pub(crate) fn silence(&self, silent: bool) {
@@ -184,20 +230,16 @@ impl Talk {
         self.changes.fetch_and(!(change as u8), Ordering::Relaxed);
     }
 
-    /// Ends the connection with `status`, as [`Gate`] does for bytes Node refuses.
+    /// Ends the connection with `status`, unless it ends with another one already.
     pub(crate) fn refuse(&self, status: u16) {
-        self.refused.store(status, Ordering::Relaxed);
+        let _ = self
+            .refused
+            .compare_exchange(0, status, Ordering::Relaxed, Ordering::Relaxed);
     }
 
-    /// Whether Node gives up on a request that has no answer yet.
-    pub(crate) fn gave_up(&self) -> bool {
-        self.refused.load(Ordering::Relaxed) != 0 && self.waiting.load(Ordering::Relaxed)
-    }
-
-    /// The status of the answer to send before the connection is closed, if any.
-    fn last_word(&self) -> Option<u16> {
-        let status = self.refused.load(Ordering::Relaxed);
-        (status > WITHOUT_A_WORD && !self.silent.load(Ordering::Relaxed)).then_some(status)
+    /// Whether Node gives up on the connection.
+    pub(crate) fn refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed) != 0
     }
 }
 
@@ -236,14 +278,28 @@ struct Head {
 struct Gate {
     at: At,
     head: Head,
-    /// The start of a line whose end has not arrived.
-    line: Vec<u8>,
+    /// Where the line that has not ended starts in the bytes [`Gate::follow`] kept.
+    line: usize,
     /// Some of the current request's body was handed on.
     body: bool,
-    /// How many requests were.
+    /// How many requests' heads were.
     requests: u64,
     /// hyper takes [`MAX_HEADERS`] on this connection.
     wide: bool,
+}
+
+/// What [`Gate::follow`] says about some bytes.
+#[derive(Default)]
+struct Followed {
+    /// So many of them may go on; the rest is a head, a chunk's size line or a trailer
+    /// that is not whole, or refused.
+    pass: usize,
+    /// These hyper does not get: chunk extensions and trailers. All before `pass`.
+    cuts: Vec<Range<usize>>,
+    /// Here starts the connection's first head with more than [`FEW_HEADERS`].
+    wide: Option<usize>,
+    /// The status Node answers to what follows.
+    refused: Option<u16>,
 }
 
 impl Gate {
@@ -251,67 +307,87 @@ impl Gate {
         Gate {
             at: At::Head,
             head: Head::default(),
-            line: Vec::new(),
+            line: 0,
             body: false,
             requests: 0,
             wide: false,
         }
     }
 
-    /// Whether the connection may end here.
+    /// Whether the connection may end here, with nothing kept back.
     fn idle(&self) -> bool {
-        self.at == At::Head && !self.head.request_line && self.line.is_empty()
+        self.at == At::Head && !self.head.request_line
     }
 
-    /// Follows `bytes`: the first position Node refuses and the status it answers.
-    fn follow(&mut self, bytes: &[u8]) -> Result<(), (usize, u16)> {
-        let mut at = 0;
+    /// Follows `bytes`, of which the first `known` are what the last call did not let pass.
+    fn follow(&mut self, bytes: &[u8], known: usize) -> Followed {
+        let mut followed = Followed::default();
+        let mut at = known;
+        let mut line = std::mem::take(&mut self.line);
         while at < bytes.len() {
-            let rest = &bytes[at..];
-            match &mut self.at {
-                At::Length(left) | At::Chunk(left) => {
-                    let taken = (*left).min(rest.len() as u64);
-                    *left -= taken;
-                    self.body = true;
-                    if *left == 0 {
-                        self.at = match self.at {
-                            At::Length(_) => At::Head,
-                            _ => At::ChunkEnd,
-                        };
-                    }
-                    at += taken as usize;
-                }
-                At::Head | At::Size | At::ChunkEnd | At::Trailer => {
-                    let end = rest.iter().position(|&byte| byte == b'\n');
-                    let taken = end.map_or(rest.len(), |end| end + 1);
-                    // A line longer than any head: no need to wait for its end.
-                    if self.line.len() + taken > MAX_HEADER_SIZE + 1024 {
-                        return Err((at, if self.at == At::Size { 413 } else { 431 }));
-                    }
-                    if end.is_none() {
-                        self.line.extend_from_slice(rest);
-                        self.early_line().map_err(|status| (at, status))?;
-                        return Ok(());
-                    }
-                    let result = if self.line.is_empty() {
-                        self.line(&rest[..taken])
-                    } else {
-                        let mut line = std::mem::take(&mut self.line);
-                        line.extend_from_slice(&rest[..taken]);
-                        self.line(&line)
+            if let At::Length(left) | At::Chunk(left) = &mut self.at {
+                let taken = (*left).min((bytes.len() - at) as u64);
+                *left -= taken;
+                self.body = true;
+                if *left == 0 {
+                    self.at = match self.at {
+                        At::Length(_) => At::Head,
+                        _ => At::ChunkEnd,
                     };
-                    result.map_err(|status| (at, status))?;
-                    at += taken;
                 }
+                at += taken as usize;
+                line = at;
+                followed.pass = at;
+                continue;
+            }
+            let end = bytes[at..].iter().position(|&byte| byte == b'\n');
+            let end = end.map(|end| at + end + 1);
+            // A line longer than any head: no need to wait for its end.
+            let sofar = end.unwrap_or(bytes.len());
+            if sofar - line > MAX_HEADER_SIZE + 1024 || sofar - followed.pass > MAX_HELD {
+                followed.refused = Some(if self.at == At::Size { 413 } else { 431 });
+                return followed;
+            }
+            let Some(end) = end else {
+                followed.refused = self.early_line(&bytes[line..]).err();
+                self.line = line - followed.pass;
+                return followed;
+            };
+            let was = self.at;
+            let (lines, text) = (self.head.lines, &bytes[line..end]);
+            if let Err(status) = self.line(text) {
+                followed.refused = Some(status);
+                return followed;
+            }
+            match was {
+                At::Size => {
+                    let digits = text.iter().position(|b| !b.is_ascii_hexdigit());
+                    let cut = line + digits.unwrap_or(0)..end - 2;
+                    if !cut.is_empty() {
+                        followed.cuts.push(cut);
+                    }
+                }
+                At::Trailer if self.at == At::Trailer => followed.cuts.push(line..end),
+                // Its lines were counted until this one, the empty one, ended it.
+                At::Head if lines > FEW_HEADERS && !self.head.request_line && !self.wide => {
+                    self.wide = true;
+                    followed.wide = Some(followed.pass);
+                }
+                _ => {}
+            }
+            at = end;
+            line = end;
+            if self.at != At::Head || !self.head.request_line {
+                followed.pass = end;
             }
         }
-        Ok(())
+        self.line = line - followed.pass;
+        followed
     }
 
     /// The start of a line that no end can mend: a chunk size that is no number, a method
     /// that is none.
-    fn early_line(&self) -> Result<(), u16> {
-        let line = self.line.as_slice();
+    fn early_line(&self, line: &[u8]) -> Result<(), u16> {
         let wrong = match self.at {
             At::Size => !line[0].is_ascii_hexdigit(),
             At::ChunkEnd => line != b"\r",
@@ -416,10 +492,6 @@ impl Gate {
         self.head.lines += 1;
         if self.head.lines > MAX_HEADERS {
             return Err(431);
-        }
-        if self.head.lines > FEW_HEADERS && !self.wide && self.at == At::Head {
-            self.head.lines -= 1;
-            return Err(TOO_NARROW);
         }
         self.count(name.len() + value.len())?;
         // The two that frame a body: once each, not both, not in a trailer.
@@ -534,16 +606,31 @@ fn extensions(mut text: &[u8]) -> bool {
     text.is_empty()
 }
 
-/// A connection's stream between the socket and hyper.
+/// A connection's stream between the socket and hyper: hyper reads and writes one, the
+/// connection's task keeps another.
+#[derive(Clone)]
 pub(crate) struct Connection {
-    socket: TcpStream,
+    wire: Arc<Mutex<Wire>>,
+    talk: Arc<Talk>,
+}
+
+struct Wire {
+    /// `None` once the client is gone: then what is written goes nowhere.
+    socket: Option<TcpStream>,
+    /// The client closed its side.
+    ended: bool,
     gate: Gate,
-    /// What the gate refused, until hyper has read all that came before.
-    refused: Option<u16>,
-    /// What came after a head hyper has no room for, and once there is room the bytes hyper
-    /// gets first.
+    /// The start of what the gate lets pass only whole.
     held: Vec<u8>,
-    ready: Vec<u8>,
+    /// What hyper gets next, and where in it a head starts that it has no room for.
+    ready: BytesMut,
+    wide_from: Option<usize>,
+    /// hyper was told that the stream ends, for a new one with more room.
+    widens: bool,
+    /// hyper waits for the client to take some of an answer.
+    writing: bool,
+    /// The server closes: the connection ends once it has nothing to answer.
+    closing: bool,
     talk: Arc<Talk>,
     length: &'static Renamed,
     /// What is being written in place of hyper's bytes, and how much of it went out.
@@ -552,104 +639,322 @@ pub(crate) struct Connection {
 
 impl Connection {
     pub(crate) fn new(socket: TcpStream, talk: Arc<Talk>, title_case: bool) -> Connection {
-        Connection {
-            socket,
+        let wire = Wire {
+            socket: Some(socket),
+            ended: false,
             gate: Gate::new(),
-            refused: None,
             held: Vec::new(),
-            ready: Vec::new(),
-            talk,
+            ready: BytesMut::new(),
+            wide_from: None,
+            widens: false,
+            writing: false,
+            closing: false,
+            talk: Arc::clone(&talk),
             length: if title_case { &TITLE_CASE } else { &LOWER_CASE },
             renaming: None,
-        }
-    }
-
-    /// Lets `read` through the gate: how much of it hyper gets.
-    fn admit(&mut self, read: &[u8]) -> usize {
-        let Err((at, status)) = self.gate.follow(read) else {
-            return read.len();
         };
-        self.refused = Some(status);
-        if status == TOO_NARROW {
-            self.held = read[at..].to_vec();
-        } else {
-            self.talk.early.store(!self.gate.body, Ordering::Relaxed);
+        Connection {
+            wire: Arc::new(Mutex::new(wire)),
+            talk,
         }
-        at
     }
 
-    /// Once hyper stopped, with `unread` left of what it got: whether it stopped at a head
-    /// with many headers, for a new hyper connection with room for them to go on with.
-    pub(crate) fn widen(&mut self, unread: &[u8]) -> bool {
-        if self.refused != Some(TOO_NARROW) {
+    fn wire(&self) -> MutexGuard<'_, Wire> {
+        self.wire.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Once hyper cannot go on: ready when the connection is over, whatever hyper or the
+    /// application still wait for.
+    ///
+    /// hyper itself looks at the socket only when it wants more of a request. Otherwise the
+    /// task reads on here, so it hears of a client that leaves or breaks the protocol.
+    pub(crate) fn watch(&self, cx: &mut Context<'_>) -> Poll<()> {
+        let talk = &self.talk;
+        // hyper waits for the socket, or reads again when a body's reader took what there is.
+        if talk.reading.swap(false, Ordering::Relaxed)
+            || talk.held_by(Holder::Reader) && !talk.refused() && !talk.is_gone()
+        {
+            return Poll::Pending;
+        }
+        self.wire().watch(cx)
+    }
+
+    /// `server.close()`: the connection ends once every request that came is answered.
+    pub(crate) fn close(&self) {
+        self.wire().closing = true;
+    }
+
+    /// Once hyper stopped: whether it did for a head with many headers, which a new hyper
+    /// connection with room for them goes on with.
+    pub(crate) fn widen(&self) -> bool {
+        let mut wire = self.wire();
+        if std::mem::take(&mut wire.widens) {
+            wire.wide_from = None;
+            return true;
+        }
+        false
+    }
+
+    /// Whether the body that arrives takes longer than Node's `server.requestTimeout`: Node
+    /// answers 408 then. Asked every [`CHECK_INTERVAL`], as Node does; `slow` is the request
+    /// whose body was still arriving at the last check, and since when, so that requests
+    /// need no clock.
+    pub(crate) fn timed_out(&self, slow: &mut Option<(u64, Instant)>) -> bool {
+        let wire = self.wire();
+        if wire.gate.at == At::Head {
+            *slow = None;
             return false;
         }
-        self.refused = None;
-        self.gate.wide = true;
-        self.ready = unread.to_vec();
-        let mut held = std::mem::take(&mut self.held);
-        held.truncate(self.admit(&held.clone()));
-        self.ready.append(&mut held);
-        true
+        let request = wire.gate.requests;
+        let since = match *slow {
+            Some((seen, since)) if seen == request => since,
+            _ => slow.insert((request, Instant::now())).1,
+        };
+        // Checks come a few milliseconds early or late.
+        let late = since.elapsed() + Duration::from_secs(1) >= REQUEST_TIMEOUT;
+        if late {
+            wire.talk.refuse(408);
+        }
+        late
     }
 
-    /// Closes the connection once hyper is done with it, after Node's answer to bytes it
-    /// refuses.
-    pub(crate) async fn finish(mut self, answer: impl FnOnce(u16) -> Vec<u8>) {
-        if let Some(status) = self.talk.last_word() {
+    /// The status of the answer to send before the connection is closed, if any: none while
+    /// an answer is on its way whose head is out.
+    pub(crate) fn last_word(&self) -> Option<u16> {
+        let talk = &self.talk;
+        let status = talk.refused.load(Ordering::Relaxed);
+        let silent = talk.silent.load(Ordering::Relaxed)
+            || talk.streaming.load(Ordering::Relaxed)
+            || self.wire().writing;
+        (status > WITHOUT_A_WORD && !silent).then_some(status)
+    }
+
+    /// Closes the socket, after Node's `answer` to what it refuses.
+    pub(crate) async fn finish(self, answer: Option<Vec<u8>>) {
+        let (socket, sends) = {
+            let mut wire = self.wire();
+            let sends = wire.gate.at != At::Head && !wire.ended && !wire.closing;
+            (wire.socket.take(), sends)
+        };
+        let Some(mut socket) = socket else { return };
+        if let Some(answer) = answer {
             // Not waited for: a client that does not read gets no answer.
-            let _ = self.socket.try_write(&answer(status));
+            let _ = socket.try_write(&answer);
         }
-        let _ = self.socket.shutdown().await;
+        if socket.shutdown().await.is_err() || !sends {
+            return;
+        }
+        // The system resets a connection closed with unread bytes, and a client still
+        // sending its body may then lose the answer.
+        let _ = tokio::time::timeout(LINGER, async {
+            let mut dropped = vec![0; 16 * 1024];
+            while matches!(socket.read(&mut dropped).await, Ok(1..)) {}
+        })
+        .await;
+    }
+}
+
+impl Wire {
+    fn watch(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        loop {
+            let talk = &self.talk;
+            // The answer waits for the application. One that waits for its body does not: it
+            // gets the body, or hyper tells it that the body broke off.
+            let parked =
+                talk.parked.load(Ordering::Relaxed) || talk.streaming.load(Ordering::Relaxed);
+            if talk.refused() && (parked || self.writing) {
+                return Poll::Ready(());
+            }
+            // Node ends its side with the client's: what is written later goes nowhere.
+            if self.ended && self.socket.is_some() && parked && !talk.held_by(Holder::Reader) {
+                self.leave();
+            }
+            if self.socket.is_none() {
+                if self.talk.watched_by(cx.waker()) {
+                    // An event stream ends now.
+                    cx.waker().wake_by_ref();
+                }
+                // Node started every request that came. The handlers of those here run
+                // without the connection, but for one that waits for its body or its turn.
+                let started = self.talk.requests.load(Ordering::Relaxed) >= self.gate.requests;
+                let reads = self.talk.held_by(Holder::Reader)
+                    || self.talk.held_by(Holder::Unread) && self.gate.at == At::Head;
+                return if self.closing || started && !reads {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                };
+            }
+            if self.ended
+                || self.talk.refused()
+                || self.talk.held_by(Holder::Reader)
+                || self.ready.len() >= AHEAD
+            {
+                return Poll::Pending;
+            }
+            ready!(self.read_ahead(cx));
+        }
+    }
+
+    /// Reads what the socket has into `ready`.
+    fn read_ahead(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let Some(socket) = &mut self.socket else {
+            return Poll::Ready(());
+        };
+        // No buffer before there is something to read.
+        if ready!(socket.poll_read_ready(cx)).is_err() {
+            self.leave();
+            return Poll::Ready(());
+        }
+        let mut read = BytesMut::with_capacity(8 * 1024);
+        match ready!(pin!(socket.read_buf(&mut read)).poll(cx)) {
+            Ok(0) => self.end(),
+            Ok(_) => self.keep(&read),
+            Err(_) => self.leave(),
+        }
+        Poll::Ready(())
+    }
+
+    /// The client closed its side: `parser.finish()`.
+    fn end(&mut self) {
+        self.ended = true;
+        if !self.gate.idle() || !self.held.is_empty() {
+            self.talk.refuse(400);
+        }
+    }
+
+    /// The client is gone, or gets no more: the socket is free.
+    fn leave(&mut self) {
+        self.ended = true;
+        self.socket = None;
+        self.talk.is_gone.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets `read` through the gate, right to hyper: how much of it hyper gets, the rest
+    /// is kept.
+    fn admit(&mut self, read: &mut [u8]) -> usize {
+        if !self.held.is_empty() {
+            self.keep(read);
+            return 0;
+        }
+        let followed = self.follow(read, 0);
+        let Some(wide) = followed.wide else {
+            return followed.pass;
+        };
+        self.ready.extend_from_slice(&read[wide..followed.pass]);
+        self.wide_from = Some(0);
+        wide
+    }
+
+    /// Lets `read` through the gate for hyper to get later.
+    fn keep(&mut self, read: &[u8]) {
+        let known = self.held.len();
+        let mut bytes = std::mem::take(&mut self.held);
+        bytes.extend_from_slice(read);
+        let followed = self.follow(&mut bytes, known);
+        if let Some(wide) = followed.wide {
+            self.wide_from = Some(self.ready.len() + wide);
+        }
+        self.ready.extend_from_slice(&bytes[..followed.pass]);
+    }
+
+    /// Follows `bytes` and holds what may not pass yet; `pass` and `wide` are those of the
+    /// bytes without what is cut out of them.
+    fn follow(&mut self, bytes: &mut [u8], known: usize) -> Followed {
+        let mut followed = self.gate.follow(bytes, known);
+        if let Some(status) = followed.refused {
+            self.talk.refuse(status);
+            self.talk.early.store(!self.gate.body, Ordering::Relaxed);
+        } else {
+            self.held.extend_from_slice(&bytes[followed.pass..]);
+        }
+        let (mut from, mut to) = (0, 0);
+        let end = followed.pass..followed.pass;
+        for cut in followed.cuts.drain(..).chain([end]) {
+            bytes.copy_within(from..cut.start, to);
+            if let Some(wide) = followed
+                .wide
+                .filter(|wide| (from..cut.start).contains(wide))
+            {
+                followed.wide = Some(wide - from + to);
+            }
+            to += cut.start - from;
+            from = cut.end;
+        }
+        followed.pass = to;
+        followed
+    }
+
+    fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        loop {
+            let some = self.wide_from.unwrap_or(self.ready.len());
+            if some > 0 {
+                let some = some.min(buf.remaining());
+                buf.put_slice(&self.ready[..some]);
+                self.ready.advance(some);
+                self.wide_from = self.wide_from.map(|from| from - some);
+                if self.ready.is_empty() {
+                    self.ready = BytesMut::new();
+                }
+                return Poll::Ready(Ok(()));
+            }
+            let idle = self.gate.idle() && self.held.is_empty();
+            let over = self.ended || self.talk.refused() || self.closing && idle;
+            if over || self.wide_from.is_some() {
+                if self.writing {
+                    // hyper forgets what it has not written once the stream ends; the
+                    // socket wakes it.
+                    return Poll::Pending;
+                }
+                self.widens = self.wide_from.is_some();
+                return Poll::Ready(Ok(()));
+            }
+            let before = buf.filled().len();
+            let Some(socket) = &mut self.socket else {
+                return Poll::Ready(Ok(()));
+            };
+            match Pin::new(socket).poll_read(cx, buf) {
+                Poll::Pending => {
+                    self.talk.reading.store(true, Ordering::Relaxed);
+                    return Poll::Pending;
+                }
+                Poll::Ready(Err(_)) => self.leave(),
+                Poll::Ready(Ok(())) if buf.filled().len() == before => self.end(),
+                Poll::Ready(Ok(())) => {
+                    let admitted = self.admit(&mut buf.filled_mut()[before..]);
+                    buf.set_filled(before + admitted);
+                    if admitted > 0 {
+                        return Poll::Ready(Ok(()));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Writes to the socket; a client that is gone takes everything.
+    fn send(&mut self, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<usize> {
+        let Some(socket) = &mut self.socket else {
+            return Poll::Ready(bytes.len());
+        };
+        let written = Pin::new(socket).poll_write(cx, bytes);
+        self.writing = written.is_pending();
+        Poll::Ready(match ready!(written) {
+            Ok(written) => written,
+            Err(_) => {
+                self.leave();
+                bytes.len()
+            }
+        })
     }
 }
 
 impl AsyncRead for Connection {
     fn poll_read(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let this = &mut *self;
-        if !this.ready.is_empty() {
-            let some = this.ready.len().min(buf.remaining());
-            buf.put_slice(&this.ready[..some]);
-            this.ready.drain(..some);
-            return Poll::Ready(Ok(()));
-        }
-        if let Some(status) = this.refused {
-            // hyper gives up a request when it sees the end before the service got it.
-            let asked = this.talk.requests.load(Ordering::Relaxed);
-            let waiting = this.talk.waiting.load(Ordering::Relaxed);
-            if asked < this.gate.requests && !waiting {
-                cx.waker().wake_by_ref();
-                return Poll::Pending;
-            }
-            if status != TOO_NARROW {
-                this.talk.refuse(status);
-            } else if waiting {
-                // hyper reads again after the answer.
-                return Poll::Pending;
-            }
-            return Poll::Ready(Ok(()));
-        }
-        let before = buf.filled().len();
-        ready!(Pin::new(&mut this.socket).poll_read(cx, buf))?;
-        let read = &buf.filled()[before..];
-        if read.is_empty() {
-            // `parser.finish()`: the end of the stream inside a request.
-            if !this.gate.idle() {
-                this.talk.refuse(400);
-            }
-            return Poll::Ready(Ok(()));
-        }
-        let admitted = this.admit(read);
-        buf.set_filled(before + admitted);
-        if admitted == 0 {
-            // No bytes would be the end of the stream.
-            return self.poll_read(cx, buf);
-        }
-        Poll::Ready(Ok(()))
+        self.wire().poll_read(cx, buf)
     }
 }
 
@@ -681,17 +986,17 @@ struct Renamed {
 /// while there are any.
 impl AsyncWrite for Connection {
     fn poll_write(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let this = &mut *self;
+        let this = &mut *self.wire();
         if this.talk.changes.load(Ordering::Relaxed) == 0 {
-            return Pin::new(&mut this.socket).poll_write(cx, buf);
+            return this.send(cx, buf).map(Ok);
         }
         loop {
             if let Some((change, text, sent)) = this.renaming {
-                let n = ready!(Pin::new(&mut this.socket).poll_write(cx, &text[sent..]))?;
+                let n = ready!(this.send(cx, &text[sent..]));
                 this.renaming = (sent + n < text.len()).then_some((change, text, sent + n));
                 if this.renaming.is_none() {
                     this.talk.changed(change);
@@ -718,14 +1023,15 @@ impl AsyncWrite for Connection {
             match next {
                 Some((0, change, text)) => this.renaming = Some((change, text, 0)),
                 // Up to it first, so that it starts a write of its own.
-                Some((at, ..)) => return Pin::new(&mut this.socket).poll_write(cx, &buf[..at]),
-                None => return Pin::new(&mut this.socket).poll_write(cx, buf),
+                Some((at, ..)) => return this.send(cx, &buf[..at]).map(Ok),
+                None => return this.send(cx, buf).map(Ok),
             }
         }
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.socket).poll_flush(cx)
+    /// A TCP socket has nothing to flush.
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
     }
 
     /// [`Connection::finish`] closes the socket.
@@ -741,12 +1047,17 @@ mod tests {
     /// Where the gate refuses `text` when it arrives in pieces of `size` bytes.
     fn refused(text: &str, size: usize) -> Option<u16> {
         let mut gate = Gate::new();
+        let mut held = Vec::new();
         for piece in text.as_bytes().chunks(size) {
-            if let Err((_, status)) = gate.follow(piece) {
-                return Some(status);
+            let known = held.len();
+            held.extend_from_slice(piece);
+            let followed = gate.follow(&held, known);
+            if followed.refused.is_some() {
+                return followed.refused;
             }
+            held.drain(..followed.pass);
         }
-        (!gate.idle()).then_some(0)
+        (!gate.idle() || !held.is_empty()).then_some(0)
     }
 
     /// A connection's bytes are read alike however they are cut (0: more has to come).

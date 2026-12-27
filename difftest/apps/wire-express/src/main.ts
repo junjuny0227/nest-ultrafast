@@ -16,6 +16,7 @@ async function bootstrap() {
     res.status(202).send('early');
   });
   app.useBodyParser('text', { limit: 10 });
+  app.enableShutdownHooks();
   await app.listen(process.env.PORT ?? 3000);
 }
 bootstrap();

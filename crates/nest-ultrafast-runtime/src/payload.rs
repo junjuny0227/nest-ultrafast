@@ -13,7 +13,7 @@ use bytes::{Bytes, BytesMut};
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
 
-use crate::wire::Talk;
+use crate::wire::{Holder, Talk};
 
 /// What a body parser asks for.
 #[derive(Clone, Copy, Debug)]
@@ -32,9 +32,18 @@ pub(crate) enum Read {
     TooLarge,
 }
 
-/// The body did not arrive whole: the connection ends with Node's own answer.
-#[derive(Debug)]
+/// The body did not arrive whole, or the connection was refused: it ends with Node's own
+/// answer. The service hands this to hyper, which ends the connection with it.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Broken;
+
+impl std::fmt::Display for Broken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the request broke off")
+    }
+}
+
+impl std::error::Error for Broken {}
 
 pub(crate) struct Payload {
     incoming: Incoming,
@@ -47,7 +56,7 @@ impl Payload {
     /// `None` for a request without a body.
     pub(crate) fn new(incoming: Incoming, talk: &Arc<Talk>) -> Option<Payload> {
         (!incoming.is_end_stream()).then(|| {
-            talk.receiving(true);
+            talk.body(Holder::Unread);
             Payload {
                 incoming,
                 first: None,
@@ -63,7 +72,7 @@ impl Payload {
         let frame = std::future::poll_fn(|cx| {
             let frame = std::pin::Pin::new(&mut self.incoming).poll_frame(cx);
             if frame.is_pending() && !std::mem::replace(&mut asked, true) {
-                // hyper writes it when it comes back to the connection.
+                // hyper reads and writes when it comes back to the connection.
                 cx.waker().wake_by_ref();
                 return std::task::Poll::Pending;
             }
@@ -77,6 +86,7 @@ impl Payload {
 
     /// The next bytes, `None` at the end.
     async fn next(&mut self) -> Result<Option<Bytes>, Broken> {
+        self.talk.body(Holder::Reader);
         if let Some(first) = self.first.take() {
             return Ok(Some(first));
         }
@@ -155,7 +165,7 @@ impl Payload {
 
 impl Drop for Payload {
     fn drop(&mut self) {
-        self.talk.receiving(false);
+        self.talk.body(Holder::Nobody);
     }
 }
 
