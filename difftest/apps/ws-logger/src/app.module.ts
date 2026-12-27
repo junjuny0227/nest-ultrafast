@@ -1,5 +1,6 @@
-import { Controller, Get, Module, OnApplicationBootstrap, OnModuleInit, Post } from '@nestjs/common';
+import { Controller, Get, Injectable, Module, OnApplicationBootstrap, OnModuleInit, Post } from '@nestjs/common';
 import { OnGatewayInit, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
+import { AppLogger } from './app.logger.js';
 
 @Controller('cats')
 class CatsController {
@@ -39,8 +40,8 @@ class DogsGateway {
   }
 }
 
-@Module({ controllers: [CatsController], providers: [DogsGateway, CatsGateway] })
-export class AppModule implements OnModuleInit, OnApplicationBootstrap {
+@Injectable()
+class Lifecycle implements OnModuleInit, OnApplicationBootstrap {
   onModuleInit(): void {
     console.log('onModuleInit');
   }
@@ -49,3 +50,6 @@ export class AppModule implements OnModuleInit, OnApplicationBootstrap {
     console.log('onApplicationBootstrap');
   }
 }
+
+@Module({ controllers: [CatsController], providers: [AppLogger, Lifecycle, DogsGateway, CatsGateway] })
+export class AppModule {}

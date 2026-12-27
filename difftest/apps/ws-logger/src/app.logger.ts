@@ -1,5 +1,6 @@
-import { LoggerService } from '@nestjs/common';
+import { Injectable, LoggerService } from '@nestjs/common';
 
+@Injectable()
 export class AppLogger implements LoggerService {
   log(message: any, context?: string): void {
     console.log(`log ${context}: ${message}`);

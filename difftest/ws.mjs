@@ -23,7 +23,8 @@
 // there is one is compared), pid, time and ` +<n>ms` of a log line, and V8's stack frames
 // (docs/difftest.md, as in logs.mjs). What Express answers goes through the binary's HTTP
 // server and is compared as in wire.mjs: header names without their case, no `Date`,
-// `Connection: keep-alive` and `Keep-Alive`. Both sides listen on the same ports, one after
+// `Connection: keep-alive` and `Keep-Alive`; of the 426 of a gateway's own port only the last
+// two are taken out. Both sides listen on the same ports, one after
 // the other.
 //
 // Waiting. A step is over when the server is quiet, and quiet is not a time: the machine may
@@ -57,6 +58,7 @@ const APPS = [
   { app: 'ws-pipeline', ports: [] },
   { app: 'ws-logger', ports: [] },
   { app: 'ws-shutdown', ports: [18083] },
+  { app: 'ws-forms', ports: [] },
 ];
 const QUIET = 100;
 /** Servers of one app at a time, where its ports allow it. The rows of one server run one by one. */
@@ -254,6 +256,8 @@ function runs(events) {
 }
 
 function headOf(head) {
+  // What a port of the gateways' own answers goes through the binary's HTTP server, too.
+  if (/^HTTP\/1\.1 426 /.test(head)) head = head.replace(/\r\n(?:Connection: keep-alive|Keep-Alive: [^\r]*)/g, '');
   if (!/\r\nx-powered-by: express\r\n/i.test(head)) return head.replace(/(?<=\r\nDate: )[^\r]*/, '<date>');
   return head
     .replace(/(?<=\r\n)[A-Za-z-]+(?=: )/g, (name) => name.toLowerCase())
@@ -414,6 +418,7 @@ async function transcribe(server, row, side) {
 /** `{ startup, rows }` of `side`: transcripts by row name. */
 async function observe(side, { app, ports }, rows, listen, binary) {
   const appDir = path.join(root, 'difftest', 'apps', app);
+  let noPort = 0;
   const queue = [...rows].sort((a, b) => Number(b.slow ?? false) - Number(a.slow ?? false));
   const result = { startup: null, rows: new Map() };
   const work = async (port) => {
@@ -449,6 +454,15 @@ async function observe(side, { app, ports }, rows, listen, binary) {
           const last = transcript.at(-1);
           if (binary && last.log) last.log = last.log.filter((line) => !STARTUP_LINE.test(line) && !line.startsWith('nest-ultrafast: '));
         }
+        // The machine had no port left for a client (another program's connections in
+        // TIME_WAIT, 15 to 60 s): that says nothing about the server.
+        if (JSON.stringify(transcript).includes('<EADDRNOTAVAIL>') && (noPort += 1) <= 20) {
+          if (server) await stop(server);
+          server = null;
+          await sleep(15_000);
+          queue.unshift(row);
+          continue;
+        }
         result.rows.set(row.name, transcript);
       }
     } finally {
@@ -473,6 +487,20 @@ for (const [app, groups] of Object.entries(ROWS)) {
   if (twice) throw new Error(`${app} has two rows \`${twice}\``);
 }
 
+/**
+ * A row with requests in front of the upgrade (`pipelined`) against the binary: Node gives
+ * the socket to ws while it still owes their answers, which then come behind the 101 or, if
+ * the connection ends, never. The binary answers in order (docs/diagnostics.md, known
+ * differences). Everything but those answers is compared, in the order in which it came.
+ */
+function withoutOwed(transcript) {
+  const all = {};
+  for (const [who, event] of transcript.flatMap((seen) => Object.entries(seen).flatMap(([name, events]) => events.map((e) => [name, e])))) {
+    if (!event.startsWith('"HTTP/1.1 200 ')) (all[who] ??= []).push(event);
+  }
+  return [all];
+}
+
 const listenOn = ({ ports }, rows) => Promise.all(Array.from({ length: ports.length > 0 ? 1 : Math.min(SERVERS, rows.length) }, freePort));
 
 const oracle = { name: 'nest', node: true, command: process.execPath, args: ['dist/main.js'] };
@@ -489,8 +517,8 @@ async function compare(entry, rows, other, { report = true, show = false, save, 
     const differ = [];
     if (JSON.stringify(nest.startup) !== JSON.stringify(ours.startup)) differ.push(['startup', nest.startup.join('\n'), ours.startup.join('\n')]);
     else if (show) console.log(`ok   startup\n${nest.startup.join('\n')}`);
-    for (const { name } of rows) {
-      const [theirs, own] = [nest.rows.get(name), ours.rows.get(name)];
+    for (const { name, pipelined } of rows) {
+      const [theirs, own] = [nest, ours].map((side) => (binary && pipelined ? withoutOwed(side.rows.get(name)) : side.rows.get(name)));
       // A row that did not get where it waits for is red, also when neither side did.
       if ([theirs, own].some((seen) => seen[0].harness) || JSON.stringify(theirs) !== JSON.stringify(own)) differ.push([name, visible(theirs), visible(own)]);
       else if (show) console.log(`ok   ${name}\n${visible(theirs)}`);

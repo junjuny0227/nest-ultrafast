@@ -1,4 +1,4 @@
-import { Controller, Get, Module, OnApplicationBootstrap, OnModuleInit } from '@nestjs/common';
+import { Controller, Get, Injectable, Module, OnApplicationBootstrap, OnModuleInit } from '@nestjs/common';
 import { AlertsGateway, RootGateway } from './alerts.gateway.js';
 import { ChatModule } from './chat/chat.module.js';
 import { AdminGateway, MetricsGateway, PortGateway } from './ports.gateway.js';
@@ -17,12 +17,8 @@ class AppController {
   }
 }
 
-@Module({
-  imports: [ChatModule],
-  controllers: [AppController],
-  providers: [AlertsGateway, PortGateway, RootGateway, AdminGateway, MetricsGateway],
-})
-export class AppModule implements OnModuleInit, OnApplicationBootstrap {
+@Injectable()
+class Lifecycle implements OnModuleInit, OnApplicationBootstrap {
   onModuleInit(): void {
     console.log('onModuleInit');
   }
@@ -31,3 +27,10 @@ export class AppModule implements OnModuleInit, OnApplicationBootstrap {
     console.log('onApplicationBootstrap');
   }
 }
+
+@Module({
+  imports: [ChatModule],
+  controllers: [AppController],
+  providers: [Lifecycle, AlertsGateway, PortGateway, RootGateway, AdminGateway, MetricsGateway],
+})
+export class AppModule {}

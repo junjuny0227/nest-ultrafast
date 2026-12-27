@@ -29,7 +29,7 @@ export const HeaderValue = createParamDecorator((data: string, ctx: ExecutionCon
 
 /** A function expression that reads the context's class and handler. */
 export const HandlerName = createParamDecorator(function (data: unknown, ctx: ExecutionContext) {
-  return `${ctx.getClass().name}.${ctx.getHandler().name}`;
+  return `${ctx.getType()} ${ctx.getClass().name}.${ctx.getHandler().name}`;
 });
 
 /** Throws a TypeError without a user. */

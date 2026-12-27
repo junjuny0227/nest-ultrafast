@@ -248,15 +248,15 @@ const PATHS = [
   { name: 'the global prefix is no part of a path', steps: [upgrade('/api/chat')] },
   { name: 'routes beside gateways', steps: [get('/api'), get('/chat')] },
   { name: 'a controller sends through a service and a gateway', steps: [CHAT, { from: 'b', send: CHAT }, { from: 'http', send: say('{"text":"news"}') }, { from: 'b', send: close(1000) }, { from: 'http', send: say('{"text":"more"}') }, { from: 'http', send: say('{}') }] },
-  { name: 'a request in front of the upgrade, one packet', steps: [together(get('/api'), CHAT), ask('where')] },
-  { name: 'a request in front of the upgrade, a message behind it, one packet', steps: [together(get('/api'), CHAT, ask('where'))] },
-  { name: 'a slow request in front of the upgrade, one packet', wait: 100, steps: [together(get('/api/slow'), CHAT), ask('where')] },
-  { name: 'a slow request, then the upgrade while it runs', wait: 100, steps: [{ send: get('/api/slow'), hasty: true }, CHAT, ask('where')] },
-  { name: 'two requests in front of the upgrade', wait: 100, steps: [together(get('/api/slow'), get('/api'), CHAT), ask('where')] },
-  { name: 'a request in front of an upgrade nobody takes', steps: [together(get('/api'), upgrade('/nope'))] },
-  { name: 'a slow request in front of an upgrade nobody takes', wait: 100, steps: [together(get('/api/slow'), upgrade('/nope'))] },
-  { name: 'a request in front of a bad upgrade', steps: [together(get('/api'), upgrade('/chat', { 'Sec-WebSocket-Key': null }))] },
-  { name: 'a slow request in front of a bad upgrade', wait: 100, steps: [together(get('/api/slow'), upgrade('/chat', { 'Sec-WebSocket-Key': null }))] },
+  { name: 'a request in front of the upgrade, one packet', pipelined: true, steps: [together(get('/api'), CHAT), ask('where')] },
+  { name: 'a request in front of the upgrade, a message behind it, one packet', pipelined: true, steps: [together(get('/api'), CHAT, ask('where'))] },
+  { name: 'a slow request in front of the upgrade, one packet', wait: 100, pipelined: true, steps: [together(get('/api/slow'), CHAT), ask('where')] },
+  { name: 'a slow request, then the upgrade while it runs', wait: 100, pipelined: true, steps: [{ send: get('/api/slow'), hasty: true }, CHAT, ask('where')] },
+  { name: 'two requests in front of the upgrade', wait: 100, pipelined: true, steps: [together(get('/api/slow'), get('/api'), CHAT), ask('where')] },
+  { name: 'a request in front of an upgrade nobody takes', pipelined: true, steps: [together(get('/api'), upgrade('/nope'))] },
+  { name: 'a slow request in front of an upgrade nobody takes', wait: 100, pipelined: true, steps: [together(get('/api/slow'), upgrade('/nope'))] },
+  { name: 'a request in front of a bad upgrade', pipelined: true, steps: [together(get('/api'), upgrade('/chat', { 'Sec-WebSocket-Key': null }))] },
+  { name: 'a slow request in front of a bad upgrade', wait: 100, pipelined: true, steps: [together(get('/api/slow'), upgrade('/chat', { 'Sec-WebSocket-Key': null }))] },
 ];
 
 const PORTS = [
@@ -289,7 +289,7 @@ const SHUTDOWN = [
     steps: [
       { listening: true },
       { from: 'a', send: upgrade('/room?a') }, { from: 'b', send: upgrade('/room?b') }, { from: 'hall', send: upgrade('/hall') }, { from: 'port', on: 18083, send: upgrade('/') },
-      { from: 'a', send: together(ask('slow', 2200), ask('slow', 9000)) },
+      { from: 'a', send: together(ask('slow', 2700), ask('slow', 9000)) },
       { signal: 'SIGTERM' }, { line: 'onModuleDestroy begins' },
       { from: 'b', send: ask('hello') }, { from: 'c', send: upgrade('/room?c') }, { from: 'c', send: ask('hello') },
       { line: 'beforeApplicationShutdown SIGTERM begins' },
@@ -308,7 +308,9 @@ const SHUTDOWN = [
     steps: [{ listening: true }, { from: 'idle', on: 18083, send: get('/') }, { signal: 'SIGTERM' }, { exit: true, within: 12_000 }, { leave: 'idle' }, { exit: true }],
   },
   {
+    // Node 22 and 24 wait for that client, for good; 26 cuts it, and so does the binary.
     name: 'SIGTERM with a connection to the port of the gateway that never said anything',
+    node: 26,
     fresh: true,
     steps: [{ listening: true }, { from: 'silent', on: 18083, send: '' }, { signal: 'SIGTERM' }, { exit: true, within: 12_000 }, { leave: 'silent' }, { exit: true }],
   },
@@ -319,6 +321,46 @@ const SHUTDOWN = [
     steps: [{ listening: true }, { from: 'half', on: 18083, send: 'GET / HTTP/1.1\r\nHo' }, { signal: 'SIGTERM' }, { exit: true, within: 12_000 }, { leave: 'half' }, { exit: true }],
   },
   { name: 'SIGTERM without clients', fresh: true, steps: [{ listening: true }, { signal: 'SIGTERM' }, { exit: true }] },
+];
+
+const ROOMS = upgrade('/rooms');
+const CLASS = upgrade('/class');
+const ERRORS = upgrade('/errors');
+
+/** Forms of applications: untyped clients, decorators on the class, filters of all kinds. */
+const FORMS = [
+  { name: 'rooms: join, say, leave', steps: [ROOMS, { from: 'b', send: ROOMS }, ask('join', 'x'), { from: 'b', send: ask('join', 'x') }, ask('say', { room: 'x', text: 'hi' }), ask('leave', { room: 'x' }), ask('leave', { room: 'x' }), ask('leave', { room: 'y' }), ask('leave'), { from: 'b', send: close(1000) }] },
+  { name: 'every client, from a gateway and from a service', steps: [ROOMS, { from: 'b', send: ROOMS }, ask('all', 'news'), { from: 'http', send: 'POST /tell/told HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n' }] },
+  { name: 'what is set on a client', steps: [ROOMS, ask('own', 1), ask('own')] },
+  ...[1000, 1005, 999, 3000, 'x'].map((code) => one(ROOMS, 'bad-close', code)),
+  one(ROOMS, 5),
+  one(ROOMS, '5'),
+  { name: 'a message longer than `maxPayload` of the adapter', steps: [ROOMS, ask('own', 'x'.repeat(2000))] },
+  one(CLASS, 'plain', 'x'),
+  one(CLASS, 'admin'),
+  one(CLASS, 'number', { n: '7' }),
+  one(CLASS, 'number', { n: 'x' }),
+  one(CLASS, 'number'),
+  one(CLASS, 'even', [1, 2, 3, 4, 5, 6]),
+  one(CLASS, 'even', []),
+  one(CLASS, 'empty'),
+  one(CLASS, 'ticks', undefined, { wait: 200 }),
+  one(CLASS, 'nothing'),
+  one(CLASS, 'late', 'yes'),
+  one(CLASS, 'late', 'no'),
+  { name: '`maxConcurrentMessages: 2` of the adapter', wait: 200, steps: [CLASS, together(ask('ticks'), ask('ticks'), ask('plain', 1), ask('late', 'a'), ask('late', 'b'))] },
+  one(ERRORS, 'order', { item: 'tea', count: 2 }),
+  one(ERRORS, 'order', { item: 3, count: 0 }),
+  one(ERRORS, 'order', { item: 'tea', count: 1, more: true }),
+  one(ERRORS, 'order'),
+  one(ERRORS, 'order', 'x'),
+  one(ERRORS, 'ws'),
+  one(ERRORS, 'ws-object'),
+  one(ERRORS, 'http'),
+  one(ERRORS, 'missing'),
+  one(ERRORS, 'error'),
+  one(ERRORS, 'caught', 'text'),
+  { name: 'the forms in one packet', wait: 200, steps: [ERRORS, together(ask('missing'), ask('ws'), ask('order', { item: 3 }), ask('http'), ask('caught', 'x'), ask('ws-object'))] },
 ];
 
 /** By app, by group. */
@@ -346,4 +388,5 @@ export const ROWS = {
   },
   'ws-logger': { messages: [one(upgrade('/cats'), 'find'), one(upgrade('/dogs'), 'find', undefined, { name: 'the same event of another gateway' }), one(upgrade('/cats'), 'lose', 1), { name: 'a bad frame', steps: [upgrade('/cats'), frame(3, 'x')] }] },
   'ws-shutdown': { shutdown: SHUTDOWN },
+  'ws-forms': { forms: FORMS },
 };
