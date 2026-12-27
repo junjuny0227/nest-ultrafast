@@ -14,13 +14,20 @@ use std::{
     future::poll_fn,
     io::{self, IoSlice},
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    task::{Context, Poll, Waker},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU8, Ordering},
+    },
+    task::{Context, Poll, Wake, Waker, ready},
     time::Duration,
 };
 
 use bytes::Bytes;
-use tokio::{io::AsyncWrite, net::TcpStream, time::Instant};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::TcpStream,
+    time::Instant,
+};
 
 use crate::{
     express::RequestHead,
@@ -120,7 +127,11 @@ struct State {
     paused: bool,
     ping_timer: Option<Instant>,
     task: Option<Waker>,
-    /// The connection broke, and ws has not heard of it: the client still counts as open.
+    /// While something waits to be written.
+    sides: Option<Sides>,
+    /// The system reported the reading side first: it has its turn first.
+    reads_first: bool,
+    /// Writing failed, and ws has not heard of it: the client still counts as open.
     broken: bool,
     /// The end of the connection is on its way ([`Client::gone`]).
     leaving: bool,
@@ -170,6 +181,60 @@ enum Woken {
     Timer,
     /// A frame of [`Client::transmit`] is written, or will never be.
     Told,
+}
+
+/// The two sides of a socket.
+#[derive(Clone, Copy)]
+enum Side {
+    Reading = 1,
+    Writing = 2,
+}
+
+/// Wakes a client's task for one side of its socket, and keeps which side was first. When
+/// a client resets its connection, libuv reads or writes first, and fails there, in the
+/// order in which the system reports the two: epoll both at once, and then libuv reads
+/// first; kqueue one by one, and the writing side came first. tokio wakes in the same
+/// order.
+struct Sides {
+    first: Arc<AtomicU8>,
+    task: Waker,
+    reading: Waker,
+    writing: Waker,
+}
+
+struct SideWaker {
+    side: Side,
+    first: Arc<AtomicU8>,
+    task: Waker,
+}
+
+impl Wake for SideWaker {
+    fn wake(self: Arc<Self>) {
+        let (side, order) = (self.side as u8, Ordering::AcqRel);
+        let _ = self
+            .first
+            .compare_exchange(0, side, order, Ordering::Relaxed);
+        self.task.wake_by_ref();
+    }
+}
+
+impl Sides {
+    fn new(task: &Waker) -> Sides {
+        let first = Arc::new(AtomicU8::new(0));
+        let waker = |side| {
+            Waker::from(Arc::new(SideWaker {
+                side,
+                first: Arc::clone(&first),
+                task: task.clone(),
+            }))
+        };
+        Sides {
+            reading: waker(Side::Reading),
+            writing: waker(Side::Writing),
+            task: task.clone(),
+            first,
+        }
+    }
 }
 
 /// The messages of one read from the socket, in order; what the adapter's filters let
@@ -241,6 +306,8 @@ impl Client {
                 paused: false,
                 ping_timer: None,
                 task: None,
+                sides: None,
+                reads_first: false,
                 broken: false,
                 leaving: false,
                 told: None,
@@ -397,7 +464,8 @@ impl Client {
     fn flow(self: &Arc<Self>) {
         let chunks = {
             let mut state = self.state();
-            if state.paused {
+            // A destroyed socket keeps what it has for its `close` event.
+            if state.paused || state.socket.is_none() && !state.broken {
                 return;
             }
             std::mem::take(&mut state.ahead)
@@ -612,7 +680,7 @@ impl State {
             let written = match socket.try_write_vectored(&parts.collect::<Vec<_>>()) {
                 Ok(written) => written,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => return,
-                Err(_) => return self.breaks(),
+                Err(_) => return self.breaks(Side::Writing),
             };
             let mut written = self.out.taken + written;
             while let Some(frame) = self.out.flight.frames.front()
@@ -663,10 +731,14 @@ impl State {
     }
 
     /// Reading or writing failed. The callbacks of what was not written run at once, so a
-    /// client that was paused for its replies goes on with what was read of it; the
-    /// socket's `error` event comes behind that.
-    fn breaks(&mut self) {
-        self.broken = true;
+    /// client that was paused for its replies goes on. Where writing failed, the socket's
+    /// `error` event comes behind that, and what was read of the client is still handled;
+    /// where reading failed, the socket is destroyed first, and gives nothing any more.
+    fn breaks(&mut self, side: Side) {
+        match side {
+            Side::Reading => self.destroy(),
+            Side::Writing => self.broken = true,
+        }
         self.socket = None;
         self.untold();
         self.replies = 0;
@@ -797,22 +869,18 @@ impl State {
         }
     }
 
-    /// Goes on with the socket; `timer` is the one the task waits for.
-    fn poll(&mut self, timer: Option<Instant>, cx: &mut Context<'_>) -> Poll<Woken> {
-        self.task = Some(cx.waker().clone());
-        if self.told.is_some() {
-            return Poll::Ready(Woken::Told);
-        }
+    /// Writes what waits, then the end.
+    fn poll_write(&mut self, cx: &mut Context<'_>) {
         while !self.out.flight.frames.is_empty() {
             let Some(socket) = &self.socket else { break };
             match socket.poll_write_ready(cx) {
                 Poll::Pending => break,
-                Poll::Ready(Err(_)) => self.breaks(),
+                Poll::Ready(Err(_)) => self.breaks(Side::Writing),
                 Poll::Ready(Ok(())) => self.flush(false),
             }
         }
         if self.told.is_some() {
-            return Poll::Ready(Woken::Told);
+            return;
         }
         if self.ends && !self.end_sent && self.out.flight.frames.is_empty() {
             self.end_sent = true;
@@ -822,29 +890,67 @@ impl State {
                 self.destroy();
             }
         }
-        // A paused socket gives nothing. After the last frame it goes on, for its end.
-        let gives = !self.paused || self.deaf;
-        while let Some(socket) = &self.socket {
-            if gives && !self.ahead.is_empty() {
+    }
+
+    /// A paused socket gives nothing. After the last frame it goes on, for its end.
+    fn gives(&self) -> bool {
+        !self.paused || self.deaf
+    }
+
+    /// Goes on with the socket; `timer` is the one the task waits for.
+    fn poll(&mut self, timer: Option<Instant>, cx: &mut Context<'_>) -> Poll<Woken> {
+        self.task = Some(cx.waker().clone());
+        if self.told.is_some() {
+            return Poll::Ready(Woken::Told);
+        }
+        if self.out.flight.frames.is_empty() {
+            self.sides = None;
+        } else if !matches!(&self.sides, Some(sides) if sides.task.will_wake(cx.waker())) {
+            self.sides = Some(Sides::new(cx.waker()));
+        }
+        let (reading, writing) = match &self.sides {
+            Some(sides) => {
+                let first = sides.first.swap(0, Ordering::AcqRel);
+                self.reads_first |= first == Side::Reading as u8;
+                (sides.reading.clone(), sides.writing.clone())
+            }
+            None => (cx.waker().clone(), cx.waker().clone()),
+        };
+        let mut reading = Context::from_waker(&reading);
+        let mut writing = Context::from_waker(&writing);
+        if !self.reads_first {
+            self.poll_write(&mut writing);
+        }
+        if self.told.is_some() {
+            return Poll::Ready(Woken::Told);
+        }
+        loop {
+            if self.socket.is_some() && self.gives() && !self.ahead.is_empty() {
                 return Poll::Ready(Woken::Read(self.ahead.drain(..).collect()));
             }
             let ahead = self.ahead.iter().map(Bytes::len).sum::<usize>();
-            if self.ended || ahead >= AHEAD {
+            let read = match &mut self.socket {
+                Some(socket) if !self.ended && ahead < AHEAD => read(socket, &mut reading),
+                _ => Poll::Pending,
+            };
+            match &read {
+                Poll::Pending => {}
+                Poll::Ready(Ok(chunk)) if chunk.is_empty() => self.ended = true,
+                Poll::Ready(Ok(_)) if self.deaf => {}
+                Poll::Ready(Ok(chunk)) => self.ahead.push_back(chunk.clone()),
+                Poll::Ready(Err(_)) => self.breaks(Side::Reading),
+            }
+            if std::mem::take(&mut self.reads_first) {
+                self.poll_write(&mut writing);
+            } else if read.is_pending() {
                 break;
             }
-            match socket.poll_read_ready(cx) {
-                Poll::Pending => break,
-                Poll::Ready(Err(_)) => self.breaks(),
-                Poll::Ready(Ok(())) => match read(socket) {
-                    Ok(chunk) if chunk.is_empty() => self.ended = true,
-                    Ok(_) if self.deaf => {}
-                    Ok(chunk) => self.ahead.push_back(chunk),
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                    Err(_) => self.breaks(),
-                },
-            }
+        }
+        if self.told.is_some() {
+            return Poll::Ready(Woken::Told);
         }
         // Node ends a stream that has nothing left to give, paused or not.
+        let gives = self.gives();
         if self.ended && (gives || self.ahead.is_empty()) {
             if !self.ends {
                 return Poll::Ready(Woken::Ended);
@@ -869,14 +975,16 @@ impl State {
 }
 
 /// One read, into a buffer of the thread's: most chunks are short, and a client that waits
-/// holds no memory for the next one.
-fn read(socket: &TcpStream) -> io::Result<Bytes> {
+/// holds no memory for the next one. Behind a short one it waits for the system to report
+/// more, as libuv does.
+fn read(socket: &mut TcpStream, cx: &mut Context<'_>) -> Poll<io::Result<Bytes>> {
     thread_local! {
         static BUFFER: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0; CHUNK]);
     }
     BUFFER.with_borrow_mut(|buffer| {
-        let read = socket.try_read(buffer)?;
-        Ok(Bytes::copy_from_slice(&buffer[..read]))
+        let mut buffer = ReadBuf::new(buffer);
+        ready!(Pin::new(socket).poll_read(cx, &mut buffer))?;
+        Poll::Ready(Ok(Bytes::copy_from_slice(buffer.filled())))
     })
 }
 

@@ -29,6 +29,7 @@ const { version } = adapterRequire('ws/package.json');
 const { from } = await load(adapterRequire, 'rxjs');
 
 const BODY_IS_TAKEN = +process.versions.node.split('.')[0] >= 26;
+const RESUMES_ONLY_OPEN = BODY_IS_TAKEN;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // mulberry32: the same inputs in every run.
@@ -131,12 +132,24 @@ theirs.warnings = async () => warnings;
 theirs.close = () => Promise.all(servers.map((server) => adapter.close(server)));
 
 const ours = { name: 'ours', ports: { shared: +process.argv[3], any: +process.argv[4], own: +process.argv[5] } };
+// A run takes thousands of connections, and macOS has 16,384 ports for them, each of which
+// waits 30 s for its next use: where none is left, the next one is waited for.
+const noPort = (error) => error?.code === 'EADDRNOTAVAIL';
+/** How a connection ends whose last bytes the server did not read is the system's choice: its errors are dropped. */
+async function dial(port, options) {
+  for (;; await sleep(100)) {
+    const socket = net.connect({ port, host: '127.0.0.1', ...options });
+    const error = await new Promise((resolve) => { socket.once('connect', () => resolve()).on('error', resolve); });
+    if (!error) return socket;
+    if (!noPort(error)) throw error;
+  }
+}
 const ask = (url) => new Promise((resolve, reject) => {
   http.get({ port: ours.ports.shared, path: url, agent: false }, (response) => {
     const parts = [];
     response.on('data', (part) => parts.push(part));
     response.on('end', () => resolve(JSON.parse(Buffer.concat(parts).toString())));
-  }).on('error', reject);
+  }).on('error', (error) => (noPort(error) ? sleep(100).then(() => ask(url)).then(resolve, reject) : reject(error)));
 });
 ours.log = (id) => ask(`/log/${id}`);
 ours.warnings = () => ask('/warnings');
@@ -176,7 +189,7 @@ const normalized = (got) => got
 
 /** One connection. A step is bytes to send, or a function of the socket. */
 async function talk(side, port, id, steps, quiet) {
-  const socket = net.connect({ port: side.ports[port], host: '127.0.0.1', allowHalfOpen: true });
+  const socket = await dial(side.ports[port], { allowHalfOpen: true });
   socket.setNoDelay();
   let got = [];
   let last = Date.now();
@@ -185,10 +198,7 @@ async function talk(side, port, id, steps, quiet) {
   const closed = new Promise((resolve) => socket.once('close', resolve));
   socket.on('data', (data) => { got.push(data); last = Date.now(); });
   socket.on('end', () => { got.push(Buffer.from('<FIN>')); last = Date.now(); });
-  // How a connection ends whose last bytes the server did not read is the system's choice.
-  socket.on('error', () => {});
   socket.on('close', () => { open = false; last = Date.now(); });
-  await new Promise((resolve) => { socket.once('connect', resolve); socket.once('error', resolve); });
   const take = () => { const some = Buffer.concat(got).toString('latin1'); got = []; return some; };
   for (const step of steps) {
     if (typeof step === 'function') await step(socket);
@@ -226,12 +236,18 @@ async function run(cases, parallel) {
   const again = [];
   await Promise.all(Array.from({ length: parallel }, async () => {
     for (let next = left.shift(); next; next = left.shift()) {
-      const { name, port = 'shared', id, steps, quiet, known = (seen) => seen } = next;
+      const { name, port = 'shared', id, steps, quiet, known = (seen) => seen, accepts } = next;
       const [a, b] = await Promise.all([talk(theirs, port, id, steps, quiet), talk(ours, port, id, steps, quiet)]);
       // How many clients are left depends on the cases beside this one; the last ones, which
       // run alone, compare it.
       const alone = (seen) => seen.map((part) => (Array.isArray(part) ? part.map((line) => line.replace(/^(close .*) \d+$/, '$1')) : part));
-      const [node, mine] = [known(alone(a)), alone(b)];
+      // Where Node itself gives one of several outcomes: each side one of its own list.
+      const accepted = (seen, side) => {
+        if (!accepts) return seen;
+        const fits = accepts[side].some((lines) => JSON.stringify(lines) === JSON.stringify(seen.at(-1).slice(1)));
+        return fits ? seen.with(-1, 'accepted') : [...seen, `not accepted of ${side}`];
+      };
+      const [node, mine] = [accepted(known(alone(a)), 'node'), accepted(alone(b), 'ours')];
       // On a busy machine an answer can come after a step's silence: such a case runs once
       // more, alone and with more time, and that counts.
       if (next.slowly && JSON.stringify(node) !== JSON.stringify(mine)) again.push(next.slowly());
@@ -331,10 +347,10 @@ const streams = Array.from({ length: 3000 }, () => {
 // ---- rows whose steps, turns and timers count ------------------------------------------------------
 
 const rows = [];
-const row = (name, make, { quiet = 40, port, url = port === 'own' ? '/own' : '/ws', extra, known } = {}) => {
+const row = (name, make, { quiet = 40, port, url = port === 'own' ? '/own' : '/ws', extra, known, accepts } = {}) => {
   const build = (quiet) => {
     const id = newId();
-    return { name, id, port, quiet, known, steps: make(head(`${url}${url.includes('?') ? '&' : '?'}id=${id}`, extra), id) };
+    return { name, id, port, quiet, known, accepts, steps: make(head(`${url}${url.includes('?') ? '&' : '?'}id=${id}`, extra), id) };
   };
   rows.push({ ...build(quiet), slowly: () => build(quiet * 5) });
 };
@@ -412,8 +428,32 @@ const big = (n) => text(JSON.stringify({ event: 'big', data: n }));
 row('replies nobody reads stop the reading', (up) => [up, pause, big(8 * 2 ** 20), big(1), all(big(2), big(3)), resume, big(4)], { url: '/flow', quiet: 150 });
 row('replies nobody reads, all in one packet', (up) => [up, pause, all(big(8 * 2 ** 20), big(1), big(2)), big(3), resume], { url: '/flow', quiet: 150 });
 row('a paused client that closes', (up) => [up, pause, all(big(8 * 2 ** 20)), all(big(1), close(3003, 'bye')), resume], { url: '/flow', quiet: 150 });
-row('a paused client that resets', (up) => [up, pause, all(big(8 * 2 ** 20)), all(big(1), close(3003, 'bye')), RST], { url: '/flow', quiet: 150 });
-row('a paused client that resets, two messages', (up) => [up, pause, all(big(8 * 2 ** 20)), all(big(1), big(2)), RST], { url: '/flow', quiet: 150 });
+// A reset fails both the read and the write that wait for the client, and what is handled of
+// the messages behind depends on which one libuv sees first. Where the write fails, its
+// callback lets the reading go on, so what was read is handled; where the read fails, the
+// socket is destroyed first, and nothing is.
+//   Linux: the read (epoll tells both at once, and libuv reads first). Node 22.24.0, 24.24.0
+//   and 26.15.0, 200 times each row, idle and under load: 2,400 of 2,400.
+//   macOS: a race in Node (kqueue tells them one by one). The same three, 200 times each row
+//   on a busy machine: the write 1,155 times, the read 45 times, all of them on Node 22; on a
+//   calm one, a plain socket in the same state: the read once in 3,600.
+// Ours goes by the order in which the system reports them, too. A server that gets no time
+// until the reset is there reads the messages with it, and then fails to write, on Linux as
+// well; the row's second, slower run is for that.
+// The code of a close frame that was read but not handled: up to Node 24 `resume()` empties a
+// destroyed socket, and it is lost; Node 26 leaves it to ws, and so do we.
+const RESET = { url: '/flow', quiet: 150 };
+const resets = (writeFails, readFails, readFailsUpTo24 = readFails) => {
+  const writes = process.platform === 'linux' ? [] : [writeFails];
+  return { ...RESET, accepts: { node: [...writes, RESUMES_ONLY_OPEN ? readFails : readFailsUpTo24], ours: [...writes, readFails] } };
+};
+const FIRST = 'big 8388608';
+row('a paused client that resets', (up) => [up, pause, big(8 * 2 ** 20), all(big(1), close(3003, 'bye')), RST],
+  resets([FIRST, 'big 1', 'close 3003 "bye"'], [FIRST, 'close 3003 "bye"'], [FIRST, 'close 1006 ""']));
+row('a paused client that resets, two messages', (up) => [up, pause, big(8 * 2 ** 20), all(big(1), big(2)), RST],
+  resets([FIRST, 'big 1', 'big 2', 'close 1006 ""'], [FIRST, 'close 1006 ""']));
+// Nobody waits to read once 64 KiB are read ahead: the write fails, on every system.
+row('a paused client that resets, more than is read ahead', (up) => [up, pause, big(8 * 2 ** 20), all(big(1), text('x'.repeat(100_000))), RST], RESET);
 
 // ---- all of it ------------------------------------------------------------------------------------
 
@@ -443,8 +483,7 @@ await run(rows, 8);
 async function connect(side, list) {
   const sockets = [];
   for (const [url, id] of list) {
-    const socket = net.connect(side.ports.shared, '127.0.0.1');
-    socket.on('error', () => {});
+    const socket = await dial(side.ports.shared);
     socket.got = '';
     socket.on('data', (data) => { socket.got += data.toString('latin1'); });
     socket.on('end', () => { socket.got += '<FIN>'; });
@@ -473,9 +512,7 @@ const lines = async (side, list) => (await side.log('all')).filter((line) => lis
   // The connections are reset while the server takes them: it lives on, and keeps none.
   for (const pieces of [(up) => [up], (up) => [all(up, text('=a'))], (up) => [all(GET_BIG, up)], (up) => [up.slice(0, -2), up.slice(-2)]]) {
     await Promise.all(Array.from({ length: 40 }, async (_, i) => {
-      const socket = net.connect(ours.ports.shared, '127.0.0.1');
-      socket.on('error', () => {});
-      await new Promise((resolve) => socket.once('connect', resolve));
+      const socket = await dial(ours.ports.shared);
       for (const piece of pieces(head('/?id=reset'))) { socket.write(piece); if (i % 2) await new Promise(setImmediate); }
       if (i % 3) await sleep(i % 3);
       socket.resetAndDestroy();
