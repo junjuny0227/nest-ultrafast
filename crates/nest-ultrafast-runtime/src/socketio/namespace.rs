@@ -1,0 +1,503 @@
+//! `Namespace` and `BroadcastOperator` of socket.io, over socket.io-adapter's in-memory
+//! `Adapter`.
+
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use super::{
+    Gateway, Server,
+    client::{Client, Flags},
+    engine::{Ready, lock},
+    ordered::Ordered,
+    parser::{self, Kind, Packet},
+    socket::{AckCallback, Socket},
+    timers,
+};
+use crate::{
+    Thrown, Value,
+    js::{
+        JsString,
+        promise::{next_tick, queue_microtask},
+    },
+    realm,
+};
+
+/// A room's name: a string mostly, but any value is one (`SameValueZero`, as in a `Set`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Room(Key);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Text(Vec<u16>),
+    /// The bits of a number.
+    Number(u64),
+    Bool(bool),
+    Undefined,
+    Null,
+    /// An object is itself only; it is kept, so its address stays its own.
+    Object(Object),
+}
+
+#[derive(Clone, Debug)]
+struct Object(Value);
+
+impl PartialEq for Object {
+    fn eq(&self, other: &Object) -> bool {
+        self.0.address() == other.0.address()
+    }
+}
+
+impl Eq for Object {}
+
+impl std::hash::Hash for Object {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.address().hash(state);
+    }
+}
+
+impl From<&Value> for Room {
+    fn from(value: &Value) -> Room {
+        Room(match value {
+            Value::String(text) => Key::Text(text.units().to_vec()),
+            Value::Number(n) if n.is_nan() => Key::Number(f64::NAN.to_bits()),
+            // `-0` and `0` are one.
+            Value::Number(n) => Key::Number((n + 0.0).to_bits()),
+            Value::Bool(b) => Key::Bool(*b),
+            Value::Undefined => Key::Undefined,
+            Value::Null => Key::Null,
+            object => Key::Object(Object(object.clone())),
+        })
+    }
+}
+
+impl From<&str> for Room {
+    fn from(name: &str) -> Room {
+        Room(Key::Text(name.encode_utf16().collect()))
+    }
+}
+
+impl Room {
+    /// The value it was made of.
+    pub fn value(&self) -> Value {
+        match &self.0 {
+            Key::Text(units) => Value::String(JsString::from_units(units.clone())),
+            Key::Number(bits) => Value::Number(f64::from_bits(*bits)),
+            Key::Bool(b) => Value::Bool(*b),
+            Key::Undefined => Value::Undefined,
+            Key::Null => Value::Null,
+            Key::Object(object) => object.0.clone(),
+        }
+    }
+
+    /// `Array.isArray(rooms) ? rooms : [rooms]`
+    pub fn list(rooms: &Value) -> Vec<Room> {
+        match rooms {
+            Value::Array(items) => items.borrow().iter().map(Room::from).collect(),
+            room => vec![Room::from(room)],
+        }
+    }
+}
+
+/// `server.of(name)`, which `@WebSocketServer()` gives to a gateway with a `namespace`.
+pub struct Namespace {
+    server: Weak<Server>,
+    name: JsString,
+    gateway: Mutex<Option<Arc<dyn Gateway>>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The connected ones.
+    sockets: Ordered<String, Arc<Socket>>,
+    /// The next id of a packet that wants an acknowledgement.
+    ids: u64,
+    /// The adapter's `rooms` and `sids`.
+    rooms: Ordered<Room, Ordered<String, ()>>,
+    joined: Ordered<String, Ordered<Room, ()>>,
+}
+
+impl Namespace {
+    pub(super) fn new(server: &Arc<Server>, name: JsString) -> Arc<Namespace> {
+        Arc::new(Namespace {
+            server: Arc::downgrade(server),
+            name,
+            gateway: Mutex::new(None),
+            state: Mutex::default(),
+        })
+    }
+
+    /// `namespace.name`, with its slash.
+    pub fn name(&self) -> &JsString {
+        &self.name
+    }
+
+    pub fn server(&self) -> Option<Arc<Server>> {
+        self.server.upgrade()
+    }
+
+    /// Who hears of the namespace's sockets. Without anybody they connect all the same.
+    pub fn listen(&self, gateway: Arc<dyn Gateway>) {
+        *self.gateway.lock().unwrap_or_else(PoisonError::into_inner) = Some(gateway);
+    }
+
+    pub(super) fn gateway(&self) -> Option<Arc<dyn Gateway>> {
+        lock(&self.gateway).clone()
+    }
+
+    /// `namespace.sockets`, in the order they connected.
+    pub fn sockets(&self) -> Vec<Arc<Socket>> {
+        lock(&self.state).sockets.values().cloned().collect()
+    }
+
+    /// `namespace.sockets.get(id)`
+    pub fn socket(&self, id: &str) -> Option<Arc<Socket>> {
+        lock(&self.state).sockets.get(&id.to_owned()).cloned()
+    }
+
+    /// `_add()`: the socket is connected in `process.nextTick()` after a microtask, so what
+    /// the client sends right behind its connect packet finds no socket.
+    pub(super) fn add(self: &Arc<Self>, client: &Arc<Client>, auth: Value) {
+        let (namespace, client) = (Arc::clone(self), Arc::clone(client));
+        let socket = Socket::new(&namespace, &client, auth);
+        queue_microtask(move || {
+            next_tick(move || {
+                if client.session.ready() == Ready::Open {
+                    namespace.connect(&client, &socket);
+                } else {
+                    socket.cleanup();
+                }
+            });
+        });
+    }
+
+    fn connect(&self, client: &Client, socket: &Arc<Socket>) {
+        lock(&self.state)
+            .sockets
+            .set(&socket.id, Arc::clone(socket));
+        socket.on_connect();
+        client.connected(socket);
+        if let Some(gateway) = self.gateway() {
+            gateway.connected(socket);
+        }
+    }
+
+    pub(super) fn remove(&self, socket: &Socket) {
+        lock(&self.state).sockets.remove(&socket.id);
+    }
+
+    pub(super) fn next_id(&self) -> u64 {
+        let mut state = lock(&self.state);
+        state.ids += 1;
+        state.ids - 1
+    }
+
+    /// `adapter.addAll()`
+    pub(super) fn join(&self, id: &String, rooms: &[Room]) {
+        let mut state = lock(&self.state);
+        state.joined.entry(id, Ordered::default);
+        for room in rooms {
+            state.joined.entry(id, Ordered::default).set(room, ());
+            state.rooms.entry(room, Ordered::default).set(id, ());
+        }
+    }
+
+    /// `adapter.del()`
+    pub(super) fn leave(&self, id: &String, room: &Room) {
+        let mut state = lock(&self.state);
+        if state.joined.contains(id) {
+            state.joined.entry(id, Ordered::default).remove(room);
+        }
+        state.leave(id, room);
+    }
+
+    /// `adapter.delAll()`
+    pub(super) fn leave_all(&self, id: &String) {
+        let mut state = lock(&self.state);
+        if let Some(rooms) = state.joined.remove(id) {
+            for room in rooms.keys() {
+                state.leave(id, room);
+            }
+        }
+    }
+
+    /// `socket.rooms`
+    pub(super) fn rooms_of(&self, id: &String) -> Vec<Room> {
+        let state = lock(&self.state);
+        let rooms = state.joined.get(id);
+        rooms.map_or_else(Vec::new, |rooms| rooms.keys().cloned().collect())
+    }
+
+    /// `adapter.apply()`: the sockets in one of `rooms` (or all), but for those in `except`.
+    fn select(&self, rooms: &[Room], except: &[Room]) -> Vec<Arc<Socket>> {
+        let state = lock(&self.state);
+        let except = except.iter().filter_map(|room| state.rooms.get(room));
+        let except = except.collect::<Vec<_>>();
+        let excepted = |id: &String| except.iter().any(|ids| ids.contains(id));
+        let connected = |id: &String| state.sockets.get(id).cloned();
+        if rooms.is_empty() {
+            let ids = state.joined.keys().filter(|id| !excepted(id));
+            return ids.filter_map(connected).collect();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut selected = Vec::new();
+        for ids in rooms.iter().filter_map(|room| state.rooms.get(room)) {
+            for id in ids.keys() {
+                if !seen.contains(id)
+                    && !excepted(id)
+                    && let Some(socket) = connected(id)
+                {
+                    seen.insert(id);
+                    selected.push(socket);
+                }
+            }
+        }
+        selected
+    }
+
+    /// `io.to(...)` and the like start here.
+    pub fn broadcast(self: &Arc<Self>) -> Broadcast {
+        Broadcast {
+            namespace: Arc::clone(self),
+            rooms: Vec::new(),
+            except: Vec::new(),
+            flags: Flags::default(),
+        }
+    }
+
+    /// `namespace.emit(event, ...args)`
+    pub fn emit(self: &Arc<Self>, event: &Value, args: Vec<Value>) -> Result<(), Thrown> {
+        self.broadcast().emit(event, args)
+    }
+
+    /// `server.close()`: the sockets hear of it before their connections end.
+    pub(super) fn shut_down(&self) {
+        for socket in self.sockets() {
+            socket.on_close("server shutting down");
+        }
+    }
+}
+
+impl State {
+    /// `_del()`
+    fn leave(&mut self, id: &String, room: &Room) {
+        if self.rooms.contains(room) {
+            let ids = self.rooms.entry(room, Ordered::default);
+            ids.remove(id);
+            if ids.is_empty() {
+                self.rooms.remove(room);
+            }
+        }
+    }
+}
+
+/// `[event, ...args]` of an `emit()`.
+pub(super) fn event_data(event: &Value, args: Vec<Value>) -> Result<Value, Thrown> {
+    if let Value::String(name) = event
+        && parser::is_reserved(name)
+    {
+        let name = name.to_string_lossy();
+        return Err(Thrown::exact_error(format!(
+            "Error: \"{name}\" is a reserved event name"
+        )));
+    }
+    let mut data = vec![event.clone()];
+    data.extend(args);
+    Ok(Value::array(data))
+}
+
+/// `BroadcastOperator`: whom an `emit()` goes to. Every method that narrows it gives
+/// another, as in socket.io.
+#[derive(Clone)]
+pub struct Broadcast {
+    namespace: Arc<Namespace>,
+    rooms: Vec<Room>,
+    except: Vec<Room>,
+    flags: Flags,
+}
+
+/// The callback of a broadcast that wants acknowledgements: `(error, responses)`.
+pub type BroadcastCallback = Box<dyn FnOnce(Option<Thrown>, Value) + Send>;
+
+struct Responses {
+    callback: Option<BroadcastCallback>,
+    came: Vec<Value>,
+    expected: Option<usize>,
+    timer: Option<timers::Timer>,
+}
+
+impl Broadcast {
+    pub(super) fn from_socket(socket: &Socket, flags: Flags) -> Broadcast {
+        Broadcast {
+            except: vec![Room::from(&*socket.id)],
+            flags,
+            ..socket.namespace.broadcast()
+        }
+    }
+
+    /// `to(rooms)`, `in(rooms)`: a room or an array of them.
+    #[must_use]
+    pub fn to(mut self, rooms: &Value) -> Broadcast {
+        add(&mut self.rooms, rooms);
+        self
+    }
+
+    /// `except(rooms)`
+    #[must_use]
+    pub fn except(mut self, rooms: &Value) -> Broadcast {
+        add(&mut self.except, rooms);
+        self
+    }
+
+    /// `volatile`, `compress(false)`, `timeout(ms)`
+    #[must_use]
+    pub fn with(mut self, change: impl FnOnce(&mut Flags)) -> Broadcast {
+        change(&mut self.flags);
+        self
+    }
+
+    fn selected(&self) -> Vec<Arc<Socket>> {
+        self.namespace.select(&self.rooms, &self.except)
+    }
+
+    /// `emit(event, ...args)`
+    pub fn emit(&self, event: &Value, args: Vec<Value>) -> Result<(), Thrown> {
+        let _realm = realm::enter();
+        self.send(event_data(event, args)?, None).map(|_| ())
+    }
+
+    fn send(
+        &self,
+        data: Value,
+        ack: Option<(u64, &dyn Fn() -> AckCallback)>,
+    ) -> Result<usize, Thrown> {
+        let messages = parser::encode(&Packet {
+            kind: Kind::Event,
+            namespace: self.namespace.name.clone(),
+            id: ack.as_ref().map(|(id, _)| *id as f64),
+            data: Some(data),
+        })?;
+        let sockets = self.selected();
+        for socket in &sockets {
+            if let Some((id, callback)) = &ack {
+                socket.expect_ack(*id, callback());
+            }
+            socket.client.write(&messages, self.flags);
+        }
+        Ok(sockets.len())
+    }
+
+    /// `emit(event, ...args, callback)`: once every client answered, or the time is up
+    /// (without a `timeout()` that is at once).
+    pub fn emit_with_ack(
+        &self,
+        event: &Value,
+        args: Vec<Value>,
+        callback: BroadcastCallback,
+    ) -> Result<(), Thrown> {
+        let _realm = realm::enter();
+        let data = event_data(event, args)?;
+        let id = self.namespace.next_id();
+        let responses = Arc::new(Mutex::new(Responses {
+            callback: Some(callback),
+            came: Vec::new(),
+            expected: None,
+            timer: None,
+        }));
+        let timer = timers::set(self.flags.timeout.unwrap_or(1.0), {
+            let (responses, namespace) = (Arc::clone(&responses), Arc::clone(&self.namespace));
+            move || {
+                for socket in namespace.sockets() {
+                    socket.forget_ack(id);
+                }
+                let (callback, came) = {
+                    let mut responses = lock(&responses);
+                    let came = std::mem::take(&mut responses.came);
+                    (responses.callback.take(), came)
+                };
+                if let Some(callback) = callback {
+                    callback(Some(timed_out()), Value::array(came));
+                }
+            }
+        });
+        lock(&responses).timer = Some(timer);
+        let answers = || -> AckCallback {
+            let responses = Arc::clone(&responses);
+            Box::new(move |answer| {
+                if let Ok(args) = answer {
+                    let first = args.into_iter().next().unwrap_or(Value::Undefined);
+                    lock(&responses).came.push(first);
+                    complete(&responses);
+                }
+            })
+        };
+        let sent = self.send(data, Some((id, &answers)));
+        let count = match sent {
+            Ok(count) => count,
+            Err(thrown) => {
+                // (socket.io's timer stays, and calls back too.)
+                return Err(thrown);
+            }
+        };
+        // `adapter.serverCount().then(...)`
+        queue_microtask(move || {
+            lock(&responses).expected = Some(count);
+            complete(&responses);
+        });
+        Ok(())
+    }
+
+    /// `socketsJoin(rooms)`
+    pub fn sockets_join(&self, rooms: &Value) {
+        let _realm = realm::enter();
+        for socket in self.selected() {
+            socket.join(rooms);
+        }
+    }
+
+    /// `socketsLeave(rooms)`
+    pub fn sockets_leave(&self, rooms: &Value) {
+        let _realm = realm::enter();
+        let rooms = Room::list(rooms);
+        for socket in self.selected() {
+            for room in &rooms {
+                socket.leave(&room.value());
+            }
+        }
+    }
+
+    /// `disconnectSockets(close)`
+    pub fn disconnect_sockets(&self, close: bool) {
+        let _realm = realm::enter();
+        for socket in self.selected() {
+            socket.disconnect(close);
+        }
+    }
+}
+
+fn add(to: &mut Vec<Room>, rooms: &Value) {
+    for room in Room::list(rooms) {
+        if !to.contains(&room) {
+            to.push(room);
+        }
+    }
+}
+
+pub(super) fn timed_out() -> Thrown {
+    Thrown::exact_error("Error: operation has timed out")
+}
+
+/// `checkCompleteness()`
+fn complete(responses: &Mutex<Responses>) {
+    let (callback, came, timer) = {
+        let mut responses = lock(responses);
+        if responses.expected != Some(responses.came.len()) {
+            return;
+        }
+        let came = std::mem::take(&mut responses.came);
+        (responses.callback.take(), came, responses.timer.take())
+    };
+    timers::clear(timer);
+    if let Some(callback) = callback {
+        callback(None, Value::array(came));
+    }
+}
