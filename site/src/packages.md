@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Nineteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`, and, since 0.12.0 (M17), `@nestjs/schedule` and `@nestjs/throttler`, and, since 0.14.0 (M17b), [`cron`](#cron) imported by the application itself, with the luxon `DateTime`s it returns, and, since 0.17.0, [`zod`](#zod-and-valibot) and [`valibot`](#zod-and-valibot) (M21) and [`hbs`](#hbs) (M22). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Nineteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`, and, since 0.12.0 (M17), `@nestjs/schedule` and `@nestjs/throttler`, and, since 0.14.0 (M17b), [`cron`](#cron) imported by the application itself, with the luxon `DateTime`s it returns, and, since 0.17.0, [`zod`](#zod-and-valibot) and [`valibot`](#zod-and-valibot) (M21) and [`hbs`](#hbs) (M22). On `main` (M23, not released), Nest also runs on Fastify through [`@nestjs/platform-fastify`](#nestjs-platform-fastify), an HTTP adapter rather than a twentieth package. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | nothing else: its schemas are read at build time and validated by the runtime's port (M21, since 0.17.0) |
 | [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | nothing else: as zod (M21, since 0.17.0) |
 | [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`, whose parser checks the views at build time; templates are rendered by the runtime's port (M22, since 0.17.0) |
+| [`@nestjs/platform-fastify`](#nestjs-platform-fastify) | `>=12.6.2 <13.0.0`, with `@nestjs/core` and `@nestjs/common` `>=12.6.2` | `fastify` `>=5.12.8 <6.0.0`, `find-my-way` `>=9.10.2 <10.0.0`, `secure-json-parse` `>=4.1.1 <5.0.0`, `fast-querystring` `>=1.1.2 <2.0.0`; for static files `@fastify/static` `>=10.1.10 <11.0.0` with `@fastify/send` `>=4.2.1 <5.0.0` and `mime` 3.0.0; for views `@fastify/view` 10, 11 or 12 and `handlebars` `>=4.7.6 <5.0.0` (ported; M23, on `main`) |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used. Prisma 6.x and 5.x, which run another engine than Prisma 7, fail with [`NU0010`](./diagnostics#nu0010) naming the installed version.
 
@@ -449,6 +450,29 @@ app.setViewEngine('hbs');
 **Not yet** ([`NU0010`](./diagnostics#nu0010) in the template): partials, helpers of the application, helper arguments, <code v-pre>{{#with}}</code>, <code v-pre>{{lookup}}</code>, <code v-pre>{{log}}</code>, block parameters, `@root`, literals and subexpressions, decorators and raw blocks. Calls of hbs itself (`registerPartials()`, `registerHelper()`) are refused where they are written, and so are other view engines ([`NU0006`](./diagnostics#nu0006)).
 
 `crates/nest-ultrafast-runtime/tests/hbs.rs` compares the port with the package on 7,000 generated templates with six contexts each and 30,000 strings of random template tokens (38,490 renderings), and the build's check with the port's own refusals; `difftest/apps/sample-15-mvc` (9 cases), `views` (31), `views-production` (7) and `views-extension` (11) check it in both modes, with hbs 4.4.0 and with 4.1.1 and 4.3.1.
+
+## `@nestjs/platform-fastify` {#nestjs-platform-fastify}
+
+M23, on `main`, not released. An application on Nest's Fastify adapter, as the official samples `10-fastify` and `17-mvc-fastify` write it:
+
+```ts [src/main.ts]
+const app = await NestFactory.create<NestFastifyApplication>(
+  AppModule,
+  new FastifyAdapter(),
+);
+await app.listen(3000, '0.0.0.0');
+```
+
+- It answers as Nest on Fastify does, which is not as on Express: paths are case-sensitive and a trailing slash counts, `@Query()` is flat, a body over 1 MiB is a `413`, another content type than JSON, form or text a `415`, and replies have no `X-Powered-By` and no `ETag`.
+- `app.listen(port)` listens on `localhost` only, as Fastify does. In a container write the host, `'0.0.0.0'`.
+- Nest 12.6.2 is the floor: older releases answer malformed URLs, unmatched routes, forms and a `205` in other ways, and are refused with [`NU0010`](./diagnostics#nu0010) naming the installed one.
+- **Static files**: `app.useStaticAssets({ root, prefix })` with `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge` in milliseconds, `immutable`, `acceptRanges` and `decorateReply`. A more specific route of the application wins, and a directory answers with its index without a redirect.
+- **Views**: `app.setViewEngine({ engine: { handlebars }, templates })` with `@Render('name')`, for the templates [`hbs`](#hbs) supports. There is no default layout. A view is read on every request; under `NODE_ENV=production` its compiled template is kept.
+- Of the packages above, `@nestjs/jwt`, `@nestjs/event-emitter`, `@nestjs/schedule`, `cron`, `@nestjs/typeorm`, `@prisma/client`, zod, valibot and the decorators of `@nestjs/swagger` are compared with Nest on Fastify.
+
+**Not yet** (each a located diagnostic with its reason): `@Res()`, `@Sse()`, middleware, `app.enableCors()`, `app.register()`, `app.enableShutdownHooks()`, `app.getHttpAdapter()`, options of the adapter, uploads, `SwaggerModule`, and the packages reproduced as they answer on Express: `@nestjs/serve-static`, `@nestjs/throttler`, `@nestjs/passport`, `@nestjs/cache-manager`, `@nestjs/observe`, helmet, cookie-parser, multer and hbs. The whole list with its messages: [Applications on Fastify](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#applications-on-fastify).
+
+The difftest apps `sample-10-fastify`, `sample-17-mvc-fastify` and ten `fastify-*` apps check it in both modes, and `difftest/wire.mjs` its connections ([verification](./verification#raw-connections)).
 
 ## One module per package, in each half
 
