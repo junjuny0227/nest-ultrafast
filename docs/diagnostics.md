@@ -3346,6 +3346,13 @@ the source code does not show it:
   `fetch()` never send a fragment, and absolute-form targets come only from proxies; a
   raw client (Node's `http.request()` with such a `path`) can send both.
 
+- **A static directory's redirect behind helmet.** On Express, the `301` from a directory
+  without its slash (`GET /s` to `/s/`) carries two `Content-Security-Policy` headers, the one
+  `helmet()` set and serve-static's `default-src 'none'`; Node's has only the second, since
+  serve-static replaces the header. The binary's redirect (`redirect_to_directory()` in
+  `crates/nest-ultrafast-runtime/src/packages/serve_static/mod.rs`) adds its headers to those
+  set before. Only this redirect is affected, not the files or the page behind it (0.17.2 too).
+
 - **(M23) Applications on Fastify.** Besides the entries about the HTTP layer around this
   one, which hold on Fastify too (measured at `@nestjs/platform-fastify` 12.6.3, Node
   26.15.0): a request target in absolute-form (`GET http://host/path`), whose URL
