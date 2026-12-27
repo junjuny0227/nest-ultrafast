@@ -264,7 +264,7 @@ impl Exchange<'_> {
 async fn accept_loop(
     adapter: Arc<Adapter>,
     listeners: Vec<TcpListener>,
-    shutdown: Option<Shutdown>,
+    mut shutdown: Option<Shutdown>,
 ) -> io::Result<Option<u8>> {
     let mut signals = match &shutdown {
         Some(shutdown) => Some(signal::listen(&shutdown.signals)?),
@@ -273,7 +273,8 @@ async fn accept_loop(
     let (closing, closed) = watch::channel(false);
     let mut connections = JoinSet::new();
     let mut door = Door::new();
-    let received = loop {
+    let mut hooks = None;
+    let (received, container) = loop {
         tokio::select! {
             (stream, peer, main) = door.accept(&listeners) => {
                 // `req.socket.remoteAddress`: Node writes an IPv4-mapped peer of a
@@ -349,19 +350,26 @@ async fn accept_loop(
                     stream.finish(last_word.map(|status| adapter.last_word(main, status))).await;
                 });
             }
-            name = next_signal(&mut signals) => break name,
+            // `NestApplicationContext.close(signal)`: `onModuleDestroy`, then
+            // `beforeApplicationShutdown`. The server goes on meanwhile, new connections
+            // included.
+            name = next_signal(&mut signals), if hooks.is_none() => {
+                let Some(Shutdown { container, .. }) = shutdown.take() else {
+                    unreachable!("signals are only listened to with shutdown hooks");
+                };
+                hooks = Some(tokio::task::spawn_blocking(move || {
+                    container.shutdown_hooks(ShutdownPhase::Destroy, Some(name));
+                    container.shutdown_hooks(ShutdownPhase::BeforeShutdown, Some(name));
+                    (name, container)
+                }));
+            }
+            ran = finished(&mut hooks) => break ran.map_err(io::Error::other)?,
             status = crate::boot::ended() => return Ok(Some(status)),
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
         }
     };
-    let Some(Shutdown { container, .. }) = shutdown else {
-        unreachable!("signals are only listened to with shutdown hooks");
-    };
-    // `NestApplicationContext.close(signal)`: `onModuleDestroy`, then
-    // `beforeApplicationShutdown`, then `dispose()` (the HTTP server stops listening and
-    // waits for its connections), then `onApplicationShutdown`.
-    container.shutdown_hooks(ShutdownPhase::Destroy, Some(received));
-    container.shutdown_hooks(ShutdownPhase::BeforeShutdown, Some(received));
+    // Then `dispose()` (the HTTP server stops listening and waits for its connections) and
+    // `onApplicationShutdown`.
     drop(listeners);
     if FORCE_CLOSE.load(Ordering::Relaxed) {
         connections.abort_all();
@@ -377,6 +385,16 @@ async fn accept_loop(
 async fn next_signal(signals: &mut Option<signal::Listener>) -> &'static str {
     match signals {
         Some(listener) => listener.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// What the shutdown hooks' thread returns; never, before there is one.
+async fn finished<T>(
+    hooks: &mut Option<tokio::task::JoinHandle<T>>,
+) -> Result<T, tokio::task::JoinError> {
+    match hooks {
+        Some(hooks) => hooks.await,
         None => std::future::pending().await,
     }
 }
