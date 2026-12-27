@@ -1039,7 +1039,7 @@ impl Interceptor {
         let (this, keep, settle) = (Arc::clone(self), Arc::clone(&kept), Arc::clone(&promise));
         crate::io::spawn(
             async move {
-                let read = payload
+                payload
                     .read_while(|start| {
                         !decided(
                             &content_type,
@@ -1049,10 +1049,9 @@ impl Interceptor {
                             this.release,
                         )
                     })
-                    .await;
-                (read, payload)
+                    .await
             },
-            move |(read, payload)| {
+            move |read| {
                 settle.settle(match read {
                     Ok(body) => {
                         *keep.lock().unwrap_or_else(PoisonError::into_inner) = body;
@@ -1061,10 +1060,6 @@ impl Interceptor {
                     // Nobody gets this: the connection ends with Node's own 400.
                     Err(Broken) => Err(Thrown::error("Request aborted")),
                 });
-                // An answer that waits for nothing else goes out as part of reading the body,
-                // also to a client that has closed its side.
-                js::run_microtasks();
-                drop(payload);
             },
         );
         js::await_value(Value::Promise(promise)).await?;

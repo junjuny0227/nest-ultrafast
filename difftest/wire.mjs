@@ -230,6 +230,19 @@ async function hardships(command, args, cwd, hooks) {
       server.child.kill('SIGTERM');
       seen['SIGTERM after a reset upload'] = await Promise.race([ended, sleep(10_000).then(() => 'still running')]);
       seen['its last hook ran'] = server.out.includes('SHUTDOWN SIGTERM');
+      await stop(server);
+      server = await start(command, args, cwd);
+      seen['answers after a SIGTERM to a slow request and one behind it'] = await new Promise((resolve) => {
+        let text = '';
+        const count = () => text.split('HTTP/1.1 200 OK').length - 1;
+        const socket = net.connect(server.port, '127.0.0.1', () => socket.write('GET /slow HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n'));
+        const done = () => { socket.destroy(); resolve(count()); };
+        socket.on('data', (chunk) => { text += chunk; if (count() === 2) done(); });
+        socket.on('error', done);
+        socket.on('close', done);
+        setTimeout(done, 10_000);
+        setTimeout(() => server.child.kill('SIGTERM'), 200);
+      });
     }
   } finally {
     await stop(server);
