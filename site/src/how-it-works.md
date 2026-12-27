@@ -140,8 +140,8 @@ M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; th
 | Module | Reproduces |
 | --- | --- |
 | `server.rs` | a hyper HTTP/1.1 server on tokio, dual-stack like Node or on the host `app.listen()` names, header values read as Latin-1, the exit status of a failed start |
-| `wire.rs` | (M23, on `main`) the socket under hyper: it follows a request's head and body framing as Node's parser does, answers what Node refuses with Node's bytes, and ends a connection when Node ends it |
-| `payload.rs` | (M23, on `main`) the request body, read when a parser or multer asks for it and up to that parser's limit; what nobody reads is dropped as it arrives |
+| `wire.rs` | (M23, on `main`) the socket under hyper: it follows a request's head and body framing as Node's parser does, answers what Node refuses with Node's bytes, and ends the connection after a refused request, a client that left or an answer that closes it (idle ones stay open, a [known difference](./compatibility#behavior-that-is-not-reproduced)) |
+| `payload.rs` | (M23, on `main`) the request body, read when a parser or multer asks for it; no more than that parser's limit is kept, and what nobody reads is dropped as it arrives |
 | `fastify/` | (M23, on `main`) Fastify 5: find-my-way's matching, the content type parsers, fast-querystring, `reply.send()`, `listen()`, @fastify/static and @fastify/view with Handlebars |
 | `boot.rs` | (M15, since 0.9.0) the application `NestFactory.create()` returns, as a value, and the methods of `app` run where the bootstrap calls them; at `listen()`, the check that each call fixed at build ran once, in order; since M16 Nest's ExceptionsZone around `create()` and the synchronous methods, whose end of the process is a value the entry point exits with |
 | `cors.rs` | the `cors` middleware (2.8) of `app.enableCors()` and the `cors` option (since 0.3.0) |

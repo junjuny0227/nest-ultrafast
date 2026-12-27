@@ -463,12 +463,12 @@ const app = await NestFactory.create<NestFastifyApplication>(
 await app.listen(3000, '0.0.0.0');
 ```
 
-- Fastify 위의 Nest처럼 응답하며, Express와는 다릅니다. 경로는 대소문자를 구분하고 끝의 슬래시도 구분합니다. `@Query()`는 중첩되지 않고, 1 MiB를 넘는 본문은 `413`, JSON·폼·텍스트가 아닌 content type은 `415`이며, 응답에 `X-Powered-By`와 `ETag`가 없습니다.
+- Fastify 위의 Nest처럼 응답하며, Express와는 다릅니다. 경로는 대소문자를 구분하고 끝의 슬래시도 구분합니다. 본문은 1 MiB까지 받고 넘으면 `413`(Express에서는 100 KiB까지), JSON·폼·텍스트가 아닌 content type은 `415`이며, 응답에 `X-Powered-By`와 `ETag`가 없습니다.
 - `app.listen(port)`는 Fastify처럼 `localhost`에서만 listen합니다. 컨테이너에서는 호스트 `'0.0.0.0'`을 쓰세요.
 - 하한은 Nest 12.6.2입니다. 그보다 오래된 릴리스는 형식이 잘못된 URL, 맞는 라우트가 없는 요청, 폼, `205`에 다르게 응답하므로, 설치된 릴리스를 밝히는 [`NU0010`](./diagnostics#nu0010)으로 거부합니다.
 - **정적 파일**: `app.useStaticAssets({ root, prefix })`와 `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, 밀리초 단위의 `maxAge`, `immutable`, `acceptRanges`, `decorateReply`. 애플리케이션의 더 구체적인 라우트가 먼저이고, 디렉터리는 리디렉션 없이 index로 응답합니다.
 - **뷰**: `app.setViewEngine({ engine: { handlebars }, templates })`와 `@Render('name')`. 템플릿은 [`hbs`](#hbs)가 지원하는 것과 같고, 기본 레이아웃은 없습니다. 뷰는 요청마다 읽으며, `NODE_ENV=production`에서는 컴파일한 템플릿을 유지합니다.
-- 위의 패키지 중 `@nestjs/jwt`, `@nestjs/event-emitter`, `@nestjs/schedule`, `cron`, `@nestjs/typeorm`, `@prisma/client`, zod, valibot, `@nestjs/swagger`의 데코레이터를 Fastify 위의 Nest와 비교합니다.
+- 위의 패키지 중 `@nestjs/config`, `@nestjs/jwt`, `@nestjs/event-emitter`, `@nestjs/schedule`, `cron`, `@nestjs/typeorm`, `@prisma/client`, zod, valibot, `@nestjs/swagger`의 데코레이터를 Fastify 위의 Nest와 비교합니다.
 
 **아직 안 되는 것**(각각 이유와 함께 위치가 표시된 진단): `@Res()`, `@Sse()`, 미들웨어, `app.enableCors()`, `app.register()`, `app.enableShutdownHooks()`, `app.getHttpAdapter()`, 어댑터의 옵션, 업로드, `SwaggerModule`, 그리고 Express가 응답하는 방식으로 재현한 패키지인 `@nestjs/serve-static`, `@nestjs/throttler`, `@nestjs/passport`, `@nestjs/cache-manager`, `@nestjs/observe`, helmet, cookie-parser, multer, hbs. 메시지까지 포함한 전체 목록: [Applications on Fastify](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#applications-on-fastify).
 

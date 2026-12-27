@@ -140,8 +140,8 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 | 모듈 | 재현하는 것 |
 | --- | --- |
 | `server.rs` | tokio 위의 hyper HTTP/1.1 서버. Node처럼 듀얼 스택이거나 `app.listen()`이 지정한 호스트, 헤더 값은 Latin-1로 읽음, 실패한 시작의 종료 상태 |
-| `wire.rs` | (M23, `main`에 있음) hyper 아래의 소켓: 요청 헤드와 본문 프레이밍을 Node의 파서처럼 따라가고, Node가 거부하는 것에는 Node의 바이트로 응답하며, Node가 끝낼 때 연결을 끝냄 |
-| `payload.rs` | (M23, `main`에 있음) 요청 본문: 파서나 multer가 요구할 때 그 파서의 제한까지만 읽고, 아무도 읽지 않는 것은 도착하는 대로 버림 |
+| `wire.rs` | (M23, `main`에 있음) hyper 아래의 소켓: 요청 헤드와 본문 프레이밍을 Node의 파서처럼 따라가고, Node가 거부하는 것에는 Node의 바이트로 응답하며, 거부된 요청, 떠난 클라이언트, 연결을 닫는 응답 뒤에 연결을 끝냄(쉬는 연결은 열어 두며, [알려진 차이](./compatibility#behavior-that-is-not-reproduced)) |
+| `payload.rs` | (M23, `main`에 있음) 요청 본문: 파서나 multer가 요구할 때 읽고 그 파서의 제한까지만 보관하며, 아무도 읽지 않는 것은 도착하는 대로 버림 |
 | `fastify/` | (M23, `main`에 있음) Fastify 5: find-my-way의 매칭, content type 파서, fast-querystring, `reply.send()`, `listen()`, @fastify/static, Handlebars를 쓰는 @fastify/view |
 | `boot.rs` | (M15, 0.9.0부터) `NestFactory.create()`가 돌려주는 애플리케이션을 값으로, `app`의 메서드는 부트스트랩이 부르는 그 자리에서 실행. `listen()`에서 빌드할 때 고정한 호출이 순서대로 한 번씩 실행됐는지 확인. M16부터 `create()`와 동기 메서드를 감싸는 Nest의 ExceptionsZone. 프로세스를 끝내는 것은 진입점이 그 값으로 종료하는 값 |
 | `cors.rs` | `app.enableCors()`와 `cors` 옵션의 `cors` 미들웨어(2.8)(0.3.0부터) |

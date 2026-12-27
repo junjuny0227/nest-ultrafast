@@ -463,12 +463,12 @@ const app = await NestFactory.create<NestFastifyApplication>(
 await app.listen(3000, '0.0.0.0');
 ```
 
-- It answers as Nest on Fastify does, which is not as on Express: paths are case-sensitive and a trailing slash counts, `@Query()` is flat, a body over 1 MiB is a `413`, another content type than JSON, form or text a `415`, and replies have no `X-Powered-By` and no `ETag`.
+- It answers as Nest on Fastify does, which is not as on Express: paths are case-sensitive and a trailing slash counts, a body may have 1 MiB before it is a `413` (100 KiB on Express), another content type than JSON, form or text a `415`, and replies have no `X-Powered-By` and no `ETag`.
 - `app.listen(port)` listens on `localhost` only, as Fastify does. In a container write the host, `'0.0.0.0'`.
 - Nest 12.6.2 is the floor: older releases answer malformed URLs, unmatched routes, forms and a `205` in other ways, and are refused with [`NU0010`](./diagnostics#nu0010) naming the installed one.
 - **Static files**: `app.useStaticAssets({ root, prefix })` with `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge` in milliseconds, `immutable`, `acceptRanges` and `decorateReply`. A more specific route of the application wins, and a directory answers with its index without a redirect.
 - **Views**: `app.setViewEngine({ engine: { handlebars }, templates })` with `@Render('name')`, for the templates [`hbs`](#hbs) supports. There is no default layout. A view is read on every request; under `NODE_ENV=production` its compiled template is kept.
-- Of the packages above, `@nestjs/jwt`, `@nestjs/event-emitter`, `@nestjs/schedule`, `cron`, `@nestjs/typeorm`, `@prisma/client`, zod, valibot and the decorators of `@nestjs/swagger` are compared with Nest on Fastify.
+- Of the packages above, `@nestjs/config`, `@nestjs/jwt`, `@nestjs/event-emitter`, `@nestjs/schedule`, `cron`, `@nestjs/typeorm`, `@prisma/client`, zod, valibot and the decorators of `@nestjs/swagger` are compared with Nest on Fastify.
 
 **Not yet** (each a located diagnostic with its reason): `@Res()`, `@Sse()`, middleware, `app.enableCors()`, `app.register()`, `app.enableShutdownHooks()`, `app.getHttpAdapter()`, options of the adapter, uploads, `SwaggerModule`, and the packages reproduced as they answer on Express: `@nestjs/serve-static`, `@nestjs/throttler`, `@nestjs/passport`, `@nestjs/cache-manager`, `@nestjs/observe`, helmet, cookie-parser, multer and hbs. The whole list with its messages: [Applications on Fastify](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#applications-on-fastify).
 
