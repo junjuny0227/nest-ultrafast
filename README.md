@@ -34,13 +34,13 @@
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
-`--native` compiles the app with cargo instead, from a checkout. Version **0.17.0** is on npm
+`--native` compiles the app with cargo instead, from a checkout. Version **0.17.2** is on npm
 (0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. 0.17.0
-adds Nest's Standard Schema pipe and serializer with zod 4 and valibot 1 (samples `35-zod-validation`
-and `36-valibot-serializer`, [M21](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m21)) and server-side views with
-`app.setViewEngine('hbs')` and `@Render()` (sample `15-mvc`, [M22](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m22));
-17 of the 39 official samples pass `check` with it. It also fixes request bodies nested thousands of
-levels deep ending the process, as they do in 0.16.0, so upgrading is recommended. On `main`, not released: Nest on the Fastify adapter ([M23](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m23)). What each release added is in the [roadmap table](#roadmap).
+added Nest's Standard Schema pipe and serializer with zod 4 and valibot 1 ([M21](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m21)) and server-side
+views with `app.setViewEngine('hbs')` and `@Render()` ([M22](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m22)); it answers request bodies of any nesting depth. In 0.17.1, database
+calls started together on one connection run in Node's order; 0.17.2 wins back most of the requests per second that cost.
+Upgrading from an older release is recommended. 17 of the 39 official samples pass `check` with 0.17.2. On `main`, not
+released: Nest on the Fastify adapter ([M23](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m23)). What each release added is in the [roadmap table](#roadmap).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
 is an `NUxxxx` diagnostic with its `file:line:column` ([diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html));
