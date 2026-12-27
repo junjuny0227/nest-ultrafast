@@ -3121,6 +3121,47 @@ A package with services, enhancers or decorators fills the other fields and trai
 methods ([What a package can contribute](#what-a-package-can-contribute)); cache-manager
 and event-emitter are the examples.
 
+### Socket.IO in the runtime (M24)
+
+`runtime/src/socketio/` is a hand port of engine.io 6.6.13, engine.io-parser 5.2.3,
+socket.io 4.8.4, socket.io-parser 4.2.7 and 4.2.8, socket.io-adapter's in-memory adapter
+and the way `IoAdapter` uses them. Its module documentation has the parts and the edge
+towards application code; this is what stands behind them.
+
+- **Where it sits.** `ws::Setup` takes `Endpoint::SocketIo`. The server asks it about a
+  request before the adapter (Express) sees it, as socket.io's `request` listener does, and
+  hands it upgrades. An application without one pays a check of an `Option` per request.
+  WebSocket frames, limits and closing are `ws/`'s; it gained one thing, the callback of
+  `send()` (`Client::transmit`), since engine.io writes the next packets only when the last
+  are written.
+- **Turns and ticks.** socket.io leans on `process.nextTick()`: a decoded packet reaches its
+  socket in one, its event the listeners in another, and a transport is writable again in a
+  third. The microtask loop (`js/promise.rs`) has Node's queue for it: ticks run when the
+  code that runs is done, in front of the microtasks it queued. So a packet of several
+  events calls every handler before the first handler's promise goes on, and of two
+  `volatile` packets in one turn the second is dropped.
+- **Requests in the same packet as an upgrade.** Without `cors`, engine.io opens the session
+  behind an `await`, and what came in one TCP packet with the request is read before that and
+  lost; with `cors` its middleware is asynchronous first, and nothing is lost. Both are
+  reproduced.
+- **Timers.** A client has a ping timer and at times two more, which hardly ever fire. They
+  are in one ordered map with one task that sleeps until the first (`socketio/timers.rs`);
+  `js/timers.rs`, which looks at all its timers, is for the application's few. 5,000 idle
+  WebSocket clients cost 25 KB each and 1.2 % of a core at the default heartbeat (Node:
+  19 KB, 1.3 %).
+- **The feature `socketio`** (default) has the module and the browser's client, 0.3 MB of raw
+  deflate streams that also serve as gzip bodies; it makes a stripped binary 0.68 MB larger
+  (arm64 macOS). Without it nothing of this is compiled. The
+  engine always has it; a `--native` build gets it through `runtime_features`, once gateways
+  on `IoAdapter` are translated.
+- **Known differences.** Compressed bodies hold the same bytes, compressed by other code
+  (`miniz_oxide`; brotli, which only a client that prefers it to gzip gets, is stored
+  uncompressed). `handshake.time` has a text only in UTC, like `Date`'s `toString()`. The
+  runtime treats a target with a `#` or in absolute form as [everywhere](diagnostics.md).
+- **Proof.** `tests/socketio.rs` runs raw clients, generated packets and requests and the
+  real `socket.io-client` against the port and against the installed `IoAdapter`.
+  `NEST_ULTRAFAST_IO_DIR` names other `node_modules` (socket.io-parser 4.2.7).
+
 ## Engine mode
 
 `nest-ultrafast build --app <dir>`, the default build since M7, makes `<dir>/dist/app`
