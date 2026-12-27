@@ -41,6 +41,8 @@ pub struct Request {
     /// Whether an error reply carries the route's `@Header()` headers: Nest sets them
     /// after the guards ran, so an exception from a guard goes out without them.
     route_headers: AtomicBool,
+    /// Whether `set_headers` has the route's headers, set over those of a guard.
+    merged: AtomicBool,
     /// Headers set on the response while the pipeline runs (`res.setHeader()` through
     /// the HTTP adapter, or a handler's `@Res()`), in order, each with its lines. They
     /// stay on whatever reply goes out.
@@ -140,6 +142,7 @@ impl Request {
             js_object: OnceLock::new(),
             this: OnceLock::new(),
             route_headers: AtomicBool::new(true),
+            merged: AtomicBool::new(false),
             set_headers: Mutex::new(Vec::new()),
             route: OnceLock::new(),
             response: Mutex::new(response::State::default()),
@@ -292,7 +295,7 @@ impl Request {
                 .collect(),
         };
         drop(state);
-        if self.has_route_headers() {
+        if self.has_route_headers() && !self.merged.load(Ordering::Relaxed) {
             for (name, value) in route {
                 out.set(&name, vec![value]);
             }
@@ -376,7 +379,7 @@ impl Request {
     /// The headers a reply carries: the route's `@Header()` headers (when Nest set
     /// them), then the ones set while the pipeline ran, each replacing its namesake.
     pub(crate) fn reply_headers(&self, route: &[(String, String)]) -> Vec<(String, String)> {
-        let mut headers = if self.has_route_headers() {
+        let mut headers = if self.has_route_headers() && !self.merged.load(Ordering::Relaxed) {
             route.to_vec()
         } else {
             Vec::new()
@@ -398,8 +401,27 @@ impl Request {
         self.route_headers.store(false, Ordering::Relaxed);
     }
 
-    /// The guards passed: `setStatus` and `setHeaders`.
+    /// The guards passed: `setStatus` and `setHeaders`, which replaces a header a guard
+    /// set (`@nestjs/throttler`'s) where it is, and adds the others after them.
     pub fn release_route_headers(&self) {
+        let mut headers = self
+            .set_headers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !headers.is_empty()
+            && let Some((status, route)) = self.route.get()
+            && !self.merged.swap(true, Ordering::Relaxed)
+        {
+            let mut out = response::Out {
+                status: *status,
+                headers: std::mem::take(&mut *headers),
+            };
+            for (name, value) in route {
+                out.set(name, vec![value.clone()]);
+            }
+            *headers = out.headers;
+        }
+        drop(headers);
         self.route_headers.store(true, Ordering::Relaxed);
     }
 

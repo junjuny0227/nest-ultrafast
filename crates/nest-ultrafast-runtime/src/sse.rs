@@ -45,7 +45,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     exception::{CaughtRead, Thrown},
-    express::{Headers, Outgoing, RequestHead},
+    express::{Outgoing, RequestHead},
     js::{
         JsString, Value, json,
         promise::{Promise, Settled},
@@ -83,6 +83,10 @@ pub(crate) struct Sse {
     input: Arc<Request>,
     status: u16,
     route_headers: Vec<(String, String)>,
+    /// The request whose response the application's middleware changed: the head is
+    /// written from a timer or a microtask, where the scope of the request's own dispatch
+    /// ([`crate::settings::base_scope`]) is over.
+    base: Option<Arc<Request>>,
     state: Mutex<State>,
 }
 
@@ -119,6 +123,7 @@ pub(crate) fn start(
     input: Arc<Request>,
     status: u16,
     route_headers: Vec<(String, String)>,
+    base: Option<Arc<Request>>,
     settled: Settled,
     reply: oneshot::Sender<Streamed>,
 ) {
@@ -127,6 +132,7 @@ pub(crate) fn start(
         input,
         status,
         route_headers,
+        base,
         state: Mutex::new(State {
             reply: Some(reply),
             ..State::default()
@@ -351,6 +357,13 @@ impl Sse {
         }
     }
 
+    /// `res.getHeaders()`: what Express, the application's middleware, the guards and
+    /// `@Header()` set (`cors` alone: the server adds its headers).
+    fn headers(&self) -> crate::response::Out {
+        let _base = crate::settings::base_scope(self.base.clone());
+        self.input.out()
+    }
+
     /// `SseStream.commitHeaders()`: the status and the headers, then `\n`.
     fn commit_headers(self: &Arc<Self>) {
         let reply = {
@@ -365,17 +378,10 @@ impl Sse {
         // `writeHead(status, { ...res.getHeaders(), ...sseHeaders })`: the headers set
         // before, under the lower-case names `getHeaders()` gives them (Node's
         // `setHeader()` renames a header it replaces, in its place), then Nest's.
-        let mut headers = Headers(crate::settings::init_headers());
-        for (name, value) in self.input.reply_headers(&self.route_headers) {
-            headers.set(&name, value);
+        let mut headers = self.headers();
+        for (name, _) in &mut headers.headers {
+            name.make_ascii_lowercase();
         }
-        let mut headers = Headers(
-            headers
-                .0
-                .into_iter()
-                .map(|(name, value)| (name.to_ascii_lowercase(), value))
-                .collect(),
-        );
         let copy = crate::releases::get().sse_message_copy;
         for (name, value) in SSE_HEADERS {
             // `Expire: 0` before core 12.1.3.
@@ -384,24 +390,20 @@ impl Sse {
             } else {
                 name
             };
-            headers.set(name, value.to_owned());
+            headers.set(name, vec![value.to_owned()]);
         }
         // Then Node's own, in its order: `Date`, and `Transfer-Encoding: chunked` for a
         // response with a body (Nest's `Connection` keeps Node's `Keep-Alive` out).
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| (d.as_secs() * 1000) as f64);
-        headers
-            .0
-            .push(("Date".to_owned(), crate::js::date::utc_string(now)));
+        headers.set("Date", vec![crate::js::date::utc_string(now)]);
         if self.request.method != "HEAD" {
-            headers
-                .0
-                .push(("Transfer-Encoding".to_owned(), "chunked".to_owned()));
+            headers.set("Transfer-Encoding", vec!["chunked".to_owned()]);
         }
         let outgoing = Outgoing {
             status: self.status,
-            headers: headers.0,
+            headers: headers.lines(),
             body: Vec::new(),
         };
         // A HEAD response has no body: Node sends the head, and ends it when Nest does.
@@ -479,14 +481,10 @@ impl Sse {
             // the status and the headers set so far with `Content-Length: 0`.
             if let Some(reply) = reply {
                 self.lock().committed = true;
-                let mut headers = Headers(crate::settings::init_headers());
-                for (name, value) in self.input.reply_headers(&self.route_headers) {
-                    headers.set(&name, value);
-                }
                 let _ = reply.send(Streamed {
                     outgoing: Outgoing {
                         status: self.status,
-                        headers: headers.0,
+                        headers: self.headers().lines(),
                         body: Vec::new(),
                     },
                     body: None,
@@ -612,6 +610,7 @@ impl Sse {
         };
         self.teardown();
         if let Some(reply) = reply {
+            let _base = crate::settings::base_scope(self.base.clone());
             let headers = self.input.reply_headers(&self.route_headers);
             let outgoing = crate::dispatch::reply_thrown(&self.request, &headers, &thrown);
             let _ = reply.send(Streamed {

@@ -524,8 +524,8 @@ impl<'a> Exchange<'a> {
                 }
                 let begin = move |settled: Settled| {
                     let _scope = log::scope(scope);
-                    let _base = crate::settings::base_scope(base);
-                    crate::sse::start(head, input, status, route_headers, settled, send);
+                    let _base = crate::settings::base_scope(base.clone());
+                    crate::sse::start(head, input, status, route_headers, base, settled, send);
                 };
                 match outcome {
                     Ok(Value::Promise(promise)) => match promise.result() {

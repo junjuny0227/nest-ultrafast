@@ -1,0 +1,548 @@
+[
+  {
+    "name": "/none: of",
+    "method": "GET",
+    "path": "/none/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: later",
+    "method": "GET",
+    "path": "/none/later",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/none: empty",
+    "method": "GET",
+    "path": "/none/empty",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: async",
+    "method": "GET",
+    "path": "/none/async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: header",
+    "method": "GET",
+    "path": "/none/header",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-first",
+    "method": "GET",
+    "path": "/none/error-first",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-throw",
+    "method": "GET",
+    "path": "/none/error-throw",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-async",
+    "method": "GET",
+    "path": "/none/error-async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-after",
+    "method": "GET",
+    "path": "/none/error-after",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/none: guarded",
+    "method": "GET",
+    "path": "/none/guarded",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: pipe/7",
+    "method": "GET",
+    "path": "/none/pipe/7",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: pipe/x",
+    "method": "GET",
+    "path": "/none/pipe/x",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: plain",
+    "method": "GET",
+    "path": "/none/plain",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: a guard refuses",
+    "method": "GET",
+    "path": "/none/guarded",
+    "headers": {
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: HEAD",
+    "method": "HEAD",
+    "path": "/none/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/none/later",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: of",
+    "method": "GET",
+    "path": "/helmet/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: later",
+    "method": "GET",
+    "path": "/helmet/later",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/helmet: header",
+    "method": "GET",
+    "path": "/helmet/header",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: error-first",
+    "method": "GET",
+    "path": "/helmet/error-first",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: error-async",
+    "method": "GET",
+    "path": "/helmet/error-async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: a guard refuses",
+    "method": "GET",
+    "path": "/helmet/guarded",
+    "headers": {
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: HEAD",
+    "method": "HEAD",
+    "path": "/helmet/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/helmet/later",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: of",
+    "method": "GET",
+    "path": "/cookies/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: later",
+    "method": "GET",
+    "path": "/cookies/later",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/cookies: header",
+    "method": "GET",
+    "path": "/cookies/header",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: error-first",
+    "method": "GET",
+    "path": "/cookies/error-first",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: error-async",
+    "method": "GET",
+    "path": "/cookies/error-async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: a guard refuses",
+    "method": "GET",
+    "path": "/cookies/guarded",
+    "headers": {
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: HEAD",
+    "method": "HEAD",
+    "path": "/cookies/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/cookies/later",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: of",
+    "method": "GET",
+    "path": "/json/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: later",
+    "method": "GET",
+    "path": "/json/later",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/json: header",
+    "method": "GET",
+    "path": "/json/header",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: error-first",
+    "method": "GET",
+    "path": "/json/error-first",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: error-async",
+    "method": "GET",
+    "path": "/json/error-async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: a guard refuses",
+    "method": "GET",
+    "path": "/json/guarded",
+    "headers": {
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: HEAD",
+    "method": "HEAD",
+    "path": "/json/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/json/later",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: of",
+    "method": "GET",
+    "path": "/fn/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: later",
+    "method": "GET",
+    "path": "/fn/later",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/fn: header",
+    "method": "GET",
+    "path": "/fn/header",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: error-first",
+    "method": "GET",
+    "path": "/fn/error-first",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: error-async",
+    "method": "GET",
+    "path": "/fn/error-async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: a guard refuses",
+    "method": "GET",
+    "path": "/fn/guarded",
+    "headers": {
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: HEAD",
+    "method": "HEAD",
+    "path": "/fn/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/fn/later",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: of",
+    "method": "GET",
+    "path": "/all/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: later",
+    "method": "GET",
+    "path": "/all/later",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/all: empty",
+    "method": "GET",
+    "path": "/all/empty",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: async",
+    "method": "GET",
+    "path": "/all/async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: header",
+    "method": "GET",
+    "path": "/all/header",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-first",
+    "method": "GET",
+    "path": "/all/error-first",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-throw",
+    "method": "GET",
+    "path": "/all/error-throw",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-async",
+    "method": "GET",
+    "path": "/all/error-async",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-after",
+    "method": "GET",
+    "path": "/all/error-after",
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/all: guarded",
+    "method": "GET",
+    "path": "/all/guarded",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: pipe/7",
+    "method": "GET",
+    "path": "/all/pipe/7",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: pipe/x",
+    "method": "GET",
+    "path": "/all/pipe/x",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: a guard refuses",
+    "method": "GET",
+    "path": "/all/guarded",
+    "headers": {
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: HEAD",
+    "method": "HEAD",
+    "path": "/all/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/all/later",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "a guard's headers before the route's",
+    "method": "GET",
+    "path": "/helmet/throttled",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "a guard refuses with its headers",
+    "method": "GET",
+    "path": "/all/throttled-out",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "a guard's headers on an ordinary route",
+    "method": "GET",
+    "path": "/none/throttled-plain",
+    "sse": {
+      "ms": 300
+    }
+  }
+]

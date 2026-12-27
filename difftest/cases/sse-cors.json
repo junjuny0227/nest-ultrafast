@@ -1,0 +1,811 @@
+[
+  {
+    "name": "/none: of",
+    "method": "GET",
+    "path": "/none/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: later",
+    "method": "GET",
+    "path": "/none/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/none: empty",
+    "method": "GET",
+    "path": "/none/empty",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: async",
+    "method": "GET",
+    "path": "/none/async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: header",
+    "method": "GET",
+    "path": "/none/header",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-first",
+    "method": "GET",
+    "path": "/none/error-first",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-throw",
+    "method": "GET",
+    "path": "/none/error-throw",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-async",
+    "method": "GET",
+    "path": "/none/error-async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: error-after",
+    "method": "GET",
+    "path": "/none/error-after",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/none: guarded",
+    "method": "GET",
+    "path": "/none/guarded",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: pipe/7",
+    "method": "GET",
+    "path": "/none/pipe/7",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: pipe/x",
+    "method": "GET",
+    "path": "/none/pipe/x",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: plain",
+    "method": "GET",
+    "path": "/none/plain",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: a guard refuses",
+    "method": "GET",
+    "path": "/none/guarded",
+    "headers": {
+      "Origin": "https://b.example",
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: HEAD",
+    "method": "HEAD",
+    "path": "/none/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/none/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: a preflight",
+    "method": "OPTIONS",
+    "path": "/none/of",
+    "headers": {
+      "Origin": "https://b.example",
+      "Access-Control-Request-Method": "GET"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: of",
+    "method": "GET",
+    "path": "/helmet/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: later",
+    "method": "GET",
+    "path": "/helmet/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/helmet: header",
+    "method": "GET",
+    "path": "/helmet/header",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: error-first",
+    "method": "GET",
+    "path": "/helmet/error-first",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: error-async",
+    "method": "GET",
+    "path": "/helmet/error-async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: a guard refuses",
+    "method": "GET",
+    "path": "/helmet/guarded",
+    "headers": {
+      "Origin": "https://b.example",
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: HEAD",
+    "method": "HEAD",
+    "path": "/helmet/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/helmet/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/helmet: a preflight",
+    "method": "OPTIONS",
+    "path": "/helmet/of",
+    "headers": {
+      "Origin": "https://b.example",
+      "Access-Control-Request-Method": "GET"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: of",
+    "method": "GET",
+    "path": "/cookies/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: later",
+    "method": "GET",
+    "path": "/cookies/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/cookies: header",
+    "method": "GET",
+    "path": "/cookies/header",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: error-first",
+    "method": "GET",
+    "path": "/cookies/error-first",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: error-async",
+    "method": "GET",
+    "path": "/cookies/error-async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: a guard refuses",
+    "method": "GET",
+    "path": "/cookies/guarded",
+    "headers": {
+      "Origin": "https://b.example",
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: HEAD",
+    "method": "HEAD",
+    "path": "/cookies/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/cookies/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/cookies: a preflight",
+    "method": "OPTIONS",
+    "path": "/cookies/of",
+    "headers": {
+      "Origin": "https://b.example",
+      "Access-Control-Request-Method": "GET"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: of",
+    "method": "GET",
+    "path": "/json/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: later",
+    "method": "GET",
+    "path": "/json/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/json: header",
+    "method": "GET",
+    "path": "/json/header",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: error-first",
+    "method": "GET",
+    "path": "/json/error-first",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: error-async",
+    "method": "GET",
+    "path": "/json/error-async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: a guard refuses",
+    "method": "GET",
+    "path": "/json/guarded",
+    "headers": {
+      "Origin": "https://b.example",
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: HEAD",
+    "method": "HEAD",
+    "path": "/json/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/json/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/json: a preflight",
+    "method": "OPTIONS",
+    "path": "/json/of",
+    "headers": {
+      "Origin": "https://b.example",
+      "Access-Control-Request-Method": "GET"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: of",
+    "method": "GET",
+    "path": "/fn/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: later",
+    "method": "GET",
+    "path": "/fn/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/fn: header",
+    "method": "GET",
+    "path": "/fn/header",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: error-first",
+    "method": "GET",
+    "path": "/fn/error-first",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: error-async",
+    "method": "GET",
+    "path": "/fn/error-async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: a guard refuses",
+    "method": "GET",
+    "path": "/fn/guarded",
+    "headers": {
+      "Origin": "https://b.example",
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: HEAD",
+    "method": "HEAD",
+    "path": "/fn/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/fn/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/fn: a preflight",
+    "method": "OPTIONS",
+    "path": "/fn/of",
+    "headers": {
+      "Origin": "https://b.example",
+      "Access-Control-Request-Method": "GET"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: of",
+    "method": "GET",
+    "path": "/all/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: later",
+    "method": "GET",
+    "path": "/all/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/all: empty",
+    "method": "GET",
+    "path": "/all/empty",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: async",
+    "method": "GET",
+    "path": "/all/async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: header",
+    "method": "GET",
+    "path": "/all/header",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-first",
+    "method": "GET",
+    "path": "/all/error-first",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-throw",
+    "method": "GET",
+    "path": "/all/error-throw",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-async",
+    "method": "GET",
+    "path": "/all/error-async",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: error-after",
+    "method": "GET",
+    "path": "/all/error-after",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 450
+    }
+  },
+  {
+    "name": "/all: guarded",
+    "method": "GET",
+    "path": "/all/guarded",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: pipe/7",
+    "method": "GET",
+    "path": "/all/pipe/7",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: pipe/x",
+    "method": "GET",
+    "path": "/all/pipe/x",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: a guard refuses",
+    "method": "GET",
+    "path": "/all/guarded",
+    "headers": {
+      "Origin": "https://b.example",
+      "X-Refuse": "yes"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: HEAD",
+    "method": "HEAD",
+    "path": "/all/of",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: HEAD before the first event",
+    "method": "HEAD",
+    "path": "/all/later",
+    "headers": {
+      "Origin": "https://b.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: a preflight",
+    "method": "OPTIONS",
+    "path": "/all/of",
+    "headers": {
+      "Origin": "https://b.example",
+      "Access-Control-Request-Method": "GET"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: no Origin",
+    "method": "GET",
+    "path": "/none/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: no Origin",
+    "method": "GET",
+    "path": "/all/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/none: an origin not listed",
+    "method": "GET",
+    "path": "/none/of",
+    "headers": {
+      "Origin": "https://other.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "/all: an origin not listed",
+    "method": "GET",
+    "path": "/all/of",
+    "headers": {
+      "Origin": "https://other.example"
+    },
+    "sse": {
+      "ms": 300
+    }
+  }
+]
