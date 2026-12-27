@@ -223,9 +223,34 @@ The second half of the owner's call of 2026-12-24: the sample `15-mvc`. Done and
 103. **Repaired before 0.17.0**: a schema over a `Date`, `Map`, `Set`, `URL` or `Buffer`, and JSON of an object that contains itself, no longer stop the server from answering; `z.coerce.*` is refused instead of read as the plain builder, and an enum keeps zod's order; views named with their extension work without `setViewEngine()`, and `toHTML` and `settings` in the data follow the installed handlebars (4.7.10) and hbs (4.4.0). At `f512cf2`: 5079/5079 cases in 84 apps in both modes, `cargo test --workspace` 639 tests, an engine of 14,215,968 bytes. Then a value that contains itself under `ValidationPipe` (made by a pipe, a guard or a parameter decorator; it stopped the server, in 0.16.0 too) answers Nest's 500, and a schema's function called on an object cast to the package's type is refused instead of read by that type. At `9beb14e`: 5101/5101 cases, 642 tests. Then values that nest deeply: a request no longer ends the process, whatever the depth of its body, and what recurses in V8 throws its `RangeError`, a 500. At `10da02e`: 5138/5138 cases, 645 tests, an engine of 14,267,408 bytes.
 104. **Repaired in 0.17.1**: methods or transactions started together with `Promise.all` that share a database connection send their statements, and continue, in Node's order. Until 0.17.0 they could overtake each other, so that rows got each other's ids. At `4f8280a`: 5141/5141 cases, 647 tests. Some database routes served fewer requests per second than in 0.17.0; 0.17.2 gives most of it back by writing to the socket without holding up other requests' JavaScript ([benchmarks](./benchmarks); at `3937c19`: 5141/5141 cases, 648 tests).
 
+## M23: Nest on the Fastify adapter {#m23}
+
+The two samples on Nest's other HTTP adapter, `10-fastify` and `17-mvc-fastify`, and the server below both adapters. On `main`, not released (npm has 0.17.2):
+
+105. **Applications on `new FastifyAdapter()`** (IR 36 / LIR 31), from Nest 12.6.2 on: find-my-way's routing with Fastify's `400`, `404` and `414`, the content type parsers with their errors and the 1 MiB limit, fast-querystring's `@Query()`, the headers of `reply.send()`, Fastify's request in guards, interceptors and `@Req()`, and `app.listen(port)` on `localhost` only ([packages](./packages#nestjs-platform-fastify)). Every Nest release from 12.0.0 to 12.7.6 was probed over raw sockets; below 12.6.2 the adapter is refused naming the installed release.
+106. **Static files and views on Fastify** (IR 37 / LIR 32): `app.useStaticAssets({ root, prefix })` as @fastify/static serves them, and `app.setViewEngine({ engine: { handlebars }, templates })` with `@Render()` as @fastify/view renders them, for M22's subset of Handlebars.
+107. **What is reproduced only as Express answers is refused on Fastify**: `@Res()`, `@Sse()`, middleware, CORS, plugins, Swagger setup, uploads, and packages such as `@nestjs/throttler` and `@nestjs/passport`, by whatever import form or re-export they reach the application, each located and with its reason ([packages](./packages#nestjs-platform-fastify)).
+108. **The HTTP server's connections and bodies, on both adapters**: request heads and body framing are checked as Node's parser checks them and refused with its bytes, a body is read when a parser or multer asks for it and only up to that parser's limit, and a connection ends when Node ends it. What stays different is listed under [Known differences](./compatibility#behavior-that-is-not-reproduced).
+109. **`main.ts` without a bootstrap function** (IR 38): `const app = await NestFactory.create(...)` at the top level of the entry file, and methods called in place on what `app.get(X)` returns (`app.listen(app.get(ConfigService).get('PORT'))`), on both adapters ([compatibility](./compatibility#bootstrap)).
+110. **Three repairs on Express**: an `@Sse()` stream carries the headers that `app.use()` middleware and CORS set, and its memory is freed when it ends; `@UploadedFile()` and `@UploadedFiles()` give the handler what is on the request, whoever put it there; at shutdown the application goes on answering while its hooks run, with `Connection: close` from `@nestjs/platform-express` 12.7.0 on, as the installed release does.
+111. **Compared with real Nest**: 16 new difftest apps, 6504/6504 cases in 100 apps in both modes, 116/116 startup scenarios and 15/15 logger runs at `795de70`; the new `difftest/wire.mjs` sends 1,229 rows over raw sockets to three more apps, and `shutdown.mjs` has a fifth scenario (since `01c6a6b`) for the answers during the hooks ([verification](./verification#current-result)). The ports are compared with the installed packages on 4,000 query strings, 18,000 URLs, 5,000 bodies and 20,000 `Range` headers. `cargo test --workspace` 682 tests at `795de70`.
+112. **19 of 39 samples pass `check`** and build in both modes at `795de70` (17 with 0.17.2); `corpus/results.json` records 19/39 build, 7 match, and the two new samples match as difftest apps whose only change is the port. The real-app corpus: 11,471 to 18,611 diagnostics, because the modules of bookorbit and report-daily are read now that their Fastify adapter is recognized; still 0 of 42 build ([the numbers](./verification#m23-fastify)).
+
+### What changes for an application on Express {#m23-express}
+
+Built again with `main`, an application on Express answers these as Nest does on Node:
+
+- A body that breaks off or is malformed gets Node's `400` and its connection closes; a handler whose body a parser reads does not run.
+- Middleware, guards and `404`s answer before the body has arrived, and multer reads an upload after the guards. So an upload to a route that never reads its body is answered before the upload ends, and a client on Node's `http` that waits for `drain` before it sends the rest can stop there, as it does with real Nest.
+- A missing `Host`, an `Expect` other than `100-continue`, repeated or conflicting length headers, bare line feeds, unknown methods and `CONNECT` get Node's answers, and so do raw UTF-8 and control bytes in the request target (`400`).
+- 101 to 1,000 header lines are accepted; more, or a head over 16 KiB, get `431`. A body that takes longer than 300 seconds gets `408`.
+- An HTTP/1.0 client gets an `HTTP/1.1` status line and `Connection: close`; the reason phrases of 203, 418, 509 and unknown statuses are Node's.
+- A guard's headers (`ThrottlerGuard`) come before those of `@Header()`, in Nest's order.
+- A property read from what `app.get(X)` returns, instead of a method call, is a located [`NU0006`](./diagnostics#nu0006).
+
 ## Next
 
-In the owner's order, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far), and the 39 official samples (17 pass `check`).
+In the owner's order, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far), and the 39 official samples (19 pass `check` on `main`, 17 with 0.17.2).
 
 - **The `engine-js` go/no-go spike is done: no-go** (2026-12-24). QuickJS behind a cargo feature ran zod and uuid byte-exact with Node for +1.2 MB, but allowlisted pure packages clear 56 of the 11,478 real-app diagnostics (0.49%) and move no sample and no app; it is worth revisiting once package calls are what is left in an app: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - Then candidates for the owner to order: **M17c, fire-and-forget promises** (`void p` and promises left unawaited, with Node's crash on an unhandled rejection: 143 and 75 visible sites in the M17b scope report, more surfacing behind M17b's timer sites); the samples `18-context` and `28-sse` are [M19](#m19) and [M20](#m20).
@@ -234,9 +259,11 @@ Also open: **what M17b left** (`setImmediate()`, `queueMicrotask()` and argument
 
 Also open from M22: partials and helpers in templates, `res.render()` in a handler with `@Res()`.
 
+Also open from M23, all refused on Fastify today: `@Res()` (what a handler does with Fastify's reply), `@Sse()`, middleware, CORS as @fastify/cors answers, Fastify plugins and the adapter's options, `enableShutdownHooks()`, Swagger setup, file uploads, and the packages reproduced as they answer on Express.
+
 Also open from M20: the rest of RxJS for `@Sse()` (Subjects, `new Observable()`, `merge` and higher-order operators, which the real apps' `@Sse` sites use), `@Sse()` options and interceptors on `@Sse()` routes, and a client that stops reading (Nest's `maxPendingDataLength`).
 
-Later: other HTTP adapters (Fastify), WebSockets and microservices, view engines other than hbs; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests; Windows, once the runtime handles its shutdown signals ([why not yet](./deployment#platforms)).
+Later: WebSockets and microservices, view engines other than Handlebars; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests; Windows, once the runtime handles its shutdown signals ([why not yet](./deployment#platforms)).
 
 ## The compatibility ledger
 

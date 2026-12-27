@@ -223,9 +223,34 @@ engine-js 스파이크가 진행하지 않음으로 끝난 뒤(2026-12-24), 다�
 103. **0.17.0 배포 전 수정**: `Date`, `Map`, `Set`, `URL`, `Buffer`를 검증하는 스키마와 자신을 포함하는 객체의 JSON이 더는 서버의 응답을 멈추지 않습니다. `z.coerce.*`는 기본 빌더로 읽지 않고 거부하며, enum은 zod의 순서를 따릅니다. 확장자를 붙인 뷰는 `setViewEngine()` 없이도 동작하고, 데이터의 `toHTML`과 `settings`는 설치된 handlebars(4.7.10)와 hbs(4.4.0)를 따릅니다. `f512cf2` 기준 두 모드에서 앱 84개 5079/5079 케이스, `cargo test --workspace` 테스트 639개, 엔진 14,215,968바이트. 그 뒤 `ValidationPipe`에 자신을 포함하는 값(파이프, 가드, 매개변수 데코레이터가 만든 값. 0.16.0에서도 서버를 멈추게 했습니다)이 오면 Nest의 500으로 응답하고, 패키지의 타입으로 캐스트한 객체에서 부른 스키마 함수는 그 타입으로 읽지 않고 거부합니다. `9beb14e` 기준 5101/5101 케이스, 테스트 642개. 그 뒤 깊게 중첩된 값: 본문이 아무리 깊어도 요청이 프로세스를 끝내지 않으며, V8에서 재귀하는 것은 V8의 `RangeError`를 던져 500이 됩니다. `10da02e` 기준 5138/5138 케이스, 테스트 645개, 엔진 14,267,408바이트.
 104. **0.17.1에서 수정**: `Promise.all`로 함께 시작해 데이터베이스 연결 하나를 나눠 쓰는 메서드나 트랜잭션이 Node와 같은 순서로 문장을 보내고 이어서 실행됩니다. 0.17.0까지는 서로 앞지를 수 있어 행의 id가 서로 바뀔 수 있었습니다. `4f8280a` 기준 5141/5141 케이스, 테스트 647개. 일부 데이터베이스 라우트는 0.17.0보다 초당 처리하는 요청이 적었습니다. 0.17.2는 다른 요청의 JavaScript를 기다리게 하지 않고 소켓에 쓰도록 바꿔 그 차이를 대부분 되찾습니다([벤치마크](./benchmarks), `3937c19` 기준 5141/5141 케이스, 테스트 648개).
 
+## M23: Fastify 어댑터 위의 Nest {#m23}
+
+Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-fastify`, 그리고 두 어댑터 아래의 서버입니다. `main`에 있고 아직 배포하지 않았습니다(npm에는 0.17.2):
+
+105. **`new FastifyAdapter()` 위의 애플리케이션**(IR 36 / LIR 31), Nest 12.6.2부터: Fastify의 `400`, `404`, `414`를 포함한 find-my-way의 라우팅, 오류와 1 MiB 제한까지 포함한 content type 파서, fast-querystring의 `@Query()`, `reply.send()`의 헤더, 가드와 인터셉터와 `@Req()`의 Fastify 요청, `localhost`에서만 listen하는 `app.listen(port)`([패키지](./packages#nestjs-platform-fastify)). 12.0.0부터 12.7.6까지 모든 Nest 릴리스를 원시 소켓으로 확인했고, 12.6.2 아래에서는 설치된 릴리스를 밝히며 어댑터를 거부합니다.
+106. **Fastify의 정적 파일과 뷰**(IR 37 / LIR 32): @fastify/static이 제공하는 그대로의 `app.useStaticAssets({ root, prefix })`, 그리고 @fastify/view가 렌더링하는 그대로의 `app.setViewEngine({ engine: { handlebars }, templates })`와 `@Render()`. Handlebars의 부분 집합은 M22와 같습니다.
+107. **Express가 응답하는 방식으로만 재현한 것은 Fastify에서 거부합니다**: `@Res()`, `@Sse()`, 미들웨어, CORS, 플러그인, Swagger 설정, 업로드, 그리고 `@nestjs/throttler`와 `@nestjs/passport` 같은 패키지. 어떤 import 형태나 다시 내보내기로 들어오든 위치와 이유를 밝힙니다([패키지](./packages#nestjs-platform-fastify)).
+108. **두 어댑터에서 HTTP 서버의 연결과 본문**: 요청 헤드와 본문 프레이밍을 Node의 파서처럼 검사하고 같은 바이트로 거부합니다. 본문은 파서나 multer가 요구할 때 그 파서의 제한까지만 읽고, 연결은 Node가 끝낼 때 끝납니다. 여전히 다른 것은 [알려진 차이](./compatibility#behavior-that-is-not-reproduced)에 있습니다.
+109. **부트스트랩 함수가 없는 `main.ts`**(IR 38): 진입 파일의 최상위에 쓴 `const app = await NestFactory.create(...)`, 그리고 `app.get(X)`가 돌려주는 것의 메서드를 그 자리에서 부르기(`app.listen(app.get(ConfigService).get('PORT'))`). 두 어댑터 모두에서 됩니다([호환성](./compatibility#bootstrap)).
+110. **Express에서 고친 세 가지**: `@Sse()` 스트림에 `app.use()` 미들웨어와 CORS가 설정한 헤더가 실리고, 스트림이 끝나면 그 메모리를 돌려줍니다. `@UploadedFile()`과 `@UploadedFiles()`는 누가 넣었든 요청에 있는 것을 핸들러에 줍니다. 종료할 때 애플리케이션은 훅이 실행되는 동안에도 계속 응답하며, `@nestjs/platform-express` 12.7.0부터는 설치된 릴리스처럼 `Connection: close`를 붙입니다.
+111. **실제 Nest와 비교**: 새 차등 테스트 앱 16개, `795de70`에서 두 모드로 앱 100개 6504/6504 케이스, 시작 시나리오 116/116, 로거 실행 15/15. 새 `difftest/wire.mjs`는 앱 세 개에 원시 소켓으로 1,229행을 보내고, `shutdown.mjs`에는 훅이 실행되는 동안의 응답을 보는 다섯 번째 시나리오가 있습니다(`01c6a6b`부터)([검증](./verification#current-result)). 이식한 부분은 쿼리 문자열 4,000개, URL 18,000개, 본문 5,000개, `Range` 헤더 20,000개로 설치된 패키지와 비교합니다. `cargo test --workspace`는 `795de70`에서 테스트 682개.
+112. **샘플 39개 중 19개가 `check`를 통과**하고 두 모드에서 빌드됩니다(`795de70` 기준, 0.17.2에서는 17개). `corpus/results.json`은 39개 중 19개 빌드, 7개 일치로 기록하며, 새 샘플 두 개는 포트만 바꾼 차등 테스트 앱으로 일치합니다. 실제 앱 코퍼스: 진단 11,471개에서 18,611개. Fastify 어댑터를 알아보게 되어 bookorbit과 report-daily의 모듈을 이제 읽기 때문입니다. 여전히 42개 중 0개 빌드([수치](./verification#m23-fastify)).
+
+### Express 애플리케이션에서 바뀌는 것 {#m23-express}
+
+`main`으로 다시 빌드한 Express 애플리케이션은 다음에 Node 위의 Nest처럼 응답합니다:
+
+- 중간에 끊기거나 형식이 잘못된 본문은 Node의 `400`을 받고 연결이 닫힙니다. 파서가 본문을 읽는 핸들러는 실행되지 않습니다.
+- 미들웨어, 가드, `404`는 본문이 다 오기 전에 응답하고, multer는 가드 다음에 업로드를 읽습니다. 그래서 본문을 읽지 않는 라우트로 보낸 업로드는 업로드가 끝나기 전에 응답을 받으며, 나머지를 보내기 전에 `drain`을 기다리는 Node `http` 클라이언트는 실제 Nest에서처럼 거기서 멈출 수 있습니다.
+- 없는 `Host`, `100-continue`가 아닌 `Expect`, 반복되거나 어긋나는 길이 헤더, 홀로 있는 줄 바꿈, 모르는 메서드, `CONNECT`에는 Node의 응답을 보냅니다. 요청 대상의 원시 UTF-8과 제어 바이트도 그렇습니다(`400`).
+- 헤더 줄은 101개에서 1,000개까지도 받아들입니다. 그보다 많거나 헤드가 16 KiB를 넘으면 `431`입니다. 300초보다 오래 걸리는 본문은 `408`을 받습니다.
+- HTTP/1.0 클라이언트는 `HTTP/1.1` 상태 줄과 `Connection: close`를 받습니다. 203, 418, 509와 알 수 없는 상태의 문구는 Node의 것입니다.
+- 가드의 헤더(`ThrottlerGuard`)는 Nest의 순서대로 `@Header()`의 헤더보다 먼저 옵니다.
+- `app.get(X)`가 돌려주는 것에서 메서드를 부르지 않고 속성을 읽으면 위치가 표시된 [`NU0006`](./diagnostics#nu0006)입니다.
+
 ## 다음 {#next}
 
-소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(17개가 `check` 통과)를 향합니다.
+소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(`main`에서 19개, 0.17.2에서 17개가 `check` 통과)를 향합니다.
 
 - **`engine-js` 진행 여부 스파이크 완료: 진행하지 않음**(2026-12-24). cargo 기능 뒤의 QuickJS가 zod와 uuid를 +1.2 MB로 Node와 바이트 단위까지 같게 실행했지만, 허용 목록의 순수 패키지가 없애는 실제 앱 진단은 11,478개 중 56개(0.49%)이고 샘플과 앱은 하나도 움직이지 않습니다. 앱에 남은 것이 패키지 호출이 될 때 다시 볼 만합니다: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - 그다음 소유자가 순서를 정할 후보: **M17c, 결과를 기다리지 않는 promise**(`void p`와 await하지 않고 둔 promise, 처리되지 않은 거부에서 Node가 무너지는 동작까지: M17b 범위 보고서에서 보이는 위치 143곳과 75곳, M17b의 타이머 위치 뒤에서 더 드러남). 샘플 `18-context`와 `28-sse`는 [M19](#m19)와 [M20](#m20)입니다.
@@ -234,9 +259,11 @@ engine-js 스파이크가 진행하지 않음으로 끝난 뒤(2026-12-24), 다�
 
 M22에서 남은 것: 템플릿의 파셜과 헬퍼, `@Res()` 핸들러의 `res.render()`.
 
+M23에서 남은 것으로, 지금은 모두 Fastify에서 거부합니다: `@Res()`(핸들러가 Fastify의 reply로 하는 일), `@Sse()`, 미들웨어, @fastify/cors처럼 응답하는 CORS, Fastify 플러그인과 어댑터의 옵션, `enableShutdownHooks()`, Swagger 설정, 파일 업로드, Express가 응답하는 방식으로 재현한 패키지.
+
 M20에서 남은 것: `@Sse()`를 위한 나머지 RxJS(실제 앱의 `@Sse` 위치가 쓰는 Subject, `new Observable()`, `merge`와 고차 연산자), `@Sse()` 옵션과 `@Sse()` 라우트의 인터셉터, 읽기를 멈춘 클라이언트(Nest의 `maxPendingDataLength`).
 
-그 뒤: 다른 HTTP 어댑터(Fastify), WebSocket과 마이크로서비스, hbs 외의 뷰 엔진, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**, 그리고 런타임이 종료 시그널을 처리하게 되면 Windows([아직 아닌 이유](./deployment#platforms)).
+그 뒤: WebSocket과 마이크로서비스, Handlebars 외의 뷰 엔진, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**, 그리고 런타임이 종료 시그널을 처리하게 되면 Windows([아직 아닌 이유](./deployment#platforms)).
 
 ## 호환성 원장 {#the-compatibility-ledger}
 
