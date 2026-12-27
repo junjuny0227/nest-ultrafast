@@ -226,6 +226,7 @@ error[NU0005]: `durable` in a custom provider is not supported yet
 - **Nest의 `Logger`**: 엔트리 파일이나 부트스트랩의 `new Logger()`, `new Logger(context)`, 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄과 정적 `Logger.*` 줄. `logger` 옵션(레벨 배열, `true`, `false`), `bufferLogs`, `app.useLogger(false | levels | new Logger(ctx))`, `app.flushLogs()`, `NEST_LOG_LEVEL`. 줄은 바이너리 고유의 형태로 stderr에 갑니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)).
 - **CORS**: `app.enableCors()`, `app.enableCors(options)`, `NestFactory.create()`의 `cors` 옵션. `cors` 미들웨어(2.8.6) 자체의 의미를 따릅니다. `origin`은 `'*'`, 문자열, `true`, 문자열 배열이고, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`이며, 각각 빌드 시점에 알 수 있어야 합니다.
 - **생성 옵션**: `abortOnError`와 `bufferLogs`는 어느 값이든 받습니다(0.10.0(M16)부터, `abortOnError`는 Nest의 ExceptionsZone처럼 동작합니다. `create()`나 애플리케이션의 동기 메서드에서 throw하면 버퍼의 줄을 출력하고 `.catch()` 핸들러 없이 상태 1로 시작을 끝내거나, `false`에서는 애플리케이션에 닿습니다. `false`에서 바이너리가 시작할 때 거부할 호출을 감싼 `try`는 `NU0006`입니다). 전역 접두사는 리터럴과 `const`로 빌드 시점에 계산할 수 있습니다.
+- **`main`에서는(M23) 부트스트랩 함수가 없는 `main.ts`도 됩니다**: 엔트리 파일의 최상위에 쓴 `const app = await NestFactory.create(...)`. 그 파일 자신의 문장만 `app`을 읽을 수 있습니다. `app.get(X)`가 돌려주는 것의 메서드를 그 자리에서 부를 수도 있습니다: `app.listen(app.get(ConfigService).get('PORT'))`. 컨테이너가 만든 인스턴스에서는 메서드만 부를 수 있고, 속성을 읽거나 구조 분해하거나 다른 곳에 넘기면 `NU0006`입니다(`` `name` of what `app.get(Svc)` returns is not supported yet: of an instance the container made, only methods can be called (`app.get(Svc).method()`) ``).
 
 **0.9.0(M15)부터 부트스트랩은 애플리케이션 코드입니다.** 위의 형태로 설명되지 않는 부트스트랩은 애플리케이션의 다른 코드처럼 번역되고([`NU0004`](#nu0004)의 부분 집합), `app`은 값입니다. 진입 파일의 문장은 async 함수 하나가 되고, `bootstrap()`과 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`와 애플리케이션의 메서드는 코드가 부르는 그 자리에서 실행됩니다. 그래서 `app`을 받는 헬퍼, 그것을 돌려주는 `createApp()`, `try` 안에서 대입하는 `let app`, `if`, 반복문, `bootstrap().then(() => ...)`, 어떤 값이든 받는 `app.listen(port, host, callback)`, 시작할 때 계산한 CORS 옵션이 동작합니다. `useGlobal*()`, `setGlobalPrefix()`, `enableShutdownHooks()`는 빌드할 때 고정되며, 그런 호출은 소스 순서대로 정확히 한 번 실행되어야 하고 아니면 그 호출을 짚어 시작이 실패합니다. Express의 설정, 바디 파서, `rawBody`, `useStaticAssets()`, 애플리케이션 자체의 로거, helmet과 cookie-parser를 포함한 `app.use()` 미들웨어도 지원합니다. [전체 목록](./compatibility#bootstrap)을 참고하세요. 부트스트랩 코드의 진단은 문장마다 보고됩니다.
 
@@ -269,7 +270,24 @@ error[NU0006]: `process.argv` is not supported: the binary is started with its o
 ```
 
 
-`rawBody: true`는 M15부터 받아들입니다. 그 밖에도 이유와 함께 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, 다른 HTTP 어댑터(`new FastifyAdapter()`), 두 번째 `NestFactory.create()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지의 로거(`useLogger(app.get(PinoLogger))`), `logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거(Nest의 `InstanceLoader` 순서), `ConsoleLogger` 하위 클래스, `useGlobalFilters()`, 다른 Express 설정, 다른 패키지의 미들웨어(compression, express-rate-limit, morgan, pino), 미들웨어가 마지막에 하지 않는 `next()`, 호출이 돌려주는 미들웨어, `httpsOptions`(바이너리는 HTTP만 제공), 그리고 M16부터는 빌드가 계산할 수 없는 Swagger 설정 형태(시작할 때 계산한 인자, 읽거나 바꾸는 문서, 함수 옵션. [Swagger 설정](./packages#swagger-setup) 자체는 M16부터 지원하며, 0.10.0으로 배포).
+`rawBody: true`는 M15부터 받아들입니다. 그 밖에도 이유와 함께 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, Express의 것이 아닌 HTTP 어댑터(`main`에서는(M23) Fastify의 어댑터도 지원, 아래), 두 번째 `NestFactory.create()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지의 로거(`useLogger(app.get(PinoLogger))`), `logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거(Nest의 `InstanceLoader` 순서), `ConsoleLogger` 하위 클래스, `useGlobalFilters()`, 다른 Express 설정, 다른 패키지의 미들웨어(compression, express-rate-limit, morgan, pino), 미들웨어가 마지막에 하지 않는 `next()`, 호출이 돌려주는 미들웨어, `httpsOptions`(바이너리는 HTTP만 제공), 그리고 M16부터는 빌드가 계산할 수 없는 Swagger 설정 형태(시작할 때 계산한 인자, 읽거나 바꾸는 문서, 함수 옵션. [Swagger 설정](./packages#swagger-setup) 자체는 M16부터 지원하며, 0.10.0으로 배포).
+
+**Fastify 위의 애플리케이션**(M23, `main`에 있고 아직 배포하지 않음. 0.17.2는 어댑터 자체를 거부합니다). [`@nestjs/platform-fastify`](./packages#nestjs-platform-fastify)의 `NestFactory.create(AppModule, new FastifyAdapter())`는 Nest 12.6.2부터 지원하며, Express가 응답하는 방식으로만 재현한 것은 거기서 거부합니다. 요청 제한을 건 `@Res()` 라우트와 `@Sse()` 라우트가 있고 `main.ts`가 `app.enableCors()`와 `app.enableShutdownHooks()`를 부르는 프로브 앱입니다(`f15279f` 기준, 도움말 줄은 생략).
+
+```txt
+error[NU0010]: `@nestjs/throttler` is not supported in an application on Fastify: its guard is reproduced on Express's request and response
+  --> src/app.module.ts:2:49
+error[NU0006]: `app.enableCors()` is not supported on Fastify: CORS is reproduced as the `cors` package of Express answers, not as @fastify/cors does
+  --> src/main.ts:6:1
+error[NU0006]: `app.enableShutdownHooks()` is not supported on Fastify: how Fastify closes its connections is not reproduced
+  --> src/main.ts:7:1
+error[NU0003]: `@Res()` is not supported on Fastify yet: what a handler does with Fastify's reply is not reproduced
+  --> src/app.module.ts:10:7
+error[NU0001]: `@Sse()` is not supported on Fastify yet
+  --> src/app.module.ts:14:3
+```
+
+Fastify에서 이유와 함께 거부하는 것은 더 있습니다. 어댑터의 옵션(``the option `logger` of `new FastifyAdapter()` is not supported yet: Fastify's defaults are reproduced``)과 시작할 때 고르는 어댑터, `app.use()`, `app.register()`, `app.inject()`, `app.useBodyParser()`, `app.getHttpAdapter()`, `NestFactory.create()`의 `cors`, `rawBody: true`, `bodyParser: false`, `forceCloseConnections: true`, `instrument` 옵션, 그 자리에 쓰지 않은 `app.listen()`의 호스트, `SwaggerModule`과 파일 업로드, 그리고 어떻게 import하거나 다시 내보내든 Express에서 재현한 다른 패키지입니다. 메시지까지 포함한 전체 목록: [Applications on Fastify](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#applications-on-fastify).
 
 **`ConfigModule.forRoot()` 밖의 env 파일**(0.15.0부터). 바이너리의 `process.env`는 env 파일을 [`@nestjs/config`](./packages#nestjs-config)의 `ConfigModule.forRoot()`에서만 받으며, 이것은 애플리케이션의 어떤 코드보다 먼저 파일을 읽습니다. Node가 실행하는 파일에서 그 밖의 방법으로 읽는 것은 어느 파일이든, 어디에 있든(최상위, 부트스트랩, 생성자, 필드 초기화, 메서드) import나 호출 위치의 `NU0006`입니다: `import 'dotenv/config'`와 그 `require()`나 `import()`, 어떤 import 형태나 별칭, 다시 내보내기로든 부르는 dotenv의 `config()`, `configDotenv()`, `populate()`, `require('dotenv')`(타입이 없어 그 값으로 무엇을 하는지 따라갈 수 없음), 그리고 dotenv-expand, dotenv-flow, @dotenvx/dotenvx의 같은 읽기. 전에는 부트스트랩 안의 `dotenv.config()`만 거부했고, 나머지는 알리지 않고 실행하지 않았습니다. Node의 `process.env`가 바뀌지 않으므로 그대로 두는 것: `import 'dotenv'`, 타입 import, 문자열의 `parse()`, 그리고 `node dist/main.js`가 로드하지 않는 파일(TypeORM CLI 데이터 소스, 시드, 테스트). 프로브 앱(`import 'dotenv/config'`가 있는 `main.ts`, `dotenv.config()`를 부르는 설정 파일, `loadEnv`로 import한 `config`를 생성자에서 부르는 프로바이더. `cd85c83`에서):
 
