@@ -54,6 +54,12 @@ pub fn enter() -> Guard {
     }
 }
 
+/// Whether this thread is inside of the realm.
+#[cfg(feature = "socketio")]
+pub(crate) fn is_entered() -> bool {
+    HELD.with(|held| held.borrow().0 > 0)
+}
+
 impl Drop for Guard {
     fn drop(&mut self) {
         HELD.with(|held| {

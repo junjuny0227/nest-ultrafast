@@ -18,7 +18,6 @@ use crate::{
         JsString,
         promise::{next_tick, queue_microtask},
     },
-    realm,
 };
 
 /// A room's name: a string mostly, but any value is one (`SameValueZero`, as in a `Set`).
@@ -361,7 +360,7 @@ impl Broadcast {
 
     /// `emit(event, ...args)`
     pub fn emit(&self, event: &Value, args: Vec<Value>) -> Result<(), Thrown> {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         self.send(event_data(event, args)?, None).map(|_| ())
     }
 
@@ -394,7 +393,7 @@ impl Broadcast {
         args: Vec<Value>,
         callback: BroadcastCallback,
     ) -> Result<(), Thrown> {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         let data = event_data(event, args)?;
         let id = self.namespace.next_id();
         let responses = Arc::new(Mutex::new(Responses {
@@ -448,7 +447,7 @@ impl Broadcast {
 
     /// `socketsJoin(rooms)`
     pub fn sockets_join(&self, rooms: &Value) {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         for socket in self.selected() {
             socket.join(rooms);
         }
@@ -456,7 +455,7 @@ impl Broadcast {
 
     /// `socketsLeave(rooms)`
     pub fn sockets_leave(&self, rooms: &Value) {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         let rooms = Room::list(rooms);
         for socket in self.selected() {
             for room in &rooms {
@@ -467,7 +466,7 @@ impl Broadcast {
 
     /// `disconnectSockets(close)`
     pub fn disconnect_sockets(&self, close: bool) {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         for socket in self.selected() {
             socket.disconnect(close);
         }

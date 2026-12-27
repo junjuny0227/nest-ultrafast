@@ -15,7 +15,6 @@ use super::{
 use crate::{
     Thrown, Value,
     js::{JsString, Object, date, promise::next_tick},
-    realm,
 };
 
 /// What a client answered to an `emit()`, or that it did not in time.
@@ -80,7 +79,7 @@ struct Acknowledged {
 
 impl Ack {
     pub fn call(&self, args: Vec<Value>) -> Result<(), Thrown> {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         if *lock(&self.0.sent) {
             return Ok(());
         }
@@ -175,7 +174,7 @@ impl Socket {
 
     /// `socket.join(rooms)`: a room or an array of them.
     pub fn join(&self, rooms: &Value) {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         if !lock(&self.state).left {
             self.namespace.join(&self.id, &Room::list(rooms));
         }
@@ -183,7 +182,7 @@ impl Socket {
 
     /// `socket.leave(room)`
     pub fn leave(&self, room: &Value) {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         self.namespace.leave(&self.id, &Room::from(room));
     }
 
@@ -194,7 +193,7 @@ impl Socket {
 
     /// `socket.emit(event, ...args)`
     pub fn emit(&self, flags: Flags, event: &Value, args: Vec<Value>) -> Result<(), Thrown> {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         let data = event_data(event, args)?;
         self.packet(Kind::Event, None, Some(data), flags)
     }
@@ -207,7 +206,7 @@ impl Socket {
         args: Vec<Value>,
         callback: AckCallback,
     ) -> Result<(), Thrown> {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         let data = event_data(event, args)?;
         let id = self.namespace.next_id();
         let timer = flags.timeout.map(|timeout| {
@@ -234,7 +233,7 @@ impl Socket {
     /// `socket.disconnect(close)`: `close` ends the connection, with the sockets of its
     /// other namespaces.
     pub fn disconnect(self: &Arc<Self>, close: bool) {
-        let _realm = realm::enter();
+        let _turn = super::enter();
         if !self.is_connected() {
             return;
         }

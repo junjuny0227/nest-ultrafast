@@ -4,7 +4,7 @@
 //
 //   node oracle.mjs <directory whose node_modules is read> <ours: three ports>
 //
-// Compared: every byte a client gets but for `Date` and Node's `Connection: keep-alive`,
+// Compared: every byte a client gets but for `Date`'s value and Node's `Connection: keep-alive`,
 // when its connection ends, and what the application sees, in order (`/log/<id>`). Bodies
 // are compared after decompression. Session ids are compared by length and alphabet, and
 // numbered in the order they come.
@@ -277,7 +277,7 @@ class Wire {
       const encoding = header('content-encoding');
       if (body && encoding) body = { gzip: zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync }[encoding](body);
       // Node writes them where hyper does not, or elsewhere.
-      const kept = lines.filter((line) => !/^(date|keep-alive|connection: keep-alive|transfer-encoding)/i.test(line));
+      const kept = lines.filter((line) => !/^(keep-alive|connection: keep-alive|transfer-encoding)/i.test(line)).map((line) => line.replace(/^date: .*/i, 'Date'));
       const chunked = header('transfer-encoding') ? ['chunked'] : [];
       const text = body?.toString() ?? '';
       this.give([...kept, ...chunked, '', text.length > 6000 ? `${text.length} ${createHash('sha1').update(text).digest('hex')}` : text].join('\n'));
@@ -455,7 +455,8 @@ async function runAll(list, parallel) {
   const left = [...list];
   const again = [];
   await Promise.all(Array.from({ length: parallel }, async () => {
-    for (let next = left.shift(); next; next = left.shift()) {
+    // A broken port fails everywhere: some of its differences are enough.
+    for (let next = left.shift(); next && wrong.length < 15; next = left.shift()) {
       const from = performance.now();
       const [a, b] = await both(next);
       if (process.env.NEST_ULTRAFAST_IO_TIMES) console.error(`${Math.round(performance.now() - from)} ms ${next.name}`);

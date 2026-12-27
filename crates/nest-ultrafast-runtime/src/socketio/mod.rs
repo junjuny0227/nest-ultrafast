@@ -28,7 +28,8 @@
 //! `disconnect()` has called [`Gateway::disconnected`]. Bytes go to a WebSocket at once if
 //! nothing waits in front of them. One thing is left to `process.nextTick()`: a transport
 //! that sent something is writable again only then, so a `volatile` packet behind another
-//! one of the same turn is dropped. Code that is in no turn yet uses [`turn`].
+//! one of the same turn is dropped. A call from a thread that is in no turn is a turn of
+//! its own; [`turn`] makes one of several.
 
 mod bundle;
 mod client;
@@ -131,14 +132,33 @@ impl Server {
     }
 }
 
-/// Runs `job` as a turn: with the realm, and then what it left to `process.nextTick()` and
-/// to promises. Inside of another turn it is part of that one only if it holds the realm;
-/// application code is in a turn already.
+/// The realm for a call of application code. From a thread that is in no turn the call is
+/// a turn of its own: what it leaves to `process.nextTick()` and to promises runs behind it.
+struct Entered {
+    outermost: bool,
+    _realm: realm::Guard,
+}
+
+fn enter() -> Entered {
+    Entered {
+        outermost: !realm::is_entered(),
+        _realm: realm::enter(),
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        if self.outermost && !std::thread::panicking() {
+            run_microtasks();
+        }
+    }
+}
+
+/// Runs `job` as one turn: with the realm, and then what it left to `process.nextTick()`
+/// and to promises. Part of the turn this thread is in, if it is in one.
 pub fn turn<T>(job: impl FnOnce() -> T) -> T {
-    let _realm = realm::enter();
-    let result = job();
-    run_microtasks();
-    result
+    let _turn = enter();
+    job()
 }
 
 impl Attached {

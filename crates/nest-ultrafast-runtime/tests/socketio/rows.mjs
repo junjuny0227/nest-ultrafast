@@ -84,7 +84,8 @@ export default ({ SEP, add, frame, message, sleep }) => {
     for (const headers of [{}, gzip, { 'Accept-Encoding': 'deflate' }, { 'Accept-Encoding': 'br' }]) {
       add(`polling ${base}: compression ${JSON.stringify(headers)}`, async (side) => {
         await side.poll();
-        for (const body of ['42["big",50]', '42["big",507]', '42["big",508]', '42["big",20000]', '42["small",3000]', `42["small",3000]${SEP}42["big",1]`]) {
+        // (1024 and 200 bytes, the thresholds, are 506 and 94 times two and the packet around.)
+        for (const body of ['42["big",50]', '42["big",93]', '42["big",94]', '42["big",505]', '42["big",506]', '42["big",20000]', '42["small",3000]', `42["small",3000]${SEP}42["big",1]`]) {
           await side.post(body);
           await side.get({ headers });
         }
@@ -520,7 +521,15 @@ export default ({ SEP, add, frame, message, sleep }) => {
     await side.get({ ms: 1000 });
     await side.get();
   }, { base: '/fast/' });
-  add('connect timeout', async (side) => { const wire = await side.ws({ connect: null }); side.note(await wire.until((item) => item !== 'text 2', 1000)); }, { base: '/fast/' });
+  add('connect timeout', async (side) => { 
+    const wire = await side.ws({ connect: null });
+    // Its heartbeat is fine.
+    for (let item = 'text 2'; item === 'text 2';) {
+      item = await wire.next(600);
+      if (item === 'text 2') wire.send(message('3'));
+      else side.note(item);
+    }
+  }, { base: '/fast/' });
   add('connect timeout with an unknown namespace', async (side) => { const wire = await side.ws({ connect: null }); wire.send(message('40/none,')); side.note(await wire.until(end, 1000)); }, { base: '/fast/' });
 
   // ---- the upgrade -------------------------------------------------------------------------

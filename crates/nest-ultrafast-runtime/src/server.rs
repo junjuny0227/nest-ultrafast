@@ -862,8 +862,8 @@ fn socketio_response(
     }
     let http_1_0 = parts.version == hyper::Version::HTTP_10;
     // Node ends a body whose length it does not say with the connection, for HTTP/1.0.
-    let ends = last || chunked && !matches!(status, 204 | 304);
-    if http_1_0 && ends {
+    let ends = last || http_1_0 && chunked && !matches!(status, 204 | 304);
+    if ends {
         // hyper's own would come behind.
         let date = crate::js::date::utc_string(crate::js::date::now());
         headers.push(("Date".to_owned(), date));

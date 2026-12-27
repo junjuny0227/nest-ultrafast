@@ -11,7 +11,8 @@
 #![cfg(feature = "socketio")]
 
 use std::{
-    net::TcpListener,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
@@ -489,7 +490,7 @@ fn serve(dir: &Path) -> [u16; 3] {
     for port in ports {
         let connected = (0..1000).any(|_| {
             std::thread::sleep(Duration::from_millis(5));
-            std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+            TcpStream::connect(("127.0.0.1", port)).is_ok()
         });
         assert!(connected, "nobody listens on {port}");
     }
@@ -669,4 +670,94 @@ fn options_that_are_not_supported_are_refused() {
     assert_eq!(read.connect_timeout, 45_000.0);
     assert_eq!(read.transports, [TransportName::WebSocket]);
     assert!(read.cors.is_some());
+}
+
+/// Any thread may use the handles, in no turn: nothing is lost, waits for ever, or comes in
+/// another order than its thread sent it.
+#[test]
+fn handles_work_from_any_thread() {
+    const THREADS: usize = 8;
+    const EVENTS: usize = 200;
+    let [port] = free_ports();
+    let server = Server::new(Options::default());
+    let namespace = server.of("/");
+    let log = Log::default();
+    namespace.listen(Arc::new(Application {
+        log: Arc::clone(&log),
+    }));
+    let setup = Setup {
+        shared: Some(Endpoint::SocketIo(Attached::new(vec![server]))),
+        own: vec![],
+    };
+    std::thread::spawn(move || App::new(Port::fixed(port)).websockets(setup).run());
+    let connect = || {
+        std::thread::sleep(Duration::from_millis(5));
+        TcpStream::connect(("127.0.0.1", port)).ok()
+    };
+    let mut writer = (0..1000).find_map(|_| connect()).expect("it listens");
+    let wait = Some(Duration::from_secs(20));
+    writer.set_read_timeout(wait).unwrap();
+    let mut reader = BufReader::new(writer.try_clone().unwrap());
+    let head = "GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: h\r\n\
+        Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    writer.write_all(head.as_bytes()).unwrap();
+    let mut line = String::new();
+    while line != "\r\n" {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+    }
+    let mut frame = || {
+        let mut head = [0; 2];
+        reader.read_exact(&mut head).unwrap();
+        // Every frame here is short.
+        let mut data = vec![0; usize::from(head[1])];
+        reader.read_exact(&mut data).unwrap();
+        String::from_utf8(data).unwrap()
+    };
+    assert!(frame().starts_with("0{"));
+    writer.write_all(b"\x81\x82\0\0\0\x0040").unwrap();
+    assert!(frame().starts_with("40{"));
+    let threads = (0..THREADS).map(|thread| {
+        let namespace = Arc::clone(&namespace);
+        std::thread::spawn(move || {
+            let socket = namespace.sockets().remove(0);
+            let room = Value::str("room");
+            for n in 0..EVENTS {
+                let args = vec![Value::Number(thread as f64), Value::Number(n as f64)];
+                match n % 3 {
+                    0 => namespace.emit(&Value::str("n"), args).unwrap(),
+                    1 => socket
+                        .emit(Flags::default(), &Value::str("n"), args)
+                        .unwrap(),
+                    _ => {
+                        socket.join(&room);
+                        let to = namespace.broadcast().to(&Value::str(socket.id()));
+                        to.emit(&Value::str("n"), args).unwrap();
+                    }
+                }
+            }
+        })
+    });
+    let threads = threads.collect::<Vec<_>>();
+    let mut came = [0; THREADS];
+    for _ in 0..THREADS * EVENTS {
+        let event = frame();
+        let args = event.strip_prefix(r#"42["n","#).unwrap();
+        let (thread, n) = args.trim_end_matches(']').split_once(',').unwrap();
+        let thread = thread.parse::<usize>().unwrap();
+        assert_eq!(n.parse::<usize>().unwrap(), came[thread]);
+        came[thread] += 1;
+    }
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    namespace.sockets()[0].disconnect(true);
+    // Nothing is left to a later turn: `disconnect()` has told the gateway.
+    let log = log.lock().unwrap();
+    assert_eq!(
+        log.last().unwrap().1,
+        "disconnect / server namespace disconnect false 0"
+    );
+    assert_eq!(frame(), "41");
 }
