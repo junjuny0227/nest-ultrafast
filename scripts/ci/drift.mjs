@@ -41,6 +41,7 @@
 //   6. Below a release named in `LEFT_OUT`, that difftest app is left out by name the same
 //      way: it uses an API typed only from that release, so `nest build` itself fails there
 //      and there is no oracle to compare with (not a refusal of nest-ultrafast's).
+//   7. The apps in `NOT_YET` are left out by name: only real Nest runs them so far.
 //
 //   node scripts/ci/drift.mjs [--mode engine|native|both] [--dir <empty dir> | --in-place]
 //                             [--pin <name>@<version>]... [--keep]
@@ -160,6 +161,12 @@ const LEFT_OUT = [
   // at the floor; this app's other requests are checked at the floor by hand.
   { app: 'sse-values', specifier: '@nestjs/core', version: '12.1.3', reason: "GET /values/of is refused at run time below @nestjs/core 12.1.3 (a number or boolean as an event's data stalls Nest's stream)" },
 ];
+
+/**
+ * Difftest apps of a feature that is still being built (M24: WebSocket gateways), which the
+ * check refuses. `node difftest/ws.mjs --oracle-only` runs them under real Nest.
+ */
+const NOT_YET = ['sample-16-gateways-ws', 'ws-logger', 'ws-paths', 'ws-pipeline', 'ws-shutdown'];
 
 /**
  * The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s.
@@ -512,6 +519,7 @@ async function main() {
     const fixes = olderThanFixes(resolved);
     for (const fix of fixes) console.log(`   ${fix.specifier} ${fix.installed} is before ${fix.version}: its refusals are expected`);
     const leftOut = leftOutBelow(resolved);
+    for (const app of NOT_YET) leftOut.set(app, 'WebSocket gateways are not supported yet');
     for (const [app, why] of leftOut) console.log(`   ${app} is left out by name: ${why}`);
     let refused = 0;
     let nu0010 = 0;

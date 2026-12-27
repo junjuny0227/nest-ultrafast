@@ -1,0 +1,27 @@
+{
+  "name": "sample-16-gateways-ws-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The official nestjs/nest sample 16-gateways-ws (sample/16-gateways-ws at Nest 12.6.2: ESM, WsAdapter, a gateway on a port of its own). src/ and tsconfig.build.json are the sample's; the changes are `app.listen(process.env.PORT ?? 3000)` for the harness's port, 18080 for the gateway's 8080, which other programs often use, and `node` for `vitest/globals` in tsconfig.json's `types`.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/platform-ws": "12.6.3",
+    "@nestjs/websockets": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "8.5.13",
+    "typescript": "6.0.3"
+  }
+}
