@@ -166,7 +166,7 @@ const LEFT_OUT = [
  * Difftest apps of a feature that is still being built (M24: WebSocket gateways), which the
  * check refuses. `node difftest/ws.mjs --oracle-only` runs them under real Nest.
  */
-const NOT_YET = ['sample-16-gateways-ws', 'ws-logger', 'ws-paths', 'ws-pipeline', 'ws-shutdown'];
+const NOT_YET = ['sample-02-gateways', 'sample-16-gateways-ws', 'ws-logger', 'ws-paths', 'ws-pipeline', 'ws-shutdown'];
 
 /**
  * The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s.

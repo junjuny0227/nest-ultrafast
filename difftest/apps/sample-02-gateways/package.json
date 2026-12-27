@@ -1,0 +1,29 @@
+{
+  "name": "sample-02-gateways-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The official nestjs/nest sample 02-gateways (sample/02-gateways at Nest 12.6.2: ESM, the default IoAdapter with `cors`; its Redis adapter is never loaded). src/ and tsconfig.build.json are the sample's; the changes are `app.listen(process.env.PORT ?? 3000)` for the harness's port and `node` for `vitest/globals` in tsconfig.json's `types`.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/platform-socket.io": "12.6.3",
+    "@nestjs/websockets": "12.6.3",
+    "@socket.io/redis-adapter": "8.3.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "socket.io": "4.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "redis": "6.4.0",
+    "socket.io-client": "4.8.4",
+    "typescript": "6.0.3"
+  }
+}
