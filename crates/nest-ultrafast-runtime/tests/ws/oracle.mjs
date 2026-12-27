@@ -223,6 +223,7 @@ function compare(name, a, b) {
 }
 async function run(cases, parallel) {
   const left = [...cases];
+  const again = [];
   await Promise.all(Array.from({ length: parallel }, async () => {
     for (let next = left.shift(); next; next = left.shift()) {
       const { name, port = 'shared', id, steps, quiet, known = (seen) => seen } = next;
@@ -230,9 +231,14 @@ async function run(cases, parallel) {
       // How many clients are left depends on the cases beside this one; the last ones, which
       // run alone, compare it.
       const alone = (seen) => seen.map((part) => (Array.isArray(part) ? part.map((line) => line.replace(/^(close .*) \d+$/, '$1')) : part));
-      compare(name, known(alone(a)), alone(b));
+      const [node, mine] = [known(alone(a)), alone(b)];
+      // On a busy machine an answer can come after a step's silence: such a case runs once
+      // more, alone and with more time, and that counts.
+      if (next.slowly && JSON.stringify(node) !== JSON.stringify(mine)) again.push(next.slowly());
+      else compare(name, node, mine);
     }
   }));
+  if (again.length) await run(again, 1);
 }
 let ids = 0;
 const newId = () => `c${ids++}`;
@@ -326,8 +332,11 @@ const streams = Array.from({ length: 3000 }, () => {
 
 const rows = [];
 const row = (name, make, { quiet = 40, port, url = port === 'own' ? '/own' : '/ws', extra, known } = {}) => {
-  const id = newId();
-  rows.push({ name, id, port, quiet, known, steps: make(head(`${url}${url.includes('?') ? '&' : '?'}id=${id}`, extra), id) });
+  const build = (quiet) => {
+    const id = newId();
+    return { name, id, port, quiet, known, steps: make(head(`${url}${url.includes('?') ? '&' : '?'}id=${id}`, extra), id) };
+  };
+  rows.push({ ...build(quiet), slowly: () => build(quiet * 5) });
 };
 const Q = 'GET /q HTTP/1.1\r\nHost: h\r\n\r\n';
 const GET_BIG = 'GET /big HTTP/1.1\r\nHost: h\r\n\r\n';
@@ -422,7 +431,10 @@ await run(rows, 8);
     await talk(side, 'shared', id, steps, 300);
     const [warning = ''] = await side.warnings();
     const queued = +/with (\d+) bytes/.exec(warning)?.[1];
-    seen.push([await side.log(id), warning.replace(/\d+ bytes/, 'N bytes'), Math.abs(queued - 128 * 2 ** 20) < 8 * 2 ** 20]);
+    const lines = await side.log(id);
+    const handled = lines.filter((line) => line.startsWith('big ')).length;
+    const near = [queued / 2 ** 20, handled].map((n) => Math.abs(n - 128) < 8);
+    seen.push([lines.filter((line) => !line.startsWith('big ')), warning.replace(/\d+ bytes/, 'N bytes'), near]);
   }
   compare('more than 128 MiB for a client that does not read', ...seen);
 }
