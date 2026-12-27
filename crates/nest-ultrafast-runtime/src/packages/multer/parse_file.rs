@@ -91,8 +91,27 @@ fn number_text(n: f64) -> String {
     js::number::to_string(n)
 }
 
+/// multer's files, and what holds them, are plain objects. One the application set on the
+/// request itself may be an instance of a class or a built-in object, whose keys and
+/// inherited properties the checks below do not see.
+fn plain(value: &Value) -> Result<(), Thrown> {
+    let plain = match value {
+        Value::Object(object) => object.borrow().is_plain(),
+        Value::Promise(_) | Value::Observable(_) => false,
+        _ => true,
+    };
+    if plain {
+        return Ok(());
+    }
+    Err(Thrown::unsupported(
+        "`ParseFilePipe` given an instance of a class or a built-in object that the application set on the request"
+            .to_owned(),
+    ))
+}
+
 /// `transform(value)`
 pub fn transform(options: &ParseFile, value: Value) -> Result<Value, Thrown> {
+    plain(&value)?;
     let fail =
         |message: &str| Thrown::builtin(options.status, options.error, &[Value::str(message)]);
     let no_files = there_are_no_files_in(&value);
@@ -150,6 +169,7 @@ fn is_files_by_field(value: &Value) -> bool {
 
 /// `validate(file)`: each validator in order, the first that fails throws.
 fn validate(options: &ParseFile, file: &Value) -> Result<(), Thrown> {
+    plain(file)?;
     for validator in &options.validators {
         let (valid, detected) = is_valid(options, validator, file)?;
         if !valid {
@@ -451,6 +471,34 @@ fn build_error_message(validator: &FileValidator, file: &Value, detected: Detect
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_is_no_plain_object_is_refused() {
+        let options = ParseFile {
+            status: 400,
+            error: "Bad Request",
+            file_is_required: true,
+            validators: vec![FileValidator::MaxSize {
+                max_size: 10.0,
+                message: None,
+                error_message: None,
+            }],
+            from_12_7_0: false,
+        };
+        let sized = Value::object(vec![("size", Value::Number(3.0))]);
+        assert!(transform(&options, sized.clone()).is_ok());
+        assert!(transform(&options, Value::array(vec![sized.clone()])).is_ok());
+        for value in [
+            Value::date(0.0),
+            js::node::buffer(vec![1]),
+            Value::array(vec![sized, Value::date(0.0)]),
+        ] {
+            assert!(matches!(
+                transform(&options, value),
+                Err(Thrown::Unsupported(_))
+            ));
+        }
+    }
 
     #[test]
     fn file_types_match_as_string_match_reads_them() {

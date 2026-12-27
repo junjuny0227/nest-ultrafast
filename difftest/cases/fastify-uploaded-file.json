@@ -1,0 +1,226 @@
+[
+  {
+    "name": "set: none",
+    "method": "POST",
+    "path": "/set/none"
+  },
+  {
+    "name": "set: member",
+    "method": "POST",
+    "path": "/set/member"
+  },
+  {
+    "name": "set: element",
+    "method": "POST",
+    "path": "/set/element"
+  },
+  {
+    "name": "set: assign",
+    "method": "POST",
+    "path": "/set/assign"
+  },
+  {
+    "name": "set: helper",
+    "method": "POST",
+    "path": "/set/helper"
+  },
+  {
+    "name": "set: held",
+    "method": "POST",
+    "path": "/set/held"
+  },
+  {
+    "name": "set: files",
+    "method": "POST",
+    "path": "/set/files"
+  },
+  {
+    "name": "set: null",
+    "method": "POST",
+    "path": "/set/null"
+  },
+  {
+    "name": "set: sized",
+    "method": "POST",
+    "path": "/set/sized"
+  },
+  {
+    "name": "set: big",
+    "method": "POST",
+    "path": "/set/big"
+  },
+  {
+    "name": "set: unsized",
+    "method": "POST",
+    "path": "/set/unsized"
+  },
+  {
+    "name": "set: empty",
+    "method": "POST",
+    "path": "/set/empty"
+  },
+  {
+    "name": "set: text",
+    "method": "POST",
+    "path": "/set/text"
+  },
+  {
+    "name": "set: removed",
+    "method": "POST",
+    "path": "/set/removed"
+  },
+  {
+    "name": "piped: none",
+    "method": "POST",
+    "path": "/piped/none"
+  },
+  {
+    "name": "piped: member",
+    "method": "POST",
+    "path": "/piped/member"
+  },
+  {
+    "name": "piped: element",
+    "method": "POST",
+    "path": "/piped/element"
+  },
+  {
+    "name": "piped: assign",
+    "method": "POST",
+    "path": "/piped/assign"
+  },
+  {
+    "name": "piped: helper",
+    "method": "POST",
+    "path": "/piped/helper"
+  },
+  {
+    "name": "piped: held",
+    "method": "POST",
+    "path": "/piped/held"
+  },
+  {
+    "name": "piped: files",
+    "method": "POST",
+    "path": "/piped/files"
+  },
+  {
+    "name": "piped: null",
+    "method": "POST",
+    "path": "/piped/null"
+  },
+  {
+    "name": "piped: sized",
+    "method": "POST",
+    "path": "/piped/sized"
+  },
+  {
+    "name": "piped: big",
+    "method": "POST",
+    "path": "/piped/big"
+  },
+  {
+    "name": "piped: unsized",
+    "method": "POST",
+    "path": "/piped/unsized"
+  },
+  {
+    "name": "piped: empty",
+    "method": "POST",
+    "path": "/piped/empty"
+  },
+  {
+    "name": "piped: text",
+    "method": "POST",
+    "path": "/piped/text"
+  },
+  {
+    "name": "piped: removed",
+    "method": "POST",
+    "path": "/piped/removed"
+  },
+  {
+    "name": "all: none",
+    "method": "POST",
+    "path": "/all/none"
+  },
+  {
+    "name": "all: member",
+    "method": "POST",
+    "path": "/all/member"
+  },
+  {
+    "name": "all: element",
+    "method": "POST",
+    "path": "/all/element"
+  },
+  {
+    "name": "all: assign",
+    "method": "POST",
+    "path": "/all/assign"
+  },
+  {
+    "name": "all: helper",
+    "method": "POST",
+    "path": "/all/helper"
+  },
+  {
+    "name": "all: held",
+    "method": "POST",
+    "path": "/all/held"
+  },
+  {
+    "name": "all: files",
+    "method": "POST",
+    "path": "/all/files"
+  },
+  {
+    "name": "all: null",
+    "method": "POST",
+    "path": "/all/null"
+  },
+  {
+    "name": "all: sized",
+    "method": "POST",
+    "path": "/all/sized"
+  },
+  {
+    "name": "all: big",
+    "method": "POST",
+    "path": "/all/big"
+  },
+  {
+    "name": "all: unsized",
+    "method": "POST",
+    "path": "/all/unsized"
+  },
+  {
+    "name": "all: empty",
+    "method": "POST",
+    "path": "/all/empty"
+  },
+  {
+    "name": "all: text",
+    "method": "POST",
+    "path": "/all/text"
+  },
+  {
+    "name": "all: removed",
+    "method": "POST",
+    "path": "/all/removed"
+  },
+  {
+    "name": "a parameter decorator sets it before the next parameter",
+    "method": "GET",
+    "path": "/decorated"
+  },
+  {
+    "name": "objects that are no request",
+    "method": "POST",
+    "path": "/rows",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"rows\":[{\"a\":1},{\"b\":2}]}"
+  }
+]

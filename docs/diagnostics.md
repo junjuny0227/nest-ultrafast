@@ -235,11 +235,11 @@ application (see NU0001). `exceptionFactory` is not supported.
 handler `req.file` and `req.files`, which the interceptors of
 [file uploads](#file-uploads-multer) set (without one they are `undefined`). Nest runs
 the global, controller and handler pipes on them, then their own, with `metadata.type`
-`custom`. An application that uses `@UploadedFile()` may not set `request.file` itself
-(NU0004: ``assigning `request.file` is not supported in an application that uses
-`@UploadedFile()`: set on the request, it is what Nest gives the handler, and nest-ultrafast
-reads only what an upload interceptor stored``), and the same holds for `@UploadedFiles()`
-and `request.files`; the check is for the whole application, not per route.
+`custom`. What the application sets on the request itself (`request.file = ...` in a guard,
+a middleware or a parameter decorator, `Object.assign()`, a helper that gets the request) is
+what the handler gets, as in Node, on Fastify too. `ParseFilePipe` checks plain objects,
+arrays and primitives; an instance of a class or a built-in object that the application put
+there (a `Date`, a `Buffer`) answers a 500 and logs why.
 `@UploadedFile('x')` reads `req.x`, which multer never sets: only
 `@UploadedFile()` and `@UploadedFile('file')` are accepted. Their own pipes may be any
 of the above or `ParseFilePipe`: the class, `new ParseFilePipe({ validators,

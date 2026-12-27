@@ -25,7 +25,6 @@ import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 import { schemasOf } from './lib/standard-schema.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
-import { checkUploadedFileWrites } from './lib/uploaded-file.mjs';
 
 export const IR_VERSION = 38;
 
@@ -47,7 +46,6 @@ function main() {
       const appGets = appGetProviders(bootstrap, providers, controllers, bag, modules);
       checkAppLogger(bootstrap, modules, bag);
       (onFastify() ? checkFastifyViews : checkViews)(project, bootstrap.views, renders, bag);
-      checkUploadedFileWrites(project, bag);
       // After the code is compiled: a load the compiler refused is reported once.
       checkEnvFileLoads(project, bag);
       // Then module-level code the binary would leave out, also unread values (NU0004).

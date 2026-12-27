@@ -240,20 +240,30 @@ impl Request {
         let _ = self.uploaded.set(uploaded);
     }
 
-    /// `@UploadedFile()`: `req.file`.
+    /// `@UploadedFile()`: `req.file`, which multer sets, or the application itself on the
+    /// request object it holds (a guard, a middleware).
     pub fn uploaded_file(&self) -> Value {
-        self.uploaded
-            .get()
-            .and_then(|u| u.file.clone())
+        self.set_on_object("file")
+            .or_else(|| self.uploaded.get().and_then(|u| u.file.clone()))
             .unwrap_or(Value::Undefined)
     }
 
-    /// `@UploadedFiles()`: `req.files`.
+    /// `@UploadedFiles()`: `req.files`, as [`Request::uploaded_file`].
     pub fn uploaded_files(&self) -> Value {
-        self.uploaded
-            .get()
-            .and_then(|u| u.files.clone())
+        self.set_on_object("files")
+            .or_else(|| self.uploaded.get().and_then(|u| u.files.clone()))
             .unwrap_or(Value::Undefined)
+    }
+
+    /// The property `name` of the request object, once somebody holds one: what multer set
+    /// is on it too ([`Uploaded::write`]).
+    fn set_on_object(&self, name: &str) -> Option<Value> {
+        let object = self.js_object.get()?;
+        Some(
+            object
+                .get(&JsString::from(name))
+                .unwrap_or(Value::Undefined),
+        )
     }
 
     /// `@Ip()`: `req.ip` under the `trust proxy` setting.

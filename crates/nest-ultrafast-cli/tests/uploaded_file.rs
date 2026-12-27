@@ -1,6 +1,6 @@
 //! `@UploadedFile()` and `@UploadedFiles()` where the application sets `request.file` or
-//! `request.files` itself (frontend/lib/uploaded-file.mjs): Node hands the handler that
-//! value, the binary only what an upload interceptor stored, so the assignment is refused.
+//! `request.files` itself, or an object that is no request: nothing is refused, since the
+//! handler gets what is on the request (difftest/apps/uploaded-file).
 //!
 //! These need Node.js and `npm install` at the repository root.
 
@@ -63,139 +63,65 @@ fn check(
     found
 }
 
-fn message(target: &str, decorator: &str) -> String {
-    format!(
-        "NU0004 assigning `{target}` is not supported in an application that uses `@{decorator}()`: set on the request, it is what Nest gives the handler, and nest-ultrafast reads only what an upload interceptor stored"
-    )
-}
-
 #[test]
-fn a_file_the_application_sets_is_refused_with_the_decorator() {
+fn whatever_sets_a_file_is_accepted() {
     const REQUEST: &str = "const request = context.switchToHttp().getRequest();";
     const FILE: &str = "@UploadedFile() file: unknown";
+    const BOTH: &str = "@UploadedFile() file: unknown, @UploadedFiles() files: unknown";
+    const GIVEN: &str = "context.switchToHttp().getRequest()";
     for fastify in [false, true] {
-        for (name, guard, parameter, more, target, decorator, at) in [
-            (
-                "member",
-                format!("{REQUEST} request.file = 1;"),
-                FILE,
-                "",
-                "request.file",
-                "UploadedFile",
-                "src/app.module.ts:6:58",
-            ),
+        for (name, guard, parameter, more) in [
+            // On the request.
+            ("member", format!("{REQUEST} request.file = 1;"), FILE, ""),
             (
                 "element",
                 format!("{REQUEST} request['file'] = 1;"),
                 FILE,
                 "",
-                "request['file']",
-                "UploadedFile",
-                "src/app.module.ts:6:58",
             ),
-            (
-                "files",
-                format!("{REQUEST} request.files = [];"),
-                "@UploadedFiles() files: unknown",
-                "",
-                "request.files",
-                "UploadedFiles",
-                "src/app.module.ts:6:58",
-            ),
-            (
-                "increment",
-                format!("{REQUEST} request.file++;"),
-                FILE,
-                "",
-                "request.file",
-                "UploadedFile",
-                "src/app.module.ts:6:58",
-            ),
+            ("files", format!("{REQUEST} request.files = [];"), BOTH, ""),
             (
                 "inline",
                 "context.switchToHttp().getRequest<R>().file = 1;".to_owned(),
                 FILE,
                 "interface R { file?: unknown }",
-                "context.switchToHttp().getRequest<R>().file",
-                "UploadedFile",
-                "src/app.module.ts:6:5",
             ),
-            // The request in another object, and given to a function.
             (
-                "held",
-                format!("{REQUEST} const o = {{ request }}; o.request.file = 1;"),
-                FILE,
+                "assign",
+                format!("Object.assign({GIVEN}, {{ file: 'x' }});"),
+                BOTH,
                 "",
-                "o.request.file",
-                "UploadedFile",
-                "src/app.module.ts:6:81",
             ),
             (
                 "helper",
-                "put(context.switchToHttp().getRequest());".to_owned(),
+                format!("put({GIVEN});"),
                 FILE,
                 "function put(r: { file?: unknown }) { r.file = 1; }",
-                "r.file",
-                "UploadedFile",
-                "src/app.module.ts:2:39",
             ),
             (
                 "decorator",
                 String::new(),
                 "@Put() put: unknown, @UploadedFile() file: unknown",
                 "const Put = createParamDecorator((d: unknown, c: ExecutionContext) => { const r = c.switchToHttp().getRequest(); r.file = 1; return d; });",
-                "r.file",
-                "UploadedFile",
-                "src/app.module.ts:2:114",
             ),
-        ] {
-            assert_eq!(
-                check(name, fastify, &guard, parameter, more),
-                [(message(target, decorator), at.to_owned())],
-                "{name}"
-            );
-        }
-    }
-}
-
-#[test]
-fn other_assignments_stay_accepted() {
-    const REQUEST: &str = "const request = context.switchToHttp().getRequest();";
-    const FILE: &str = "@UploadedFile() file: unknown";
-    for fastify in [false, true] {
-        for (name, guard, parameter, more) in [
-            // Without the decorator, or with the other one.
+            // On something else.
             (
-                "alone",
-                format!("{REQUEST} request.file = 1;"),
-                "@Req() request: any",
-                "",
-            ),
-            ("other", format!("{REQUEST} request.files = [];"), FILE, ""),
-            (
-                "own-name",
-                format!("{REQUEST} request.avatar = 1;"),
+                "rows",
+                "const rows: any[] = [{}]; for (const row of rows) row.file = 'q';".to_owned(),
                 FILE,
                 "",
             ),
             (
-                "read",
-                format!("{REQUEST} if (request.file) request.user = 1;"),
-                FILE,
-                "",
-            ),
-            // Objects that are no request.
-            (
-                "object",
-                "const out: any = {}; out.file = 1;".to_owned(),
+                "parsed",
+                "const m = JSON.parse('{}'); m.file = 'x';".to_owned(),
                 FILE,
                 "",
             ),
             (
-                "class",
-                "const d = new D(); d.file = 1;".to_owned(),
+                "fill",
+                "fill({});".to_owned(),
                 FILE,
-                "class D { file = 0; }",
+                "function fill(target: any) { target.file = 'a'; }",
             ),
         ] {
             assert_eq!(check(name, fastify, &guard, parameter, more), [], "{name}");
