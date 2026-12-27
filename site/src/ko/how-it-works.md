@@ -60,7 +60,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 
 ## IR 경계 {#the-ir-boundary}
 
-프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 38. M10이 13부터 17까지, M11이 18부터 21까지, M12가 모든 표준 라이브러리 호출을 담는 노드 하나인 22를, M14가 23을, M15가 24를, M16이 25부터 29까지를, M16b가 30을, M18이 31을, M17b가 32를, M19가 33을, M21이 34를, M22가 35를, `main`에 있는 M23이 36부터 38까지를 더했습니다. M17과 M20은 바꾸지 않았습니다)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
+프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 38. M10이 13부터 17까지, M11이 18부터 21까지, M12가 모든 표준 라이브러리 호출을 담는 노드 하나인 22를, M14가 23을, M15가 24를, M16이 25부터 29까지를, M16b가 30을, M18이 31을, M17b가 32를, M19가 33을, M21이 34를, M22가 35를, M23이 36부터 38까지를 더했습니다. M17과 M20은 바꾸지 않았습니다)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
 
 - **각 절반을 교체할 수 있습니다.** TypeScript 리더를 다른 TypeScript 구현으로 옮겨도 Rust 쪽은 건드리지 않습니다.
 - **각 절반을 따로 테스트할 수 있습니다.** `tests/codegen.rs`는 손으로 쓴 IR 문서를 코드 생성기에 넣습니다. Node는 관여하지 않습니다.
@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
 - **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
-- **지금 실행하는 것.** 차등 테스트 앱 100개 모두가 엔진 모드에서 실제 Nest와 일치하고(`main`에 있는 M23의 `795de70`에서 6504/6504 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 0.4.0부터의 M10 앱 일곱 개, 0.5.0부터의 M11 앱 세 개, 0.6.0부터의 M12 앱 다섯 개, 0.7.0부터의 M13 Postgres·TypeORM 앱 여섯 개, 0.8.0부터의 M14 Prisma 앱 네 개, 0.9.0부터의 M15 부트스트랩 앱 여섯 개, 0.10.0부터의 M16 앱 열한 개, M17 앱 네 개, M18의 `params-uuid`, M17b 앱 세 개, M20 앱 세 개, M21 앱 네 개, M22 앱 네 개, M23 앱 열여섯 개 포함), 연결 오류 16개, 종료 시나리오 5개(`01c6a6b` 기준), `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 116개, 애플리케이션 `Logger` 줄 비교 15개, 스케줄러 시나리오 9개, 원시 연결 1,229행(`01c6a6b` 기준)도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 19개가 빌드되고 같은 7개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 40개는 모두 프론트엔드에서 멈춥니다.
+- **지금 실행하는 것.** 차등 테스트 앱 100개 모두가 엔진 모드에서 실제 Nest와 일치하고(M23의 `795de70`에서 6504/6504 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 0.4.0부터의 M10 앱 일곱 개, 0.5.0부터의 M11 앱 세 개, 0.6.0부터의 M12 앱 다섯 개, 0.7.0부터의 M13 Postgres·TypeORM 앱 여섯 개, 0.8.0부터의 M14 Prisma 앱 네 개, 0.9.0부터의 M15 부트스트랩 앱 여섯 개, 0.10.0부터의 M16 앱 열한 개, M17 앱 네 개, M18의 `params-uuid`, M17b 앱 세 개, M20 앱 세 개, M21 앱 네 개, M22 앱 네 개, M23 앱 열여섯 개 포함), 연결 오류 16개, 종료 시나리오 5개(`01c6a6b` 기준), `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 116개, 애플리케이션 `Logger` 줄 비교 15개, 스케줄러 시나리오 9개, 원시 연결 1,229행(`01c6a6b` 기준)도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 19개가 빌드되고 같은 7개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 40개는 모두 프론트엔드에서 멈춥니다.
 - **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고(`374c06a`에서 [벤치마크](./benchmarks)의 데이터베이스 앱 세 개에 0.64~0.75초, [2026-12-13 실행](./benchmarks#history-the-2026-12-13-run-without-a-database)의 앱 네 개에 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 M9 전 기준으로 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. M14부터는 Prisma의 쿼리 컴파일러도 들어가 엔진이 12,093,904바이트입니다(`9bd2716`에서 측정, 0.7.0은 4,771,552바이트). `8b6ce48`(M16)에서는 12,587,680바이트, `6102550`(M16b)에서는 12,989,408바이트(file-type 포팅이 66,736바이트를 더함), `8edcd0e`(M17)에서는 13,558,512바이트(스케줄러와 시간대 데이터베이스가 `fa56d18`의 12,989,440바이트에 569,072바이트를 더함), `40bf871`(M18)에서는 13,626,096바이트입니다(예전 Nest 릴리스가 0.12.0의 13,558,496바이트에 67,600바이트를 더함). 엔진은 프로그램을 VM에서 해석하므로, 2026-12-13 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
 ::: info M6에서는 옵트인, M7부터 기본값
@@ -135,14 +135,14 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 
 ## 런타임: Express, Nest, JavaScript {#runtime-express-nest-and-javascript}
 
-`crates/nest-ultrafast-runtime`은 네트워크로 관찰되는 모든 것이며, Node에서 `@nestjs/platform-express`(Express 5) 위에 올린 NestJS 12 앱과 같도록, M23부터는(`main`에 있음) `@nestjs/platform-fastify`(Fastify 5) 위의 앱과도 같도록 작성되어 있습니다. 어댑터는 애플리케이션을 빌드할 때 정해집니다. 두 프레임워크는 라우트 매칭, 파싱, 응답에서 공유하는 것이 없으므로 Fastify는 Express 쪽 옆에 있는 별도의 모듈이고, Nest의 파이프라인, 예외, 로거, 컨테이너는 둘에 같습니다.
+`crates/nest-ultrafast-runtime`은 네트워크로 관찰되는 모든 것이며, Node에서 `@nestjs/platform-express`(Express 5) 위에 올린 NestJS 12 앱과 같도록, 0.18.0(M23)부터는 `@nestjs/platform-fastify`(Fastify 5) 위의 앱과도 같도록 작성되어 있습니다. 어댑터는 애플리케이션을 빌드할 때 정해집니다. 두 프레임워크는 라우트 매칭, 파싱, 응답에서 공유하는 것이 없으므로 Fastify는 Express 쪽 옆에 있는 별도의 모듈이고, Nest의 파이프라인, 예외, 로거, 컨테이너는 둘에 같습니다.
 
 | 모듈 | 재현하는 것 |
 | --- | --- |
 | `server.rs` | tokio 위의 hyper HTTP/1.1 서버. Node처럼 듀얼 스택이거나 `app.listen()`이 지정한 호스트, 헤더 값은 Latin-1로 읽음, 실패한 시작의 종료 상태 |
-| `wire.rs` | (M23, `main`에 있음) hyper 아래의 소켓: 요청 헤드와 본문 프레이밍을 Node의 파서처럼 따라가고, Node가 거부하는 것에는 Node의 바이트로 응답하며, 거부된 요청, 떠난 클라이언트, 연결을 닫는 응답 뒤에 연결을 끝냄(쉬는 연결은 열어 두며, [알려진 차이](./compatibility#behavior-that-is-not-reproduced)) |
-| `payload.rs` | (M23, `main`에 있음) 요청 본문: 파서나 multer가 요구할 때 읽고 그 파서의 제한까지만 보관하며, 아무도 읽지 않는 것은 도착하는 대로 버림 |
-| `fastify/` | (M23, `main`에 있음) Fastify 5: find-my-way의 매칭, content type 파서, fast-querystring, `reply.send()`, `listen()`, @fastify/static, Handlebars를 쓰는 @fastify/view |
+| `wire.rs` | (M23, 0.18.0부터) hyper 아래의 소켓: 요청 헤드와 본문 프레이밍을 Node의 파서처럼 따라가고, Node가 거부하는 것에는 Node의 바이트로 응답하며, 거부된 요청, 떠난 클라이언트, 연결을 닫는 응답 뒤에 연결을 끝냄(쉬는 연결은 열어 두며, [알려진 차이](./compatibility#behavior-that-is-not-reproduced)) |
+| `payload.rs` | (M23, 0.18.0부터) 요청 본문: 파서나 multer가 요구할 때 읽고 그 파서의 제한까지만 보관하며, 아무도 읽지 않는 것은 도착하는 대로 버림 |
+| `fastify/` | (M23, 0.18.0부터) Fastify 5: find-my-way의 매칭, content type 파서, fast-querystring, `reply.send()`, `listen()`, @fastify/static, Handlebars를 쓰는 @fastify/view |
 | `boot.rs` | (M15, 0.9.0부터) `NestFactory.create()`가 돌려주는 애플리케이션을 값으로, `app`의 메서드는 부트스트랩이 부르는 그 자리에서 실행. `listen()`에서 빌드할 때 고정한 호출이 순서대로 한 번씩 실행됐는지 확인. M16부터 `create()`와 동기 메서드를 감싸는 Nest의 ExceptionsZone. 프로세스를 끝내는 것은 진입점이 그 값으로 종료하는 값 |
 | `cors.rs` | `app.enableCors()`와 `cors` 옵션의 `cors` 미들웨어(2.8)(0.3.0부터) |
 | `settings.rs` | (M15, 0.9.0부터) Express의 설정: `trust proxy`(proxy-addr, ipaddr.js, forwarded 포팅), `x-powered-by`, `etag`, `query parser`. 애플리케이션 미들웨어가 이후의 모든 응답에 남기는 헤더 |

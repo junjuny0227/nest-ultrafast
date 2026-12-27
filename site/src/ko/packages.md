@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열아홉 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0부터) 추가했습니다. 열여섯 번째는 M17b에서(0.14.0부터) 더한, 애플리케이션이 직접 가져오는 [`cron`](#cron)과 그것이 돌려주는 luxon `DateTime`입니다. 나머지 셋은 0.17.0부터 지원하는 [`zod`](#zod-and-valibot)와 [`valibot`](#zod-and-valibot)(M21), [`hbs`](#hbs)(M22)입니다. `main`에서는(M23, 아직 배포하지 않음) [`@nestjs/platform-fastify`](#nestjs-platform-fastify)로 Fastify 위에서도 실행됩니다. 스무 번째 패키지가 아니라 HTTP 어댑터입니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열아홉 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0부터) 추가했습니다. 열여섯 번째는 M17b에서(0.14.0부터) 더한, 애플리케이션이 직접 가져오는 [`cron`](#cron)과 그것이 돌려주는 luxon `DateTime`입니다. 나머지 셋은 0.17.0부터 지원하는 [`zod`](#zod-and-valibot)와 [`valibot`](#zod-and-valibot)(M21), [`hbs`](#hbs)(M22)입니다. 0.18.0(M23)부터는 [`@nestjs/platform-fastify`](#nestjs-platform-fastify)로 Fastify 위에서도 실행됩니다. 스무 번째 패키지가 아니라 HTTP 어댑터입니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | 그 밖에는 없음: 스키마는 빌드 때 읽고 런타임의 이식으로 검증(M21, 0.17.0부터) |
 | [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | 그 밖에는 없음: zod와 같음(M21, 0.17.0부터) |
 | [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`. 그 파서가 빌드 때 뷰를 검사하고, 렌더링은 런타임의 이식이 합니다(M22, 0.17.0부터) |
-| [`@nestjs/platform-fastify`](#nestjs-platform-fastify) | `>=12.6.2 <13.0.0`. `@nestjs/core`와 `@nestjs/common`도 `>=12.6.2` | `fastify` `>=5.12.8 <6.0.0`, `find-my-way` `>=9.10.2 <10.0.0`, `secure-json-parse` `>=4.1.1 <5.0.0`, `fast-querystring` `>=1.1.2 <2.0.0`; 정적 파일에는 `@fastify/static` `>=10.1.10 <11.0.0`와 `@fastify/send` `>=4.2.1 <5.0.0`, `mime` 3.0.0; 뷰에는 `@fastify/view` 10, 11, 12와 `handlebars` `>=4.7.6 <5.0.0` (이식; M23, `main`에 있음) |
+| [`@nestjs/platform-fastify`](#nestjs-platform-fastify) | `>=12.6.2 <13.0.0`. `@nestjs/core`와 `@nestjs/common`도 `>=12.6.2` | `fastify` `>=5.12.8 <6.0.0`, `find-my-way` `>=9.10.2 <10.0.0`, `secure-json-parse` `>=4.1.1 <5.0.0`, `fast-querystring` `>=1.1.2 <2.0.0`; 정적 파일에는 `@fastify/static` `>=10.1.10 <11.0.0`와 `@fastify/send` `>=4.2.1 <5.0.0`, `mime` 3.0.0; 뷰에는 `@fastify/view` 10, 11, 12와 `handlebars` `>=4.7.6 <5.0.0` (이식; M23, 0.18.0부터) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
@@ -453,7 +453,7 @@ app.setViewEngine('hbs');
 
 ## `@nestjs/platform-fastify` {#nestjs-platform-fastify}
 
-M23, `main`에 있고 아직 배포하지 않았습니다. Nest의 Fastify 어댑터를 쓰는 애플리케이션입니다. 공식 샘플 `10-fastify`와 `17-mvc-fastify`가 이렇게 씁니다:
+0.18.0(M23)부터. Nest의 Fastify 어댑터를 쓰는 애플리케이션입니다. 공식 샘플 `10-fastify`와 `17-mvc-fastify`가 이렇게 씁니다:
 
 ```ts [src/main.ts]
 const app = await NestFactory.create<NestFastifyApplication>(

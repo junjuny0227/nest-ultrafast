@@ -46,7 +46,7 @@ A build only attaches the program to an engine, and the program is the same for 
 
 ```bash
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.17.2   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.18.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
@@ -85,8 +85,8 @@ docker run --rm --init -p 3000:3000 my-app
 
 The `hello-world` image was 10.7 MB, with no Node.js, no `node_modules`, no shell and no package manager. There is no Rust toolchain anywhere and no `nest build` step: the CLI reads the TypeScript sources itself.
 
-- **`docker stop`.** As PID 1, the binary handles `SIGTERM` only if the application calls `enableShutdownHooks()`, and then runs its hooks as Nest does. On `main` (M23) it goes on answering while they run, and with `@nestjs/platform-express` 12.7.0 or later those answers carry `Connection: close`. Otherwise the signal is ignored, as it is for `node` as PID 1, and Docker kills the container when the stop timeout runs out (exit 137). Run it with `docker run --init`: in the test, `hello-world` then stopped in 0.13 s with exit 143.
-- **Applications on Fastify** (M23, on `main`). `app.listen(port)` listens on `localhost` only, as Fastify does, so nothing outside the container reaches it: write `app.listen(port, '0.0.0.0')`. `enableShutdownHooks()` is refused there, so stop it with `--init`.
+- **`docker stop`.** As PID 1, the binary handles `SIGTERM` only if the application calls `enableShutdownHooks()`, and then runs its hooks as Nest does. Since 0.18.0 (M23) it goes on answering while they run, and with `@nestjs/platform-express` 12.7.0 or later those answers carry `Connection: close`. Otherwise the signal is ignored, as it is for `node` as PID 1, and Docker kills the container when the stop timeout runs out (exit 137). Run it with `docker run --init`: in the test, `hello-world` then stopped in 0.13 s with exit 143.
+- **Applications on Fastify** (M23, since 0.18.0). `app.listen(port)` listens on `localhost` only, as Fastify does, so nothing outside the container reaches it: write `app.listen(port, '0.0.0.0')`. `enableShutdownHooks()` is refused there, so stop it with `--init`.
 - **The lockfile.** A `package-lock.json` written by npm 11 against the npm registry lists all six platform packages, whichever machine wrote it, so a lockfile committed on a Mac works in this Linux build. With 0.1.0 from the registry, a lockfile written on macOS by npm 11.20.0 gave `npm ci` in `node:24-alpine` (linux-arm64-musl) and `node:24-bookworm-slim` (linux-arm64-gnu) exactly the matching package, and both built and served `hello-world` with no cargo.
 - **The other cpu.** `docker build --platform linux/amd64` (or `linux/arm64`) runs the build stage under emulation, and npm installs the musl package for that cpu.
 - **Building on the host.** `Dockerfile.target` only copies a binary in: build it with `--target linux-x64-musl` (or `linux-arm64-musl`) on the host, then `docker build -f Dockerfile.target -t my-app .`.

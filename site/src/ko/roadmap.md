@@ -225,7 +225,7 @@ engine-js 스파이크가 진행하지 않음으로 끝난 뒤(2026-12-24), 다�
 
 ## M23: Fastify 어댑터 위의 Nest {#m23}
 
-Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-fastify`, 그리고 두 어댑터 아래의 서버입니다. `main`에 있고 아직 배포하지 않았습니다(npm에는 0.17.2):
+Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-fastify`, 그리고 두 어댑터 아래의 서버입니다. 완료해 2026-12-28에 0.18.0으로 배포했습니다:
 
 105. **`new FastifyAdapter()` 위의 애플리케이션**(IR 36 / LIR 31), Nest 12.6.2부터: Fastify의 `400`, `404`, `414`를 포함한 find-my-way의 라우팅, 오류와 1 MiB 제한까지 포함한 content type 파서, fast-querystring의 `@Query()`, `reply.send()`의 헤더, 가드와 인터셉터와 `@Req()`의 Fastify 요청, `localhost`에서만 listen하는 `app.listen(port)`([패키지](./packages#nestjs-platform-fastify)). 12.0.0부터 12.7.6까지 모든 Nest 릴리스를 원시 소켓으로 확인했고, 12.6.2 아래에서는 설치된 릴리스를 밝히며 어댑터를 거부합니다.
 106. **Fastify의 정적 파일과 뷰**(IR 37 / LIR 32): @fastify/static이 제공하는 그대로의 `app.useStaticAssets({ root, prefix })`, 그리고 @fastify/view가 렌더링하는 그대로의 `app.setViewEngine({ engine: { handlebars }, templates })`와 `@Render()`. Handlebars의 부분 집합은 M22와 같습니다.
@@ -238,7 +238,7 @@ Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-
 
 ### Express 애플리케이션에서 바뀌는 것 {#m23-express}
 
-`main`으로 다시 빌드한 Express 애플리케이션은 다음에 Node 위의 Nest처럼 응답합니다:
+0.18.0으로 다시 빌드한 Express 애플리케이션은 다음에 Node 위의 Nest처럼 응답합니다:
 
 - 중간에 끊기거나 형식이 잘못된 본문은 Node의 `400`을 받고 연결이 닫힙니다. 파서가 본문을 읽는 핸들러는 실행되지 않습니다.
 - 미들웨어, 가드, `404`는 본문이 다 오기 전에 응답하고, multer는 가드 다음에 업로드를 읽습니다. 그래서 본문을 읽지 않는 라우트로 보낸 업로드는 업로드가 끝나기 전에 응답을 받으며, 나머지를 보내기 전에 `drain`을 기다리는 Node `http` 클라이언트는 실제 Nest에서처럼 거기서 멈출 수 있습니다.
@@ -250,7 +250,7 @@ Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-
 
 ## 다음 {#next}
 
-소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(`main`에서 19개, 0.17.2에서 17개가 `check` 통과)를 향합니다.
+소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(0.18.0에서 19개가 `check` 통과)를 향합니다.
 
 - **`engine-js` 진행 여부 스파이크 완료: 진행하지 않음**(2026-12-24). cargo 기능 뒤의 QuickJS가 zod와 uuid를 +1.2 MB로 Node와 바이트 단위까지 같게 실행했지만, 허용 목록의 순수 패키지가 없애는 실제 앱 진단은 11,478개 중 56개(0.49%)이고 샘플과 앱은 하나도 움직이지 않습니다. 앱에 남은 것이 패키지 호출이 될 때 다시 볼 만합니다: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - 그다음 소유자가 순서를 정할 후보: **M17c, 결과를 기다리지 않는 promise**(`void p`와 await하지 않고 둔 promise, 처리되지 않은 거부에서 Node가 무너지는 동작까지: M17b 범위 보고서에서 보이는 위치 143곳과 75곳, M17b의 타이머 위치 뒤에서 더 드러남). 샘플 `18-context`와 `28-sse`는 [M19](#m19)와 [M20](#m20)입니다.

@@ -198,7 +198,7 @@ M21 (0.17.0), `sample-35-zod-validation` (20/20),
 `sample-36-valibot-serializer` (3/3), `standard-schema-zod` (54/54) and
 `standard-schema-valibot` (22/22), and the four of M22 (0.17.0), `sample-15-mvc`
 (9/9), `views` (31/31), `views-production` (7/7) and `views-extension` (11/11), and the
-sixteen of M23 (on `main`), `sample-10-fastify` (20/20), `sample-17-mvc-fastify` (15/15),
+sixteen of M23 (0.18.0), `sample-10-fastify` (20/20), `sample-17-mvc-fastify` (15/15),
 `fastify-edge` (299/299), `fastify-prefix` (29/29), `fastify-static` (445/445),
 `fastify-views` (66/66), `fastify-views-production` (111/111), `fastify-packages` (59/59),
 `fastify-typeorm` (31/31), `fastify-prisma` (30/30), `fastify-top-level` (6/6),

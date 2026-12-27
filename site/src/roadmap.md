@@ -225,7 +225,7 @@ The second half of the owner's call of 2026-12-24: the sample `15-mvc`. Done and
 
 ## M23: Nest on the Fastify adapter {#m23}
 
-The two samples on Nest's other HTTP adapter, `10-fastify` and `17-mvc-fastify`, and the server below both adapters. On `main`, not released (npm has 0.17.2):
+The two samples on Nest's other HTTP adapter, `10-fastify` and `17-mvc-fastify`, and the server below both adapters. Done and released in 0.18.0 on 2026-12-28:
 
 105. **Applications on `new FastifyAdapter()`** (IR 36 / LIR 31), from Nest 12.6.2 on: find-my-way's routing with Fastify's `400`, `404` and `414`, the content type parsers with their errors and the 1 MiB limit, fast-querystring's `@Query()`, the headers of `reply.send()`, Fastify's request in guards, interceptors and `@Req()`, and `app.listen(port)` on `localhost` only ([packages](./packages#nestjs-platform-fastify)). Every Nest release from 12.0.0 to 12.7.6 was probed over raw sockets; below 12.6.2 the adapter is refused naming the installed release.
 106. **Static files and views on Fastify** (IR 37 / LIR 32): `app.useStaticAssets({ root, prefix })` as @fastify/static serves them, and `app.setViewEngine({ engine: { handlebars }, templates })` with `@Render()` as @fastify/view renders them, for M22's subset of Handlebars.
@@ -238,7 +238,7 @@ The two samples on Nest's other HTTP adapter, `10-fastify` and `17-mvc-fastify`,
 
 ### What changes for an application on Express {#m23-express}
 
-Built again with `main`, an application on Express answers these as Nest does on Node:
+Built again with 0.18.0, an application on Express answers these as Nest does on Node:
 
 - A body that breaks off or is malformed gets Node's `400` and its connection closes; a handler whose body a parser reads does not run.
 - Middleware, guards and `404`s answer before the body has arrived, and multer reads an upload after the guards. So an upload to a route that never reads its body is answered before the upload ends, and a client on Node's `http` that waits for `drain` before it sends the rest can stop there, as it does with real Nest.
@@ -250,7 +250,7 @@ Built again with `main`, an application on Express answers these as Nest does on
 
 ## Next
 
-In the owner's order, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far), and the 39 official samples (19 pass `check` on `main`, 17 with 0.17.2).
+In the owner's order, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far), and the 39 official samples (19 pass `check` with 0.18.0).
 
 - **The `engine-js` go/no-go spike is done: no-go** (2026-12-24). QuickJS behind a cargo feature ran zod and uuid byte-exact with Node for +1.2 MB, but allowlisted pure packages clear 56 of the 11,478 real-app diagnostics (0.49%) and move no sample and no app; it is worth revisiting once package calls are what is left in an app: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - Then candidates for the owner to order: **M17c, fire-and-forget promises** (`void p` and promises left unawaited, with Node's crash on an unhandled rejection: 143 and 75 visible sites in the M17b scope report, more surfacing behind M17b's timer sites); the samples `18-context` and `28-sse` are [M19](#m19) and [M20](#m20).
