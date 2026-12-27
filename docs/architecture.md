@@ -3181,7 +3181,7 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 26; what each version added:
+**Versioning.** `LIR_VERSION` (now 32; what each version added:
 [history/milestones.md](history/milestones.md#lir-versions)) changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -3484,24 +3484,21 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 84 apps match real Nest in engine
-mode (5141/5141 cases at `3937c19`, the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 100 apps match real Nest in engine
+mode (6504/6504 cases at `795de70` (M23), the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
-the 16 wiring errors, the 4 shutdown scenarios, the 6 checks of Observe's log lines, the 108
-startup scenarios, the 14 runs of the application's `Logger` lines and the 9 scheduler
-scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
-`difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, `difftest/schedule.mjs`,
+the 16 wiring errors, the 5 shutdown scenarios (at `01c6a6b`), the 6 checks of Observe's log lines, the 116
+startup scenarios, the 15 runs of the application's `Logger` lines, the 9 scheduler
+scenarios and the 1,229 rows over raw sockets (also at `01c6a6b`; `node difftest/run.mjs`, `difftest/wiring.mjs`,
+`difftest/shutdown.mjs`, `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`,
+`difftest/schedule.mjs`, `difftest/wire.mjs`,
 engine mode by default; `--native` runs the same checks on the native build). In the corpus, the
-same 10 of 39 nestjs/nest samples build and the same 7 match in both modes, and the 29
-others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
-`check` passes for 14 at `47e89fe` (M20): those 10, `11-swagger` and `19-auth-jwt`
-(since M16), whose copies match in the difftest, `29-file-upload` (since M16b,
-unchanged), and `27-scheduling` (since M17), whose copy matches in `difftest/schedule.mjs`;
-since M16 the sample corpus ran again only for `18-context` (M19, now `matches`) and
-`28-sse` (M20, `builds`: it listens on the fixed port 3000; its copy matches in the difftest).
-None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, 21 of them in their modules, measured at `ffb3f35` (M17b)
+same 19 of 39 nestjs/nest samples build and the same 7 match in both modes, and the 20
+others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)),
+measured at `795de70`; `check` passes for the same 19.
+None of the 42 apps of the real-app corpus gets that far yet: the 40 that install all stop
+in the frontend, 24 of them in their modules, measured at `795de70`
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -3774,7 +3771,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-32; what each version added:
+38; what each version added:
 [history/milestones.md](history/milestones.md#ir-versions)). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.

@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 84 apps match in both modes (5141/5141 each, at
-`3937c19`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 100 apps match in both modes (6504/6504 each, at
+`795de70`, M23), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (117/117), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -197,17 +197,25 @@ M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6), and t
 M21 (0.17.0), `sample-35-zod-validation` (20/20),
 `sample-36-valibot-serializer` (3/3), `standard-schema-zod` (54/54) and
 `standard-schema-valibot` (22/22), and the four of M22 (0.17.0), `sample-15-mvc`
-(9/9), `views` (31/31), `views-production` (7/7) and `views-extension` (11/11).
+(9/9), `views` (31/31), `views-production` (7/7) and `views-extension` (11/11), and the
+sixteen of M23 (on `main`), `sample-10-fastify` (20/20), `sample-17-mvc-fastify` (15/15),
+`fastify-edge` (299/299), `fastify-prefix` (29/29), `fastify-static` (445/445),
+`fastify-views` (66/66), `fastify-views-production` (111/111), `fastify-packages` (59/59),
+`fastify-typeorm` (31/31), `fastify-prisma` (30/30), `fastify-top-level` (6/6),
+`bootstrap-top-level` (6/6), `uploaded-file` (63/63), `fastify-uploaded-file` (44/44),
+`sse-middleware` (66/66) and `sse-cors` (73/73).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
-`sample-18-context`, `context` and `context-rethrow`, which only `startup.mjs` runs. M6 kept the list of engine-mode apps in
+`sample-18-context`, `context` and `context-rethrow`, which only `startup.mjs` runs, nor M23's
+`wire-express`, `wire-mounted` and `wire-fastify`, which only `wire.mjs` runs, and
+`shutdown-answers`, which only `shutdown.mjs` runs. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
-`node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
-(below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 14/14 and 9/9 in both modes
-(at `10da02e`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+`node difftest/startup.mjs`, `node difftest/logs.mjs`, `node difftest/schedule.mjs` and
+`node difftest/wire.mjs` (below) take the same flags and match 16/16, 5/5, 6/6, 116/116, 15/15,
+9/9 and 1,229/1,229 in both modes (at `795de70`, M23, but `shutdown.mjs` and `wire.mjs` at `01c6a6b`; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -1081,7 +1089,7 @@ they compile against 12.0.0's types, where Nest ignores the option.
 
 - `difftest/apps/sample-10-fastify` (its own `package.json`, `@nestjs/platform-fastify`
   12.6.3): **20/20 matched** (M23). The official sample; the one change is the port.
-- `difftest/apps/fastify-edge`: **287/287 matched** (M23). Where Fastify and Express
+- `difftest/apps/fastify-edge`: **299/299 matched** (M23). Where Fastify and Express
   differ: every kind of reply, find-my-way's matching, the content type parsers and their
   errors, fast-querystring, the request in guards and interceptors.
 - `difftest/apps/fastify-prefix`: **29/29 matched** (M23). A global prefix with excluded
@@ -1090,7 +1098,7 @@ they compile against 12.0.0's types, where Nest ignores the option.
 - `difftest/apps/sample-17-mvc-fastify` (its own `package.json`, @fastify/static 10.1.12,
   @fastify/view 12.0.1, handlebars 4.7.10): **15/15 matched** (M23). nestjs/nest's
   `17-mvc-fastify` unchanged but the port: the page, `HEAD`, the static file, the 404s.
-- `difftest/apps/fastify-static`: **441/441 matched** (M23). Six static mounts with other
+- `difftest/apps/fastify-static`: **445/445 matched** (M23). Six static mounts with other
   options beside routes under their prefixes: paths and their spellings, percent-decoding,
   methods, conditions, ranges, content types, files without permission, files made and
   removed while the servers run. What another case of a name answers depends on the file
@@ -1102,9 +1110,23 @@ they compile against 12.0.0's types, where Nest ignores the option.
   `NODE_ENV=production`): **111/111 matched** (M23). Templates kept after an edit and a
   deletion, a missing view that is not, and the 51st view that pushes out the first.
 
-The last four also match under Node.js 22.24.0 and 24.24.0, and with `@nestjs/*` 12.6.2,
+The four of static files and views also match under Node.js 22.24.0 and 24.24.0, and with `@nestjs/*` 12.6.2,
 @fastify/static 10.1.10, @fastify/view 10.0.0 and handlebars 4.7.6, with 12.6.3 and
 @fastify/view 11.0.0, with 12.7.0 and 11.1.1, and with 12.7.6 and the newest of each.
+- `difftest/apps/fastify-packages`: **59/59 matched** (M23). The packages accepted on
+  Fastify: `@nestjs/jwt`, `@nestjs/event-emitter`, `@nestjs/schedule` with `cron`, the
+  decorators of `@nestjs/swagger`, zod and valibot.
+- `difftest/apps/fastify-typeorm` (**31/31**) and `difftest/apps/fastify-prisma` (**30/30**,
+  M23): Fastify's query, parameter and form objects handed to TypeORM and to Prisma, with
+  the statement log and the table dump.
+- `difftest/apps/bootstrap-top-level` and `difftest/apps/fastify-top-level`: **6/6 matched**
+  each (M23). `const app = await NestFactory.create()` at the top level of `main.ts`, and
+  methods called in place on what `app.get(X)` returns.
+- `difftest/apps/uploaded-file` (**63/63**) and `difftest/apps/fastify-uploaded-file`
+  (**44/44**, M23): `@UploadedFile()` and `@UploadedFiles()` of what a guard, a middleware
+  or a decorator put on the request, and `ParseFilePipe` over it.
+- `difftest/apps/sse-middleware` (**66/66**) and `difftest/apps/sse-cors` (**73/73**, M23):
+  the heads of `@Sse()` streams behind application middleware and `app.enableCors()`.
 - `difftest/apps/sample-15-mvc` (its own `package.json`, hbs 4.4.0): **9/9 matched** (M22).
   nestjs/nest's `15-mvc` unchanged but the port: the rendered page, `HEAD`, `304`, and the
   static files beside it.
@@ -1312,7 +1334,7 @@ ignored and the mount path not stripped, and `tests/cookie_parser.rs` failing wi
 `run.mjs` starts each server and then only sends requests; what the bootstrap does
 before and right after it listens is checked by `node difftest/startup.mjs` (since
 0.3.0; `--native` for the native build, app names to run some, `--show` to print
-what each scenario wrote). Each of its **108 scenarios** (93 before M19) starts real Nest
+what each scenario wrote). Each of its **116 scenarios** (108 before M23, 93 before M19) starts real Nest
 (`node dist/main.js`) and the binary of a difftest app one after the other on the same
 port, with the scenario's variables, and compares:
 
@@ -1399,8 +1421,9 @@ outside it on a selected one; `FAIL_INIT` and `FAIL_HOOK` make `onModuleInit` an
 shutdown hook throw or reject) and `context-rethrow` 2 (`abortOnError: false` with
 `bufferLogs`: `useLogger()` flushes, Nest's errors are caught with their text; a failed
 `init()` flushes the buffer to the handler, status 3). `compareExits()` runs one such
-scenario for corpus/run.mjs (`"exits": true` cases). **108/108 matched** in engine mode
-and with `--native` at `82e1cab`; the 15 context scenarios also at `@nestjs/core` 12.0.1
+scenario for corpus/run.mjs (`"exits": true` cases). M23 added 8, of `fastify-edge` and
+`fastify-prefix`: the listening address, bad and taken ports, a host and the callback of
+`listen()`. **116/116 matched** in engine mode and with `--native` at `795de70`; the 15 context scenarios also at `@nestjs/core` 12.0.1
 (12.0.0's JavaScript) and 12.7.6 in both modes (a scratch probe).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
@@ -1509,6 +1532,10 @@ reset one after another, and, with shutdown hooks, a `SIGTERM` after a reset upl
 Node answers and builds nothing else. Last, per application, the binary gets four bodies of
 64 MiB that no parser may keep, and its memory may grow by 32 MiB at most.
 
+**1,229/1,229 rows as expected** in both modes, under Node.js 22.24.0 and 26.15.0 (at
+`01c6a6b`): `wire-express` 556, `wire-mounted` 226, `wire-fastify` 447; 16 of them are pinned
+[known differences](diagnostics.md#known-differences).
+
 ## Scheduled jobs: `difftest/schedule.mjs`
 
 Jobs of `@nestjs/schedule` write lines on their own clock, and the official sample
@@ -1580,8 +1607,8 @@ repository's `node_modules` changed other apps' TypeScript results), are install
 checked with `nest-ultrafast check --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `ffb3f35` in M17b; 41 stop with located diagnostics, 21 of them in
-their modules, and one cannot be installed). An app
+42, measured again at `795de70` in M23; 40 stop with located diagnostics, 24 of them in
+their modules, and two cannot be installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
 
@@ -1631,6 +1658,8 @@ tests, in the job that caches each difftest app's generated cargo project:
     ([above](#logger-lines)).
 14. `node difftest/schedule.mjs --native`: the lines of `@nestjs/schedule`'s jobs (since
     M17, [above](#scheduled-jobs-difftestschedulemjs)).
+15. `node difftest/wire.mjs --native`: the bytes of connections (since M23,
+    [above](#raw-connections-difftestwiremjs)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an
@@ -1748,7 +1777,7 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    than tested` or `OUT OF RANGE`; Express's own dependencies are listed for reference.
 3. `nest-ultrafast check` on every difftest app (any refusal or `NU0010` fails it), then
    per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs`, since
-   M16 `startup.mjs` and `logs.mjs`, and since M17 `schedule.mjs`, then
+   M16 `startup.mjs` and `logs.mjs`, since M17 `schedule.mjs` and since M23 `wire.mjs`, then
    `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config --test
    jwt --test file_type --test file_type_inflate --test cron` (since M11 also the
    jsonwebtoken and ms ports, since M16b the file-type port and its inflater against the

@@ -12,7 +12,7 @@ the site's [roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html) 
 
 The IR is the versioned JSON document between the frontend and the translator
 ([architecture.md, Why an IR boundary](../architecture.md#why-an-ir-boundary)); `irVersion`
-is 32. What each version added: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+is 38. What each version added: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -41,11 +41,15 @@ installed `@nestjs/platform-express` wraps static files in `serveFiles()`; M16b'
 fixes the installed Nest core has; M17b's 32 the timer globals as `builtin` calls whose
 callback is a `function` argument, `Timeout` receivers, and `package` calls of `new`
 and of statics (`cron.job`, `cron.from`, `cron.time`) carrying function values and cron's
-release switches.
+release switches; M19's 33 `bootstrap.context`, a standalone application context; M21's 34
+the schemas of the Standard Schema pipe and serializer; M22's 35 the view calls of the
+bootstrap and `@Render()` as a field of the route; M23's 36 the adapter, 37 Fastify's
+static mounts and views, and 38 `Receiver::Value`, a method called in place on what
+`app.get(X)` returns. M20 changed none.
 
 ## LIR versions
 
-`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 27. What each version
+`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 32. What each version
 added: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
@@ -67,7 +71,9 @@ stays 30. M18 LIR 26 `Bootstrap.releases` (left out of the JSON when every switc
 and `GlobalPrefix.written`, the global prefix as the application wrote it. M17b LIR 27 the
 timer ids in `lir::BUILTINS` and the `Timeout` receiver, and `schedule::Kind::Cron.release`
 (cron's two switches for decorator jobs); its `schedule::Text` for environment reads is an
-untagged enum, so constants serialize as before and needed no new version.
+untagged enum, so constants serialize as before and needed no new version. M19 LIR 28
+`Bootstrap.context`; M21 LIR 29 the schemas; M22 LIR 30 the view calls and the route's view;
+M23 LIR 31 the adapter and LIR 32 Fastify's static mounts and views.
 
 ## M17b: jobs made at run time and Node's timers
 

@@ -147,7 +147,15 @@ the difftest app `sample-28-sse` (6/6 in both modes). `results.json` recorded 10
 7 match. In the same way `35-zod-validation` and `36-valibot-serializer` (at `949683e`, M21) and
 `15-mvc` (at `222cbb7`, M22), all on port 3000 without a cases file, `builds` in both modes; their
 copies `sample-35-zod-validation` (20/20), `sample-36-valibot-serializer` (3/3) and
-`sample-15-mvc` (9/9) match in the difftest. `results.json` records 13/39 build, 7 match.
+`sample-15-mvc` (9/9) match in the difftest. `results.json` recorded 13/39 build, 7 match.
+
+At `795de70` (M23, on `main`; Node.js 26.15.0) 33 apps were run again in both modes, all but
+the six with cases on the fixed port 3000 (`01`, `20`, `21`, `24`, `25`, `30`), which keep the
+entries above; copies of these on another port match, 102/102 cases in both modes. New in
+`builds`: `10-fastify` and `17-mvc-fastify` (M23; their copies `sample-10-fastify`, 20/20, and
+`sample-17-mvc-fastify`, 15/15, match in the difftest), and `11-swagger`, `19-auth-jwt`,
+`27-scheduling` and `29-file-upload`, supported since M16 to M17. `results.json` now records
+19/39 build, 7 match, and 20 `unsupported` with the same diagnostics in both modes.
 
 What each app's cases cover (they are the same files in both modes):
 
@@ -311,6 +319,8 @@ the M4 `results.json`:
 
 ### What blocks the 31 `unsupported` apps
 
+The 31 of the last full run, before M16; 20 are left at `795de70`.
+
 Each app was classified by the diagnostics it still has: does any of them need the runtime
 of a package other than Nest's core, common and Express platform (which nest-ultrafast
 would have to reimplement), or are they all in the application and Nest's core?
@@ -319,23 +329,24 @@ would have to reimplement), or are they all in the application and Nest's core?
   `30-event-emitter` were among them): websockets (`02-gateways`, `16-gateways-ws`),
   microservices and gRPC (`03-microservices`, `04-grpc`), TypeORM (`05-sql-typeorm`,
   `13-mongo-typeorm`), Mongoose (`06-mongoose`, `14-mongoose-base`), Sequelize
-  (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`), Swagger (`11-swagger`),
+  (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`; both build since M23, on `main`), Swagger
+  (`11-swagger`; builds since M16),
   GraphQL (`12-graphql-schema-first`, `22-graphql-prisma`, `23-graphql-code-first`,
   `31-graphql-federation-code-first`, `32-graphql-federation-schema-first`,
-  `33-graphql-mercurius`), the `hbs` view engine (`15-mvc`; builds since M22, on `main`), `@nestjs/jwt`
+  `33-graphql-mercurius`), the `hbs` view engine (`15-mvc`; builds since M22, 0.17.0), `@nestjs/jwt`
   (`19-auth-jwt`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
   (`29-file-upload`), zod and valibot
   behind Nest's standard-schema pipe and interceptor (`35-zod-validation`,
-  `36-valibot-serializer`; both build since M21, on `main`), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
+  `36-valibot-serializer`; both build since M21, 0.17.0), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
   `@nestjs/webhooks` with drizzle (`38-webhooks`), and `@nestjs/storage`
   (`39-file-storage`; its `@nestjs/config` use translates since M9).
 - **Application and Nest core only, 3 apps, not small:** `09-babel-example` is built with
   Babel and has no `tsconfig.json` (the frontend reads TypeScript projects);
   `18-context` was a standalone application context (`createApplicationContext`,
-  `app.get()`, no HTTP server; supported and matching since M19, on `main`); `28-sse`
+  `app.get()`, no HTTP server; supported and matching since M19, 0.16.0); `28-sse`
   needed `NestFactory.create()` options (`forceCloseConnections`), a server-sent-event
   stream over RxJS `interval()`, `@Res()` and a `readFileSync` of its HTML page (it
-  builds since M20, on `main`).
+  builds since M20, 0.16.0).
 
 ## Dependency injection blockers, measured before M4
 
