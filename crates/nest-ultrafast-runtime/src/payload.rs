@@ -48,7 +48,7 @@ impl std::error::Error for Broken {}
 pub(crate) struct Payload {
     incoming: Incoming,
     /// What came while [`Payload::expected`] asked for the body.
-    first: Option<Bytes>,
+    first: Option<Result<Bytes, Broken>>,
     talk: Arc<Talk>,
 }
 
@@ -79,16 +79,35 @@ impl Payload {
             std::task::Poll::Ready(frame)
         })
         .await;
-        if let std::task::Poll::Ready(Some(Ok(frame))) = frame {
-            self.first = frame.into_data().ok();
+        // It sends the `100 Continue` after this turn. A body that is broken already ends
+        // the connection, which would forget it.
+        let mut sent = false;
+        std::future::poll_fn(|cx| {
+            if std::mem::replace(&mut sent, true) {
+                return std::task::Poll::Ready(());
+            }
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        })
+        .await;
+        if let std::task::Poll::Ready(Some(frame)) = frame {
+            self.first = match frame {
+                Ok(frame) => frame.into_data().ok().map(Ok),
+                Err(_) => Some(Err(Broken)),
+            };
         }
     }
 
     /// The next bytes, `None` at the end.
     async fn next(&mut self) -> Result<Option<Bytes>, Broken> {
         self.talk.body(Holder::Reader);
-        if let Some(first) = self.first.take() {
-            return Ok(Some(first));
+        match self.first.take() {
+            Some(Ok(first)) => return Ok(Some(first)),
+            Some(Err(Broken)) => {
+                self.first = Some(Err(Broken));
+                return Err(Broken);
+            }
+            None => {}
         }
         loop {
             if self.incoming.is_end_stream() {

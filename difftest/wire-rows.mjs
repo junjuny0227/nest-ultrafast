@@ -36,6 +36,18 @@ function broken(target) {
   ]);
 }
 
+/** Broken bodies behind `Expect: 100-continue`: no handler gets a part of one. */
+function brokenExpected(target) {
+  const expected = (type, ...headers) => post(target, type, ...headers, 'Expect: 100-continue');
+  return TYPES.flatMap(([kind, type, body]) => [
+    { name: `${target}, ${kind}, Expect: a chunk size that is no number`, steps: [`${expected(type, CHUNKED)}zz\r\n`, NEXT] },
+    { name: `${target}, ${kind}, Expect: a malformed second chunk, in one piece`, steps: [`${expected(type, CHUNKED)}${chunk(body)}zz\r\n`, NEXT] },
+    { name: `${target}, ${kind}, Expect: a chunk size that is no number, after 100`, steps: [expected(type, CHUNKED), 'zz\r\n', NEXT] },
+    { name: `${target}, ${kind}, Expect: a declared body that breaks off`, steps: [expected(type, length(30)) + body, 'FIN'] },
+    { name: `${target}, ${kind}, Expect: a declared body of which nothing comes`, steps: [{ send: expected(type, length(30)), then: 'FIN' }] },
+  ]);
+}
+
 /** Chunk extensions and trailers, which no application sees, up to what Node takes. */
 function framing(target, type, body) {
   const start = post(target, type, CHUNKED);
@@ -260,6 +272,7 @@ const EXPRESS = {
 export const ROWS = {
   'wire-express': {
     ...EXPRESS,
+    'broken bodies, Expect': [...brokenExpected('/body'), ...brokenExpected('/any')],
     ...HEADS,
     middleware: [
       ...unread('middleware that answers', (...headers) => post('/early', JSON_TYPE, ...headers)),
@@ -295,6 +308,7 @@ export const ROWS = {
   'wire-fastify': {
     ...HEADS,
     'broken bodies': [...broken('/body'), ...broken('/nope')],
+    'broken bodies, Expect': [...brokenExpected('/body'), ...brokenExpected('/nope')],
     'whole bodies': [...whole('/body'), ...framing('/body', JSON_TYPE, '{"a":1}'), ...framing('/nope', 'a/b', 'hello')],
     'unread bodies': [
       ...unread('GET with a body', (...headers) => head('GET', '/', ...headers)),
