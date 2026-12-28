@@ -179,6 +179,17 @@ Since 0.18.0 (M23):
 - **Request targets and ports on Fastify.** An absolute-form target (`GET http://host/path`) answers a logged 500, where Node routes it; what follows a `#` in the target is part of the query string in Node, and the binary never sees it. `app.listen()` with a string that is no number (`PORT=abc`) listens on a Unix socket of that name in Node; the binary's start fails and says so.
 - **Static files and views on Fastify.** A file is read whole before it is sent, where Fastify streams it. A view that reads a property of a `Date` or another object of a built-in class answers a logged 500 (Node renders it empty), as does one that changed, after the build, into a template that is not supported.
 
+### Custom pipes that read `metatype`, 0.1.0 to 0.18.0 {#pipe-metatype}
+
+Releases 0.1.0 to 0.18.0 give some of the application's own pipes a wrong `metatype`, without a diagnostic. This is fixed on `main` and will be in the next release: `metadata` is then an ordinary object with Nest's four keys, and `metatype` is what Nest gives. After upgrading, rebuild and redeploy, since the runtime is in the binary.
+
+Affected are pipes that take `metatype` out of the parameter by destructuring (`{ metatype }: ArgumentMetadata`, since 0.4.0) or read it from a parameter that is `any` or has no type (since 0.1.0). Nest's own `ValidationPipe` is not affected by this. In the same releases, a parameter typed `number | null` counts as `Number` (in Nest `Object`), so `ValidationPipe` with `transform: true` converts it, and a DTO imported with `import type` counts as `Object` (in Nest `Function`); both are fixed too.
+
+Without upgrading (checked with 0.4.0 and 0.18.0 from npm):
+
+- **Find them**: search the sources for `metatype`. Where the parameter is written `metadata: ArgumentMetadata` and the body reads `metadata.metatype`, these releases refuse the line with an [`NU0004`](./diagnostics#nu0004), so the build shows each place.
+- **Change them**: use Nest's `ValidationPipe` with class-validator's decorators; or do not read `metatype`, and put the pipe only on the parameters it is for (`@Body(AgePipe)`); or decide by `type`, which is right in every release, as `data` is.
+
 ## Postgres and TypeORM {#typeorm}
 
 Since 0.7.0 (M13), with [`@nestjs/typeorm`](./packages#nestjs-typeorm) and the postgres driver. The binary talks to Postgres itself, as node-pg 8 does, and builds TypeORM's statements as the installed TypeORM (0.3.x or 1.x) does. Prisma has [its own section](#prisma).

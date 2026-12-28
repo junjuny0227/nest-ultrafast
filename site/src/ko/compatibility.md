@@ -179,6 +179,17 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **Fastify의 요청 대상과 포트.** absolute-form 대상(`GET http://host/path`)에 바이너리는 로그를 남기는 500으로 응답하고, Node는 라우팅합니다. 대상에서 `#` 뒤에 오는 것은 Node에서는 쿼리 문자열의 일부이고, 바이너리는 보지 못합니다. 숫자가 아닌 문자열(`PORT=abc`)을 받은 `app.listen()`은 Node에서 그 이름의 Unix 소켓에서 listen하지만, 바이너리는 그렇다고 알리며 시작에 실패합니다.
 - **Fastify의 정적 파일과 뷰.** Fastify는 파일을 스트리밍하지만 바이너리는 보내기 전에 전부 읽습니다. `Date`나 내장 클래스의 다른 객체의 속성을 읽는 뷰에는 로그를 남기는 500으로 응답하고(Node는 빈 문자열로 렌더링), 빌드 뒤에 지원하지 않는 템플릿으로 바뀐 뷰도 그렇습니다.
 
+### `metatype`을 읽는 커스텀 파이프, 0.1.0~0.18.0 {#pipe-metatype}
+
+0.1.0부터 0.18.0까지의 릴리스는 애플리케이션이 직접 만든 일부 파이프에 잘못된 `metatype`을 주며, 진단도 내지 않습니다. `main`에서는 고쳤고 다음 릴리스에 들어갑니다. 고친 뒤의 `metadata`는 Nest의 키 네 개를 가진 평범한 객체이고, `metatype`은 Nest가 주는 값과 같습니다. 런타임이 바이너리 안에 있으니 업그레이드한 뒤 다시 빌드해 배포하세요.
+
+영향을 받는 것은 파라미터에서 `metatype`을 구조 분해로 꺼내거나(`{ metatype }: ArgumentMetadata`, 0.4.0부터) `any`이거나 타입이 없는 파라미터에서 읽는(0.1.0부터) 파이프입니다. Nest의 `ValidationPipe`는 이 문제의 영향을 받지 않습니다. 같은 릴리스에서 `number | null` 타입의 파라미터는 `Number`로 취급되어(Nest에서는 `Object`) `transform: true`를 준 `ValidationPipe`가 값을 변환하고, `import type`으로 가져온 DTO는 `Object`로 취급됩니다(Nest에서는 `Function`). 둘 다 고쳤습니다.
+
+업그레이드하지 않고 할 수 있는 일(npm의 0.4.0과 0.18.0으로 확인):
+
+- **찾기**: 소스에서 `metatype`을 검색하세요. 파라미터가 `metadata: ArgumentMetadata`이고 본문이 `metadata.metatype`을 읽으면 이 릴리스들은 그 줄을 [`NU0004`](./diagnostics#nu0004)로 거부하므로, 빌드가 위치를 하나씩 알려 줍니다.
+- **바꾸기**: class-validator 데코레이터와 함께 Nest의 `ValidationPipe`를 쓰거나, `metatype`을 읽지 않고 파이프를 필요한 파라미터에만 붙이거나(`@Body(AgePipe)`), `type`으로 판단하세요. `type`과 `data`는 모든 릴리스에서 올바릅니다.
+
 ## Postgres와 TypeORM {#typeorm}
 
 0.7.0(M13)부터, [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 [따로 정리](#prisma)했습니다.

@@ -128,7 +128,7 @@ Still refused, each where it is written ([diagnostics](./diagnostics#nu0004)): t
 
 ### Pipes and `ValidationPipe` {#pipes}
 
-- Pipe classes of the application (`PipeTransform`, sync or async, with dependencies), `@UsePipes` on controllers and handlers, pipes on parameters, `app.useGlobalPipes()` and `APP_PIPE`, applied in Nest's order (global, class, method, parameter) and with Nest's `ArgumentMetadata` (`type`, `data`, `metatype`). <span class="nu-since">since 0.1.0 (M3b)</span>
+- Pipe classes of the application (`PipeTransform`, sync or async, with dependencies), `@UsePipes` on controllers and handlers, pipes on parameters, `app.useGlobalPipes()` and `APP_PIPE`, applied in Nest's order (global, class, method, parameter) and with Nest's `ArgumentMetadata` (`type`, `data`, `metatype`; releases to 0.18.0 give some pipes a wrong `metatype`: [which, and what to do](./compatibility#pipe-metatype)). <span class="nu-since">since 0.1.0 (M3b)</span>
 - `ValidationPipe` with class-validator DTOs: `IsString`, `IsInt`, `IsNumber`, `IsBoolean`, `IsNotEmpty`, `IsOptional`, `Min`, `Max` and `Length`, and the options `whitelist`, `forbidNonWhitelisted`, `transform`, `disableErrorMessages`, `forbidUnknownValues`, `skipMissingProperties` and `stopAtFirstError`. The 400 bodies match Nest's, message order included. <span class="nu-since">since 0.1.0 (M3b)</span>
 
 ### Guards {#guards}

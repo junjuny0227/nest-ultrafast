@@ -128,7 +128,7 @@ description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플�
 
 ### 파이프와 `ValidationPipe` {#pipes}
 
-- 애플리케이션의 파이프 클래스(`PipeTransform`, 동기나 비동기, 의존성 포함), 컨트롤러와 핸들러의 `@UsePipes`, 파라미터의 파이프, `app.useGlobalPipes()`와 `APP_PIPE`. Nest의 순서(전역, 클래스, 메서드, 파라미터)대로, Nest의 `ArgumentMetadata`(`type`, `data`, `metatype`)와 함께 적용됩니다. <span class="nu-since">0.1.0(M3b)부터</span>
+- 애플리케이션의 파이프 클래스(`PipeTransform`, 동기나 비동기, 의존성 포함), 컨트롤러와 핸들러의 `@UsePipes`, 파라미터의 파이프, `app.useGlobalPipes()`와 `APP_PIPE`. Nest의 순서(전역, 클래스, 메서드, 파라미터)대로, Nest의 `ArgumentMetadata`(`type`, `data`, `metatype`)와 함께 적용됩니다. 0.18.0까지의 릴리스는 일부 파이프에 잘못된 `metatype`을 줍니다([대상과 할 일](./compatibility#pipe-metatype)). <span class="nu-since">0.1.0(M3b)부터</span>
 - class-validator DTO를 쓰는 `ValidationPipe`: `IsString`, `IsInt`, `IsNumber`, `IsBoolean`, `IsNotEmpty`, `IsOptional`, `Min`, `Max`, `Length`, 그리고 옵션 `whitelist`, `forbidNonWhitelisted`, `transform`, `disableErrorMessages`, `forbidUnknownValues`, `skipMissingProperties`, `stopAtFirstError`. 400 본문은 메시지 순서까지 Nest와 같습니다. <span class="nu-since">0.1.0(M3b)부터</span>
 
 ### 가드 {#guards}

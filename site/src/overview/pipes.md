@@ -53,7 +53,7 @@ A DTO has only fields without initializers, each with the decorators above and n
 
 ## Pipes of the application
 
-Classes implementing `PipeTransform`, sync or `async`, with dependencies, in `@UsePipes` on controllers and handlers, on parameters, in `app.useGlobalPipes()` and as `APP_PIPE`. `transform(value, metadata)` gets Nest's `ArgumentMetadata` (`type`, `data`, `metatype`).
+Classes implementing `PipeTransform`, sync or `async`, with dependencies, in `@UsePipes` on controllers and handlers, on parameters, in `app.useGlobalPipes()` and as `APP_PIPE`. `transform(value, metadata)` gets Nest's `ArgumentMetadata` (`type`, `data`, `metatype`). Releases to 0.18.0 give some pipes a wrong `metatype`: [which, and what to do](../compatibility#pipe-metatype).
 
 ```ts [difftest/apps/pipeline/src/common/parse-id.pipe.ts]
 @Injectable()

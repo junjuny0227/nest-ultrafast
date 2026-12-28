@@ -53,7 +53,7 @@ DTO에는 초기화식 없는 필드만 있어야 하고, 각 필드는 위의 �
 
 ## 애플리케이션의 파이프 {#pipes-of-the-application}
 
-`PipeTransform`을 구현한 클래스는 동기든 `async`든, 의존성이 있든 없든 쓸 수 있습니다. 컨트롤러와 핸들러의 `@UsePipes`, 파라미터, `app.useGlobalPipes()`, `APP_PIPE`에서 동작합니다. `transform(value, metadata)`는 Nest의 `ArgumentMetadata`(`type`, `data`, `metatype`)를 받습니다.
+`PipeTransform`을 구현한 클래스는 동기든 `async`든, 의존성이 있든 없든 쓸 수 있습니다. 컨트롤러와 핸들러의 `@UsePipes`, 파라미터, `app.useGlobalPipes()`, `APP_PIPE`에서 동작합니다. `transform(value, metadata)`는 Nest의 `ArgumentMetadata`(`type`, `data`, `metatype`)를 받습니다. 0.18.0까지의 릴리스는 일부 파이프에 잘못된 `metatype`을 줍니다([대상과 할 일](../compatibility#pipe-metatype)).
 
 ```ts [difftest/apps/pipeline/src/common/parse-id.pipe.ts]
 @Injectable()
