@@ -416,7 +416,7 @@ const VALUES = [
   ...['interval', 'timer'].flatMap((event) => [undefined, null, -5, '10', true].map((ms) => one(KINDS, event, { ms }, { wait: 40 }))),
   ...[undefined, null, -1, 1.5, '2', 'x'].map((count) => one(KINDS, 'take', { count })),
   ...[...WRONG, 0, false, 1.5, [104, 105], [1, '2', 300, -1, 'x', 1.7], { type: 'Buffer', data: [104, 105] }].map((data) => one(KINDS, 'send', { data })),
-  ...['map', 'buffer', 'text', 'binary', 'pieces'].map((kind) => one(KINDS, 'send-made', kind)),
+  ...['nothing', 'map', 'buffer', 'text', 'binary', 'pieces'].map((kind) => one(KINDS, 'send-made', kind)),
   one(KINDS, 'client'),
   // Node warns of the first `NaN` only.
   { name: 'timers of what is no number', fresh: true, wait: 40, steps: [{ listening: true }, KINDS, ask('interval', { ms: 'x' }), ask('timer', { ms: {} }), ask('interval', { ms: 'x' })] },

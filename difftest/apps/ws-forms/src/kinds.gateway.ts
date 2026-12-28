@@ -57,6 +57,7 @@ export class KindsGateway implements OnGatewayInit {
 
   @SubscribeMessage('send-made')
   sendMade(@ConnectedSocket() client: WebSocket, @MessageBody() kind: string): string {
+    if (kind === 'nothing') (client as any).send();
     if (kind === 'date') client.send(new Date(0) as unknown as string);
     if (kind === 'map') client.send(new Map([[1, 2]]) as unknown as string);
     if (kind === 'buffer') client.send(Buffer.from('ab'));
