@@ -69,8 +69,23 @@ pub mod probe {
     };
 }
 
+/// What [`Gateway::admit`] ends with.
+pub type Admitted = Box<dyn FnOnce(Option<Refusal>) + Send>;
+
+/// The error of a middleware: its `message` and its `data`.
+pub type Refusal = (crate::Value, crate::Value);
+
 /// The application behind a [`Namespace`]: a gateway, or several that share it.
 pub trait Gateway: Send + Sync {
+    /// The middleware of the namespace (`use()`): `done` gets what it refuses the client
+    /// with, the `message` and the `data` of its error.
+    fn admit(&self, _socket: &Arc<Socket>, done: Admitted) {
+        done(None);
+    }
+
+    /// The client of an [`admit`](Gateway::admit) does not connect.
+    fn turned_away(&self, _socket: &Arc<Socket>) {}
+
     /// The `connection` event: the client was sent its connect packet.
     fn connected(&self, socket: &Arc<Socket>);
 

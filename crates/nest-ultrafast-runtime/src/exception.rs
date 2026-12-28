@@ -308,6 +308,24 @@ impl Thrown {
         }
     }
 
+    /// Whether it is known to have no property `data`: Nest's exceptions, JavaScript's own
+    /// errors, and those of a package whose properties are all known.
+    #[cfg(feature = "socketio")]
+    pub(crate) fn has_no_data(&self) -> bool {
+        match self {
+            Thrown::Http { .. } | Thrown::String(_) => true,
+            Thrown::Error(error) => {
+                error.class == Some("WsException")
+                    || (error.exact
+                        && error.unprintable.is_none()
+                        && error.class.is_none()
+                        && error.fields.is_none()
+                        && error.shown.iter().all(|(name, _)| *name != "data"))
+            }
+            Thrown::Unsupported(_) | Thrown::Exit(_) => false,
+        }
+    }
+
     /// `exception.getError()` of a `WsException`, `None` for anything else.
     pub fn ws_error(&self) -> Option<Value> {
         match self {

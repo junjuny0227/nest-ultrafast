@@ -1005,6 +1005,8 @@ class Compiler {
     /** `afterInit(server)`, and the acknowledgements of a message handler (Socket.IO). */
     this.servers = new Set();
     this.acks = new Set();
+    /** The `next` of a middleware of Socket.IO. */
+    this.admits = new Set();
     /** What stands for the identity of a local function ([`Compiler.listener`]). */
     this.functionIds = new Map();
     /** Symbols the function assigns somewhere. */
@@ -1094,6 +1096,9 @@ class Compiler {
   statement(node) {
     if (ts.isEmptyStatement(node)) return [];
     if (ts.isBlock(node)) return [{ kind: 'block', body: this.statements(node.statements) }];
+    // `next(new X(...))` or `next(e)` of a middleware of Socket.IO.
+    const refused = ts.isExpressionStatement(node) || ts.isReturnStatement(node) ? this.refusedClient(node.expression) : null;
+    if (refused) return ts.isReturnStatement(node) ? [...refused, { kind: 'return', value: null }] : refused;
     // `next()`, `next(err)` or `return next(...)` of an application middleware.
     if ((ts.isExpressionStatement(node) || ts.isReturnStatement(node)) && node.expression && this.nextLocalOf(unwrap(node.expression))) {
       const out = this.nextStatements(node, unwrap(node.expression));
@@ -2840,6 +2845,7 @@ class Compiler {
       clients: this.clients,
       servers: this.servers,
       acks: this.acks,
+      admits: this.admits,
       requests: this.requests,
       restRequests: this.restRequests,
       gateways: usesGateways(this.program),
@@ -4148,6 +4154,21 @@ class Compiler {
     const early = ts.isIdentifier(fn) && this.capturedTooEarly(fn, resolveSymbol(this.checker, fn));
     if (early) throw new Unsupported(node, early, SUBSET_HELP);
     throw new Unsupported(node, `${what} must be a function written here, a \`const\` of this function that holds one, or a function of the module`, SUBSET_HELP);
+  }
+
+  /** `next(error)` of a middleware of Socket.IO as statements, or null for another call. */
+  refusedClient(node) {
+    const call = node && unwrap(node);
+    if (!call || !ts.isCallExpression(call) || !ts.isIdentifier(unwrap(call.expression)) || !this.admits.has(resolveSymbol(this.checker, unwrap(call.expression)))) return null;
+    const [arg, more] = call.arguments;
+    const inner = arg && unwrap(arg);
+    const caught = inner && ts.isIdentifier(inner) ? this.localOf(inner) : null;
+    const next = (error) => ({ kind: 'expression', value: { kind: 'package', function: 'io.acknowledge', args: [this.expression(call.expression), { kind: 'string', value: 'next' }, error] } });
+    if (more || call.questionDotToken) return null;
+    if (caught?.kind === 'caught' && !caught.testable) return [next({ kind: 'local', name: this.useLocal(inner, resolveSymbol(this.checker, inner)).name })];
+    if (!inner || !ts.isNewExpression(inner)) return null;
+    const binding = this.hidden('e');
+    return [{ kind: 'try', body: [this.throwStatement({ expression: arg })], binding, handler: [next({ kind: 'local', name: binding })], finalizer: null }];
   }
 
   /** The `next` parameter of the middleware `call` calls, if it is such a call. */

@@ -33,11 +33,15 @@ use crate::{
     log::{self, Level},
     pipeline::lock,
     socketio::{
-        self, Ack, AckCallback, Attached, Broadcast, BroadcastCallback, Conn, Event, Flags,
-        Namespace, Server, Socket,
+        self, Ack, AckCallback, Admitted, Attached, Broadcast, BroadcastCallback, Conn, Event,
+        Flags, Namespace, Refusal, Server, Socket,
     },
     ws::{self, Endpoint, OwnPort, Setup},
 };
+
+mod listeners;
+
+use listeners::{Heard, Listeners};
 
 const ADAPTER: &str = "IoAdapter";
 
@@ -246,6 +250,8 @@ impl IoServer {
             adapter: OnceLock::new(),
             sockets: Value::from_object(Object::new_collection(false)),
             connections: Mutex::default(),
+            middleware: Mutex::default(),
+            admitted: Mutex::default(),
             last: Mutex::default(),
         });
         host.namespace.listen(Arc::new(Listener(Arc::clone(&host))));
@@ -270,9 +276,16 @@ struct Host {
     /// The `Map` that is `namespace.sockets`.
     sockets: Value,
     connections: Mutex<HashMap<String, Arc<Connection>>>,
+    /// `namespace.use()`
+    middleware: Mutex<Vec<Function>>,
+    /// Clients that a middleware saw and that are not connected yet, by their ids.
+    admitted: Mutex<HashMap<String, Client>>,
     /// The client each gateway last heard the end of (before 12.6.3).
     last: Mutex<Vec<Option<String>>>,
 }
+
+/// A client as the application has it, and its listeners.
+type Client = (Value, Arc<Listeners>);
 
 /// [`Host`] as the runtime's module calls it.
 struct Listener(Arc<Host>);
@@ -281,6 +294,8 @@ struct Listener(Arc<Host>);
 struct Connection {
     socket: Arc<Socket>,
     value: Value,
+    /// The application's own.
+    listeners: Arc<Listeners>,
     gateways: Vec<Arc<Gateway>>,
     /// One for each handler of each gateway.
     queues: Vec<Vec<Mutex<Queue<Payload>>>>,
@@ -318,6 +333,23 @@ impl Host {
         }
     }
 
+    fn client(self: &Arc<Self>, socket: &Arc<Socket>) -> Client {
+        let listeners = Arc::new(Listeners::default());
+        let state = SocketState {
+            socket: Arc::clone(socket),
+            host: Arc::clone(self),
+            flags: Mutex::default(),
+            listeners: Arc::clone(&listeners),
+        };
+        let value = node::open_value_with(
+            "`Socket` of socket.io",
+            Arc::new(state),
+            socket_property,
+            set_socket_property,
+        );
+        (value, listeners)
+    }
+
     fn connection(&self, socket: &Socket) -> Option<Arc<Connection>> {
         lock(&self.connections).get(socket.id()).cloned()
     }
@@ -347,19 +379,32 @@ impl Host {
 }
 
 impl socketio::Gateway for Listener {
+    fn admit(&self, socket: &Arc<Socket>, done: Admitted) {
+        let functions = lock(&self.0.middleware).clone();
+        if functions.is_empty() {
+            return done(None);
+        }
+        let admission = Admission {
+            host: Arc::clone(&self.0),
+            id: socket.id().to_owned(),
+            client: self.0.client(socket),
+            functions,
+            done: Mutex::new(Some(done)),
+        };
+        // It runs in an async function that nobody waits for.
+        if let Err(thrown) = Arc::new(admission).run(0) {
+            timers::uncaught_in(MIDDLEWARE, thrown, true);
+        }
+    }
+
+    fn turned_away(&self, socket: &Arc<Socket>) {
+        lock(&self.0.admitted).remove(socket.id());
+    }
+
     fn connected(&self, socket: &Arc<Socket>) {
         let host = &self.0;
-        let state = SocketState {
-            socket: Arc::clone(socket),
-            host: Arc::clone(host),
-            flags: Mutex::default(),
-        };
-        let value = node::open_value_with(
-            "`Socket` of socket.io",
-            Arc::new(state),
-            socket_property,
-            set_socket_property,
-        );
+        let admitted = lock(&host.admitted).remove(socket.id());
+        let (value, listeners) = admitted.unwrap_or_else(|| host.client(socket));
         let gateways = lock(&host.gateways).clone();
         let queues = gateways.iter().map(|gateway| {
             let queues = gateway.handlers.iter().map(|_| Mutex::default());
@@ -368,6 +413,7 @@ impl socketio::Gateway for Listener {
         let connection = Arc::new(Connection {
             socket: Arc::clone(socket),
             value: value.clone(),
+            listeners,
             queues: queues.collect(),
             next: AtomicU64::new(0),
             limits: host.server.limits,
@@ -400,37 +446,51 @@ impl socketio::Gateway for Listener {
         let Some(connection) = self.0.connection(socket) else {
             return;
         };
+        let ack = OnceLock::new();
+        let ack = || {
+            let ack = ack.get_or_init(|| event.ack.clone().map(acknowledgement));
+            ack.clone()
+        };
+        let mut own = connection.listeners.hear(&event.name, || {
+            event.args.iter().cloned().chain(ack()).collect()
+        });
+        own.iter_mut().for_each(Heard::early);
         connection.hear(&event.name, || {
             let repeats = event.repeats_binary();
-            let ack = event.ack.clone().map_or(Value::Undefined, acknowledgement);
+            let ack = ack().unwrap_or(Value::Undefined);
             let data = event.data();
             (Payload { data, ack }, repeats)
         });
+        if let Some(own) = own {
+            own.late();
+        }
     }
 
     fn failed(&self, socket: &Arc<Socket>, message: &str) {
         let Some(connection) = self.0.connection(socket) else {
             return;
         };
-        connection.hear(&JsString::from("error"), || {
-            let error = Thrown::exact_error(format!("Error: {message}"));
-            let data = exception::caught(error);
-            (Payload::of(data), false)
-        });
+        let name = JsString::from("error");
+        let error = exception::caught(Thrown::exact_error(format!("Error: {message}")));
+        let mut own = connection.listeners.hear(&name, || vec![error.clone()]);
+        own.iter_mut().for_each(Heard::early);
+        connection.hear(&name, || (Payload::of(error), false));
+        if let Some(own) = own {
+            own.late();
+        }
     }
 
     fn disconnecting(&self, socket: &Arc<Socket>, reason: &'static str) {
         if let Some(connection) = self.0.connection(socket) {
             // `emitReserved("disconnecting", reason, description)`
-            let payload = || {
-                let error = socket.error().map(|message| {
-                    let error = Thrown::exact_error(format!("Error: {message}"));
-                    exception::caught(error.unprintable("engine.io's own error, with its fields"))
-                });
-                let args = vec![Value::str(reason), error.unwrap_or(Value::Undefined)];
-                (Payload::of(Value::array(args)), false)
-            };
-            connection.hear(&JsString::from("disconnecting"), payload);
+            let name = JsString::from("disconnecting");
+            let args = || ending(socket, reason);
+            let mut own = connection.listeners.hear(&name, args);
+            own.iter_mut().for_each(Heard::early);
+            connection.hear(&name, || (Payload::of(Value::array(args())), false));
+            if let Some(own) = own {
+                own.late();
+            }
         }
     }
 
@@ -442,7 +502,12 @@ impl socketio::Gateway for Listener {
         host.collection(|table| {
             table.delete(&Value::str(socket.id()));
         });
+        let name = JsString::from("disconnect");
+        let mut own = connection.listeners.hear(&name, || ending(socket, reason));
         if !connection.bound.load(Ordering::SeqCst) {
+            if let Some(own) = own {
+                own.late();
+            }
             // `heldDisconnect`: until every gateway had the connection.
             *lock(&connection.held) = Some(reason);
             return;
@@ -450,9 +515,14 @@ impl socketio::Gateway for Listener {
         // Each gateway tells the stream they share.
         for queues in &connection.queues {
             host.report(&connection, reason);
+            // The first gateway's listener is older than `handleConnection()`.
+            own.iter_mut().for_each(Heard::early);
             for queue in queues {
                 close_queue(queue);
             }
+        }
+        if let Some(own) = own {
+            own.late();
         }
     }
 }
@@ -464,6 +534,69 @@ impl Payload {
             ack: Value::Undefined,
         }
     }
+}
+
+const MIDDLEWARE: &str = "a middleware of Socket.IO";
+
+/// `Namespace.run()`: a client on its way through the middleware.
+struct Admission {
+    host: Arc<Host>,
+    id: String,
+    client: Client,
+    functions: Vec<Function>,
+    done: Mutex<Option<Admitted>>,
+}
+
+impl Admission {
+    /// What a middleware throws goes to who called `next()`.
+    fn run(self: Arc<Self>, at: usize) -> Result<(), Thrown> {
+        let Some(function) = self.functions.get(at).cloned() else {
+            lock(&self.host.admitted).insert(self.id.clone(), self.client.clone());
+            self.finish(None);
+            return Ok(());
+        };
+        let client = self.client.0.clone();
+        let called = AtomicBool::new(false);
+        let next = Function::new(move |args: Vec<Value>| {
+            if called.swap(true, Ordering::SeqCst) {
+                return Err(Thrown::unsupported(
+                    "calling `next()` of a middleware (socket.io) twice".to_owned(),
+                ));
+            }
+            let error = first(&args);
+            if error.truthy() {
+                let thrown = matches!(&error, Value::Object(object) if {
+                    object.borrow().thrown().is_some_and(|thrown| thrown.has_no_data())
+                });
+                let data = if thrown {
+                    Value::Undefined
+                } else {
+                    js::get(&error, "data")?
+                };
+                self.finish(Some((js::get(&error, "message")?, data)));
+            } else {
+                Arc::clone(&self).run(at + 1)?;
+            }
+            Ok(Value::Undefined)
+        });
+        promise::dropped(function.call(vec![client, Value::function(next)])?);
+        Ok(())
+    }
+
+    fn finish(&self, refusal: Option<Refusal>) {
+        if let Some(done) = lock(&self.done).take() {
+            done(refusal);
+        }
+    }
+}
+
+/// What `disconnecting` and `disconnect` come with.
+fn ending(socket: &Socket, reason: &'static str) -> Vec<Value> {
+    let error = socket.error().map(|message| {
+        let error = Thrown::exact_error(format!("Error: {message}"));
+        exception::caught(error.unprintable("engine.io's own error, with its fields"))
+    });
+    vec![Value::str(reason), error.unwrap_or(Value::Undefined)]
 }
 
 /// The function a client's event ends with.
@@ -635,6 +768,7 @@ pub(super) struct SocketState {
     host: Arc<Host>,
     /// Of `client.volatile` and the like: they hold for what is sent next.
     flags: Mutex<Flags>,
+    listeners: Arc<Listeners>,
 }
 
 /// `BroadcastOperator` of socket.io.
@@ -1063,6 +1197,15 @@ pub(super) fn call(args: Vec<Value>) -> Outcome {
         )));
     };
     match name {
+        "use" => {
+            let Some(function) = args.first().and_then(Value::as_function) else {
+                return Err(Thrown::unsupported(
+                    "`use()` (socket.io) without a function".to_owned(),
+                ));
+            };
+            lock(&host.middleware).push(function);
+            Ok(object)
+        }
         "send" | "write" => {
             let mut all = vec![Value::str("message")];
             all.extend(args);
@@ -1181,10 +1324,65 @@ fn socket_call(client: &SocketState, object: &Value, name: &str, args: Vec<Value
             lock(&client.flags).timeout = timeout_of(&args)?;
             Ok(object.clone())
         }
+        "on" | "addListener" | "once" | "off" | "removeListener" => {
+            listener(client, name, &args)?;
+            Ok(object.clone())
+        }
         // `client.handshake.time`
         "time" => socket.time(),
         _ => not_called(object, name),
     }
+}
+
+/// `client.on(event, function)` and the like. `args[2]` tells the function from others:
+/// translated code makes a new one wherever it names it.
+fn listener(client: &SocketState, method: &str, args: &[Value]) -> Result<(), Thrown> {
+    let (Some(Value::String(event)), Some(function)) =
+        (args.first(), args.get(1).and_then(Value::as_function))
+    else {
+        return Err(Thrown::unsupported(format!(
+            "`{method}()` of a `Socket` (socket.io) with these arguments"
+        )));
+    };
+    let key = args.get(2).cloned().unwrap_or(Value::Undefined);
+    if matches!(method, "off" | "removeListener") {
+        client.listeners.remove(event, &key);
+        return Ok(());
+    }
+    let connection = client.host.connection(&client.socket);
+    if connection.is_none() && !client.socket.has_left() {
+        return Err(Thrown::unsupported(format!(
+            "`{method}()` of a `Socket` (socket.io) that is not connected yet, in a middleware"
+        )));
+    }
+    let late = connection
+        .as_ref()
+        .is_none_or(|connection| connection.bound.load(Ordering::SeqCst));
+    let handlers = |name: Option<&JsString>| {
+        let gateways = connection
+            .iter()
+            .flat_map(|connection| &connection.gateways);
+        gateways
+            .flat_map(|gateway| &gateway.handlers)
+            .filter(|handler| name.is_none_or(|name| name_of(&handler.message) == *name))
+            .count()
+    };
+    let others = match event.to_string_lossy().as_str() {
+        // One of each gateway, and what the streams of its messages end with.
+        "disconnect" if late => {
+            let gateways = connection.as_ref().map_or(0, |c| c.gateways.len());
+            gateways + usize::from(handlers(None) > 0)
+        }
+        "disconnect" => 1,
+        "error" => 1 + if late { handlers(Some(event)) } else { 0 },
+        _ if late => handlers(Some(event)),
+        _ => 0,
+    };
+    let once = method == "once";
+    client
+        .listeners
+        .add(event.clone(), function, key, once, late, others);
+    Ok(())
 }
 
 /// The callback behind the arguments of an `emit()`, if there is one.

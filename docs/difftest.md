@@ -1585,7 +1585,8 @@ compared in `crates/nest-ultrafast-runtime/tests/socketio.rs`. The apps:
   `afterInit()`;
 - `io-more`: `@SkipThrottle()` on a gateway beside a global `ThrottlerGuard`, an interceptor
   written for HTTP, `BaseWsExceptionFilter` by itself, exception classes of its own, a filter
-  that acknowledges, `client.request`, `client.conn`, `allSockets()` and `emit(event, ...list)`;
+  that acknowledges, `client.request`, `client.conn`, `allSockets()`, `emit(event, ...list)`,
+  middleware (`use()`) and listeners on a client;
 - `io-paths`: paths, a port of its own, options, the bound on messages handled at a time;
 - `io-shutdown`, `io-shutdown-force`: clients while the application starts and after a real
   `SIGTERM`, without and with `forceCloseConnections`.

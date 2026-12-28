@@ -1115,6 +1115,13 @@ Without `app.useWebSocketAdapter()`, or with `new IoAdapter(app)` (and its optio
   `sockets`, `fetchSockets()`, `allSockets()`, `socketsJoin()`, `socketsLeave()`, `disconnectSockets()`,
   `name`, `adapter.rooms`, `adapter.sids` and `engine.clientsCount`.
 - `emit(event, ...list)` with an array, a string, a `Set` or a `Map`.
+- Listeners on a client: `on()`, `once()`, `addListener()`, `off()` and `removeListener()` of
+  `disconnect`, `disconnecting`, `error` and any event of the client's own, by a name written
+  there, in the order Node calls them with Nest's own handlers.
+- Middleware: `use((client, next) => { ... })` of a `Server` or `Namespace`, also `async`,
+  with `next()`, `next(new Error(...))`, `next(error)` of a caught error, or an object with
+  `message` and `data`. The function is written there; a listener added to the client in it,
+  and a second `next()`, fail when they run.
 
 Refused, from `crates/nest-ultrafast-cli/tests/gateways/io.rs`, which has each message with
 its line and column:
@@ -1126,8 +1133,8 @@ error[NU0001]: `perMessageDeflate` is not supported: the compressed bytes would 
   --> src/app.module.ts:5:21
 error[NU0004]: `close()` of `Socket` (engine.io) is not supported: use `client.disconnect(true)`
   --> src/app.module.ts:10:17
-error[NU0004]: `use()` of `Server` (socket.io) is not supported: Socket.IO middleware (`use()`) is not supported yet: check the client in `handleConnection()` or in a guard
-  --> src/app.module.ts:10:17
+error[NU0004]: `use()` of `Server` (socket.io) takes a middleware that is written there: `(client, next) => { ... }`
+  --> src/app.module.ts:10:21
 error[NU0006]: `RedisIoAdapter` extends `IoAdapter`: an adapter of the application's own is not supported yet: pass `new IoAdapter(app)`, and set the options in `@WebSocketGateway()`
   --> src/main.ts:8:27
 ```
@@ -1142,8 +1149,8 @@ and a line in the log says why.
 
 Also refused: other adapters (`server.adapter(createAdapter(...))`, Redis), `allowEIO3`,
 `connectionStateRecovery`, `allowRequest`, functions as `cors` or `cors.origin`, the
-transport `webtransport`, listeners of the application's own (`on()`, `onAny()`), and
-`serverSideEmit()`; printing, copying or listing the properties of these objects. Outside UTC,
+transport `webtransport`, listeners on a server or namespace (`server.on('connection')`),
+`onAny()`, `client.use()`, and `serverSideEmit()`; printing, copying or listing the properties of these objects. Outside UTC,
 `handshake.time` is refused when it is read (the runtime has no text of a local time).
 An adapter class that nothing passes to `app.useWebSocketAdapter()` does not matter (sample 02).
 

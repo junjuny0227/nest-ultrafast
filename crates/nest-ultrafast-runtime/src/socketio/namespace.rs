@@ -233,13 +233,28 @@ impl Namespace {
         let (namespace, client) = (Arc::clone(self), Arc::clone(client));
         let socket = Socket::new(&namespace, &client, auth);
         queue_microtask(move || {
-            next_tick(move || {
-                if client.session.ready() == Ready::Open {
-                    namespace.connect(&client, &socket);
-                } else {
+            let gateway = namespace.gateway();
+            let (hears, asked) = (gateway.clone(), Arc::clone(&socket));
+            let done = move |refusal: Option<super::Refusal>| {
+                next_tick(move || {
+                    if client.session.ready() == Ready::Open && refusal.is_none() {
+                        return namespace.connect(&client, &socket);
+                    }
                     socket.cleanup();
-                }
-            });
+                    if let Some(gateway) = &hears {
+                        gateway.turned_away(&socket);
+                    }
+                    if client.session.ready() == Ready::Open
+                        && let Some((message, data)) = refusal
+                    {
+                        socket.refuse(message, data);
+                    }
+                });
+            };
+            match gateway {
+                Some(gateway) => gateway.admit(&asked, Box::new(done)),
+                None => done(None),
+            }
         });
     }
 

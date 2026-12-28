@@ -499,15 +499,51 @@ const LISTEN = new Set(['on', 'once', 'addListener', 'off', 'removeListener']);
 
 const isFunction = (checker, node) => ts.isArrowFunction(unwrap(node)) || ts.isFunctionExpression(unwrap(node)) || checker.getTypeAtLocation(node).getCallSignatures().length > 0;
 
-/** `client.on(event, function)` and the like of a client of ws. */
-function listenerCall(context, call, callee, name) {
+/** What the listeners of a client of Socket.IO get; of an event of the client's own, what it sent. */
+const IO_LISTENERS = { disconnect: ['value', 'value'], disconnecting: ['value', 'value'], error: ['caught'] };
+const SENT = Array(8).fill('value');
+
+/** `client.on(event, function)` and the like of a client of ws or socket.io. */
+function listenerCall(context, call, callee, name, object) {
   const [event, listener, extra] = call.arguments;
-  const what = `\`${name}()\` of \`WebSocket\` (ws)`;
+  const what = `\`${name}()\` of \`${object.text}\` (${object.from})`;
+  const io = object === IO.CLIENT;
   if (extra || !listener) return { problem: `${what} takes an event and a function`, node: extra ?? callee.name, help: CALLBACK_HELP };
   const type = context.checker.getTypeAtLocation(event);
   if (!type.isStringLiteral()) return { problem: `${what} needs the name of the event written here`, node: event, help: CALLBACK_HELP };
-  const { value, key } = context.listener(listener, Object.hasOwn(LISTENERS, type.value) ? LISTENERS[type.value] : [], 'a listener');
-  return { ir: { kind: 'package', function: 'ws.client', args: [context.expression(callee.expression), { kind: 'string', value: name }, { kind: 'string', value: type.value }, value, key ?? { kind: 'undefined' }] } };
+  if (io && ['newListener', 'removeListener'].includes(type.value)) return { problem: `${what} with \`${type.value}\` is not supported yet`, node: event, help: CALLBACK_HELP };
+  const known = io ? IO_LISTENERS : LISTENERS;
+  const kinds = Object.hasOwn(known, type.value) ? known[type.value] : io ? SENT : [];
+  if (kinds === SENT) {
+    // How many arguments there are is the client's choice, and the last may be a function.
+    const fn = unwrap(listener);
+    const declared = ts.isIdentifier(fn) ? context.symbolOf(fn)?.declarations?.map((d) => (ts.isVariableDeclaration(d) && d.initializer ? unwrap(d.initializer) : d)).find(ts.isFunctionLike) : fn;
+    if (!declared || !ts.isFunctionLike(declared)) return { problem: `${what} with a function that is not written in this application is not supported yet: how many arguments it gets is not known here`, node: listener, help: CALLBACK_HELP };
+    for (const parameter of declared.parameters) {
+      if (parameter.dotDotDotToken) return { problem: `${what} with a function that has a rest parameter is not supported yet: how many arguments it gets is not known here`, node: listener, help: CALLBACK_HELP };
+      if (ts.isIdentifier(parameter.name)) context.acks?.add(context.symbolOf(parameter.name));
+    }
+  }
+  const { value, key } = context.listener(listener, kinds, 'a listener');
+  return { ir: { kind: 'package', function: object.call, args: [context.expression(callee.expression), { kind: 'string', value: name }, { kind: 'string', value: type.value }, value, key ?? { kind: 'undefined' }] } };
+}
+
+/** `server.use((client, next) => { ... })`: `next` is called like an acknowledgement. */
+function middlewareCall(context, call, callee, object) {
+  const [middleware, extra] = call.arguments;
+  const fn = middleware && unwrap(middleware);
+  const what = `\`use()\` of \`${object.text}\` (${object.from})`;
+  if (extra || !fn || (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn))) {
+    return { problem: `${what} takes a middleware that is written there: \`(client, next) => { ... }\``, node: extra ?? middleware ?? callee.name, help: 'call the function you have from there, and `next()` behind it' };
+  }
+  const [client, next] = fn.parameters.map((parameter) => (ts.isIdentifier(parameter.name) ? context.symbolOf(parameter.name) : null));
+  if (client) context.clients.add(client);
+  if (next) {
+    context.acks.add(next);
+    context.admits.add(next);
+  }
+  const { value } = context.listener(middleware, ['value', 'value'], 'a middleware');
+  return { ir: { kind: 'package', function: object.call, args: [context.expression(callee.expression), { kind: 'string', value: 'use' }, value] } };
 }
 
 /** `object.name(...)`: `{ ir }`, `{ problem, node, help }`, or undefined for another call. */
@@ -538,7 +574,8 @@ export function gatewayCall(context, call, callee) {
       return { problem: `\`of()\` of \`Server\` (socket.io) with ${listener ? 'a listener is not supported yet' : 'a regular expression or a function (a dynamic namespace) is not supported: write the name as a string'}`, node: listener ?? space ?? callee.name, help: listed(object) };
     }
   }
-  if (object === CLIENT && LISTEN.has(name)) return listenerCall(context, call, callee, name);
+  if ((object === CLIENT || object === IO.CLIENT) && LISTEN.has(name)) return listenerCall(context, call, callee, name, object);
+  if (name === 'use' && object.call === 'io.call') return middlewareCall(context, call, callee, object);
   const extra = call.arguments[object.methods[name]];
   if (extra) {
     const what = object.methods[name] === 0 ? 'arguments' : `more than ${object.methods[name]} argument${object.methods[name] === 1 ? '' : 's'}`;

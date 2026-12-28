@@ -319,6 +319,17 @@ impl Socket {
         let _ = self.packet(Kind::Connect, None, Some(data), Flags::default());
     }
 
+    /// `_error()`
+    pub(super) fn refuse(&self, message: Value, data: Value) {
+        let error = Value::object(vec![("message", message), ("data", data)]);
+        let _ = self.packet(Kind::ConnectError, None, Some(error), Flags::default());
+    }
+
+    /// Whether it has left its namespace, or never got in.
+    pub fn has_left(&self) -> bool {
+        lock(&self.state).left
+    }
+
     pub(super) fn on_packet(self: &Arc<Self>, packet: Packet) {
         match packet.kind {
             Kind::Event | Kind::BinaryEvent => self.on_event(packet),

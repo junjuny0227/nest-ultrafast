@@ -303,8 +303,8 @@ fn the_server_goes_to_a_property_of_a_gateway() {
 
 #[test]
 fn members_of_the_objects_of_socket_io_are_refused_by_name() {
-    const MIDDLEWARE: &str = "not supported: Socket.IO middleware (`use()`) is not supported yet: check the client in `handleConnection()` or in a guard";
     const LISTENER: &str = "not supported: listeners of its own are not supported: `@SubscribeMessage()` and the hooks of the gateway hear the clients";
+    const THERE: &str = "takes a middleware that is written there: `(client, next) => { ... }`";
     const MEMORY: &str = "nest-ultrafast runs Socket.IO's in-memory adapter only";
     let typed = "client: Socket";
     let untyped = "client: any";
@@ -314,9 +314,10 @@ fn members_of_the_objects_of_socket_io_are_refused_by_name() {
         (typed, "return client.request.socket;", "NU0004 `socket` of `IncomingMessage` (node:http) is not supported: read `client.handshake.address`".to_owned(), 27),
         (untyped, "client.join('r').then(() => 1);", "NU0004 `then()` behind `join()` of `Socket` (socket.io) is not supported: with the in-memory adapter `join()` gives `undefined`, and Node throws a `TypeError`".to_owned(), 22),
         (untyped, "client.data[data] += 1;", "NU0004 only `=` is supported for `client.data[data]` here: write `client.data[data] = ...`".to_owned(), 5),
-        (typed, "client.use((event, next) => next());", format!("NU0004 `use()` of `Socket` (socket.io) is {MIDDLEWARE}"), 12),
-        (typed, "client.on('x', () => {});", format!("NU0004 `on()` of `Socket` (socket.io) is {LISTENER}"), 12),
-        (untyped, "client.onAny(() => {});", format!("NU0004 `onAny()` of `Socket` (socket.io) is {LISTENER}"), 12),
+        (typed, "client.use((event, next) => next());", "NU0004 `use()` of `Socket` (socket.io) is not supported: middleware for the packets of a client is not supported yet: check them in a guard or a pipe".to_owned(), 12),
+        (typed, "client.on(data, () => {});", "NU0004 `on()` of `Socket` (socket.io) needs the name of the event written here".to_owned(), 15),
+        (typed, "client.on('x', console.log);", "NU0004 `on()` of `Socket` (socket.io) with a function that is not written in this application is not supported yet: how many arguments it gets is not known here".to_owned(), 20),
+        (untyped, "client.onAny(() => {});", "NU0004 `onAny()` of `Socket` (socket.io) is not supported: only `on()`, `once()`, `off()`, `addListener()` and `removeListener()` are supported yet".to_owned(), 12),
         (typed, "const join = client.join;", "NU0004 reading `join` of `Socket` (socket.io) without calling it is not supported yet".to_owned(), 25),
         (untyped, "client.disconnect(true, 1);", "NU0004 `disconnect()` of `Socket` (socket.io) with more than 1 argument is not supported yet".to_owned(), 29),
         (
@@ -350,7 +351,7 @@ fn members_of_the_objects_of_socket_io_are_refused_by_name() {
             17,
         ),
         (typed, "const { handshake } = client; return handshake.time;", "NU0004 `time` of a `Handshake` (socket.io) is supported as `client.handshake.time` here".to_owned(), 52),
-        (typed, "this.server.use((socket, next) => next());", format!("NU0004 `use()` of `Server` (socket.io) is {MIDDLEWARE}"), 17),
+        (typed, "this.server.use(data);", format!("NU0004 `use()` of `Server` (socket.io) {THERE}"), 21),
         (typed, "this.server.on('connection', () => {});", format!("NU0004 `on()` of `Server` (socket.io) is {LISTENER}"), 17),
         (typed, "this.server.adapter(data);", format!("NU0004 `adapter()` of `Server` (socket.io) is not supported: an adapter of its own (`createAdapter()` of Redis and others) is not supported: {MEMORY}"), 17),
         (typed, "return (this.server.adapter as any).rooms;", "NU0004 `adapter` of `Server` (socket.io) is not supported: it is a method of the server; the adapter of a namespace is read as `server.sockets.adapter`, or as `server.adapter` of a property typed `Namespace` in a gateway with a `namespace`".to_owned(), 25),
@@ -358,7 +359,7 @@ fn members_of_the_objects_of_socket_io_are_refused_by_name() {
         (typed, "return this.server.close();", "NU0004 `close()` of `Server` (socket.io) is not supported yet".to_owned(), 24),
         (typed, "this.server.of(/x/).emit('x');", "NU0004 `of()` of `Server` (socket.io) with a regular expression or a function (a dynamic namespace) is not supported: write the name as a string".to_owned(), 20),
         (typed, "this.server.of('/x', () => {});", "NU0004 `of()` of `Server` (socket.io) with a listener is not supported yet".to_owned(), 26),
-        (typed, "client.nsp.use((socket, next) => next());", format!("NU0004 `use()` of `Namespace` (socket.io) is {MIDDLEWARE}"), 16),
+        (typed, "client.nsp.use(data);", format!("NU0004 `use()` of `Namespace` (socket.io) {THERE}"), 20),
         (typed, "return client.nsp.adapter.serverCount();", "NU0004 `serverCount()` of `Adapter` (socket.io-adapter) is not supported yet".to_owned(), 31),
         (typed, "return this.server.engine.generateId;", "NU0004 `generateId` of `Server` (engine.io) is not supported yet".to_owned(), 31),
     ];

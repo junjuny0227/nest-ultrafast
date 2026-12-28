@@ -62,12 +62,15 @@ const MANY = Infinity;
 const REACHES = { emit: MANY, emitWithAck: MANY, to: 1, in: 1, except: 1, compress: 1, timeout: 1, fetchSockets: 0, socketsJoin: 1, socketsLeave: 1, disconnectSockets: 1, allSockets: 0 };
 const NARROWS = { to: 'BROADCAST', in: 'BROADCAST', except: 'BROADCAST', compress: 'BROADCAST', timeout: 'BROADCAST', volatile: 'BROADCAST', local: 'BROADCAST' };
 
-const MIDDLEWARE = 'Socket.IO middleware (`use()`) is not supported yet: check the client in `handleConnection()` or in a guard';
+const MIDDLEWARE = 'middleware for the packets of a client is not supported yet: check them in a guard or a pipe';
 const LISTENER = 'listeners of its own are not supported: `@SubscribeMessage()` and the hooks of the gateway hear the clients';
 const MEMORY = 'nest-ultrafast runs Socket.IO\'s in-memory adapter only';
 const CLUSTER = 'messages between the servers of a cluster need an adapter that connects them, and ' + MEMORY;
 
 const listeners = Object.fromEntries(['on', 'once', 'off', 'addListener', 'removeListener', 'removeAllListeners', 'prependListener', 'prependOnceListener', 'onAny', 'prependAny', 'offAny', 'onAnyOutgoing', 'prependAnyOutgoing', 'offAnyOutgoing'].map((name) => [name, LISTENER]));
+
+/** A client has the rest: `on()`, `once()`, `off()`. */
+const anyListeners = Object.fromEntries(Object.keys(listeners).filter((name) => /[aA]ny|^prepend|^removeAll/.test(name)).map((name) => [name, `only \`on()\`, \`once()\`, \`off()\`, \`addListener()\` and \`removeListener()\` are supported yet`]));
 
 export const IO = {
   CLIENT: {
@@ -76,17 +79,17 @@ export const IO = {
     free: true,
     call: 'io.call',
     callbacks: true,
-    methods: { emit: MANY, emitWithAck: MANY, send: MANY, write: MANY, to: 1, in: 1, except: 1, join: 1, leave: 1, disconnect: 1, compress: 1, timeout: 1 },
+    methods: { emit: MANY, emitWithAck: MANY, send: MANY, write: MANY, to: 1, in: 1, except: 1, join: 1, leave: 1, disconnect: 1, compress: 1, timeout: 1, on: 2, once: 2, addListener: 2, off: 2, removeListener: 2 },
     properties: ['id', 'connected', 'disconnected', 'data', 'handshake', 'request', 'conn', 'nsp', 'rooms', 'recovered', 'server', 'adapter', 'broadcast', 'local'],
     /** Getters that change the object, so the runtime calls them. */
     getters: ['volatile'],
     settable: ['data'],
     refused: ['client', 'use', 'packet', 'leaveAll', 'listenersAny', 'listenersAnyOutgoing', 'run', 'dispatch', 'pid'],
-    gives: { ...NARROWS, compress: 'CLIENT', timeout: 'CLIENT', volatile: 'CLIENT', disconnect: 'CLIENT', send: 'CLIENT', write: 'CLIENT', broadcast: 'BROADCAST', nsp: 'NAMESPACE', server: 'SERVER', adapter: 'ADAPTER', handshake: 'HANDSHAKE', request: 'REQUEST', conn: 'CONN' },
+    gives: { ...NARROWS, compress: 'CLIENT', timeout: 'CLIENT', volatile: 'CLIENT', disconnect: 'CLIENT', on: 'CLIENT', once: 'CLIENT', addListener: 'CLIENT', off: 'CLIENT', removeListener: 'CLIENT', send: 'CLIENT', write: 'CLIENT', broadcast: 'BROADCAST', nsp: 'NAMESPACE', server: 'SERVER', adapter: 'ADAPTER', handshake: 'HANDSHAKE', request: 'REQUEST', conn: 'CONN' },
     /** What code without types calls the methods of. */
     collections: { rooms: 'Set' },
     why: {
-      ...listeners,
+      ...anyListeners,
       use: MIDDLEWARE,
       client: 'it is socket.io\'s own object: `emit`, `join`, `disconnect` and the like are supported on a client',
     },
@@ -96,11 +99,11 @@ export const IO = {
     from: 'socket.io',
     call: 'io.call',
     callbacks: true,
-    methods: { ...REACHES, send: MANY, write: MANY, of: 1 },
+    methods: { ...REACHES, send: MANY, write: MANY, of: 1, use: 1 },
     properties: ['sockets', 'engine', 'volatile', 'local'],
-    refused: ['adapter', 'use', 'close', 'listen', 'attach', 'attachApp', 'bind', 'onconnection', 'serveClient', 'path', 'connectTimeout', 'httpServer', 'encoder', 'serverSideEmit', 'serverSideEmitWithAck', 'opts', 'eio', 'parentNsps'],
-    gives: { ...NARROWS, of: 'NAMESPACE', sockets: 'NAMESPACE', engine: 'ENGINE', send: 'SERVER', write: 'SERVER' },
-    why: { ...listeners, use: MIDDLEWARE, adapter: `an adapter of its own (\`createAdapter()\` of Redis and others) is not supported: ${MEMORY}`, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER },
+    refused: ['adapter', 'close', 'listen', 'attach', 'attachApp', 'bind', 'onconnection', 'serveClient', 'path', 'connectTimeout', 'httpServer', 'encoder', 'serverSideEmit', 'serverSideEmitWithAck', 'opts', 'eio', 'parentNsps'],
+    gives: { ...NARROWS, of: 'NAMESPACE', sockets: 'NAMESPACE', engine: 'ENGINE', use: 'SERVER', send: 'SERVER', write: 'SERVER' },
+    why: { ...listeners, adapter: `an adapter of its own (\`createAdapter()\` of Redis and others) is not supported: ${MEMORY}`, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER },
     // The type is `Server` in a gateway with a `namespace` too, where Nest gives the namespace.
     whyRead: { adapter: 'it is a method of the server; the adapter of a namespace is read as `server.sockets.adapter`, or as `server.adapter` of a property typed `Namespace` in a gateway with a `namespace`' },
   },
@@ -109,12 +112,12 @@ export const IO = {
     from: 'socket.io',
     call: 'io.call',
     callbacks: true,
-    methods: { ...REACHES, send: MANY, write: MANY },
+    methods: { ...REACHES, send: MANY, write: MANY, use: 1 },
     properties: ['name', 'sockets', 'server', 'adapter', 'volatile', 'local'],
-    refused: ['use', 'run', 'serverSideEmit', 'serverSideEmitWithAck'],
+    refused: ['run', 'serverSideEmit', 'serverSideEmitWithAck'],
     collections: { sockets: 'Map' },
-    gives: { ...NARROWS, server: 'SERVER', adapter: 'ADAPTER', send: 'NAMESPACE', write: 'NAMESPACE' },
-    why: { ...listeners, use: MIDDLEWARE, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER },
+    gives: { ...NARROWS, server: 'SERVER', adapter: 'ADAPTER', use: 'NAMESPACE', send: 'NAMESPACE', write: 'NAMESPACE' },
+    why: { ...listeners, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER },
   },
   BROADCAST: {
     text: 'BroadcastOperator',
