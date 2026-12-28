@@ -273,7 +273,7 @@ pub fn object_assign(target: &Value, sources: &[Value]) -> Result<Value, Thrown>
             object.make_request(fastify);
         }
         for (key, value) in copied.entries() {
-            crate::request::writable(&object, key)?;
+            crate::request::assign(target, &mut object, key, value)?;
             if let Some(function) = object.function() {
                 function.writable(key)?;
             }
@@ -377,7 +377,7 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
             if let Some(error) = getter_only(&target, &key) {
                 return Err(error.into());
             }
-            crate::request::writable(&target, &key)?;
+            crate::request::assign(object, &mut target, &key, &value)?;
             if let Some(function) = target.function() {
                 function.writable(&key)?;
             }

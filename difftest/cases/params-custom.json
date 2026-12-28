@@ -77,5 +77,11 @@
   {"name": "ParseFloatPipe parses a float", "method": "GET", "path": "/items/ratio?r=2.5e1"},
   {"name": "the request passed to helpers as any", "method": "GET", "path": "/passed/7?a=1&b=2"},
   {"name": "the request passed to helpers as any, no query", "method": "GET", "path": "/passed/7"},
-  {"name": "context.getArgs()", "method": "GET", "path": "/passed/arguments/7?a=1"}
+  {"name": "context.getArgs()", "method": "GET", "path": "/passed/arguments/7?a=1"},
+  {"name": "the request changed in a helper: url", "method": "GET", "path": "/changed?what=url"},
+  {"name": "the request changed in a helper: headers", "method": "GET", "path": "/changed?what=headers"},
+  {"name": "the request changed in a helper: only", "method": "GET", "path": "/changed?what=only"},
+  {"name": "the request changed in a helper: route", "method": "GET", "path": "/changed?what=route"},
+  {"name": "the request changed in a helper: assign", "method": "GET", "path": "/changed?what=assign"},
+  {"name": "the request changed in a helper: method", "method": "POST", "path": "/changed?what=method", "headers": {"content-type": "application/json"}, "body": "{}"}
 ]

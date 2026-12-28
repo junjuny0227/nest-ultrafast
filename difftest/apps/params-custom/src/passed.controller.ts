@@ -1,4 +1,5 @@
-import { Controller, createParamDecorator, ExecutionContext, Get } from '@nestjs/common';
+import { CanActivate, Controller, createParamDecorator, ExecutionContext, Get, Headers, Injectable, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { Request } from 'express';
 
 /** The request passed on: nothing says here that `query` and `path` are Express's getters. */
 const Passed = createParamDecorator((_data: unknown, context: ExecutionContext) => {
@@ -29,6 +30,38 @@ const Arguments = createParamDecorator((_data: unknown, context: ExecutionContex
   const [request, response, next] = context.getArgs();
   return [request.query, request.method, response.statusCode, typeof next, context.getArgs().length, context.getArgByIndex(0).path, context.getArgByIndex(9) === undefined];
 });
+
+/** Changes the request where nothing says that it is one. */
+@Injectable()
+export class ChangingGuard implements CanActivate {
+  canActivate(context: ExecutionContext) {
+    this.change(context.switchToHttp().getRequest(), context.switchToHttp().getRequest().query.what);
+    return true;
+  }
+
+  private change(request: any, what: string) {
+    if (what === 'method') request.method = 'PATCH';
+    if (what === 'url') request.url = '/other/path?b=2';
+    if (what === 'headers') request.headers = { ...request.headers, 'x-tenant': 'new' };
+    if (what === 'only') request.headers = { 'x-tenant': 'only' };
+    if (what === 'route') request.route = { path: 'mine' };
+    if (what === 'assign') Object.assign(request, { url: '/assigned?c=3', tenant: 't' });
+  }
+}
+
+@UseGuards(ChangingGuard)
+@Controller('changed')
+export class ChangedController {
+  @Get()
+  read(@Req() request: Request, @Headers('x-tenant') tenant: string, @Query() query: object) {
+    return [request.method, request.url, request.originalUrl, request.path, request.query, tenant, query];
+  }
+
+  @Post()
+  write(@Req() request: Request, @Headers('x-tenant') tenant: string) {
+    return [request.method, request.url, tenant];
+  }
+}
 
 @Controller('passed')
 export class PassedController {

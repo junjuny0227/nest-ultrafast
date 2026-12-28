@@ -580,6 +580,10 @@ impl Request {
         if let Some(query) = &self.fastify_query {
             return query.clone();
         }
+        // The application may have assigned `req.url`.
+        if let Some(Value::Object(object)) = self.js_object.get() {
+            return query_of(&object.borrow());
+        }
         // `query parser` off: no parser, `{}`.
         if !crate::settings::query_parser() {
             return Value::from_object(Object::new());
@@ -620,8 +624,14 @@ impl Request {
         }
     }
 
-    /// `@Headers()`: `req.headers`, the same object each time.
+    /// `@Headers()`: `req.headers`, the same object each time (or the one the application
+    /// assigned).
     pub fn headers(&self) -> Value {
+        if let Some(Value::Object(object)) = self.js_object.get()
+            && let Some(headers) = object.borrow().get(&JsString::from("headers"))
+        {
+            return headers.clone();
+        }
         self.headers_object
             .get_or_init(|| {
                 let mut object = Object::new();
@@ -833,14 +843,102 @@ pub(crate) fn missing(request: &Object, key: &JsString) -> crate::Outcome {
     Ok(Value::Undefined)
 }
 
-/// Refuses `object[key] = ...` for a request object and a property of the framework's.
-pub(crate) fn writable(object: &Object, key: &JsString) -> Result<(), crate::Thrown> {
-    match object.request() {
-        Some(fastify) if has(fastify, key) => Err(crate::Thrown::unsupported(format!(
-            "assigning `{key}` of the request"
-        ))),
-        _ => Ok(()),
+/// Prepares `request[key] = value` for the request object `object` (held as `request`), or
+/// refuses it where something that reads the property would not see the new value. What
+/// the application's own properties hold is free, and so are `route`, `url`, `method` and
+/// `headers` of Express's request once it is routed.
+pub(crate) fn assign(
+    request: &Value,
+    object: &mut Object,
+    key: &JsString,
+    value: &Value,
+) -> Result<(), crate::Thrown> {
+    let Some(fastify) = object.request() else {
+        return Ok(());
+    };
+    if !has(fastify, key) {
+        return Ok(());
     }
+    let routed = if fastify { None } else { of_object(request) };
+    let done = routed.is_some_and(|routed| match key.to_string_lossy().as_str() {
+        "route" => true,
+        "url" => assign_url(object, value),
+        "method" => method_is_free(&routed.head, value),
+        "headers" => assign_headers(object, &routed.head, value),
+        _ => false,
+    });
+    if done {
+        return Ok(());
+    }
+    Err(crate::Thrown::unsupported(format!(
+        "assigning `{key}` of the request"
+    )))
+}
+
+/// `req.url = value`: Express's `query` and `path` read it from now on.
+fn assign_url(object: &mut Object, value: &Value) -> bool {
+    let Value::String(url) = value else {
+        return false;
+    };
+    let url = url.to_string_lossy();
+    if is_legacy_url(&url) {
+        return false;
+    }
+    let qs = url.split_once('?').map_or("", |(_, qs)| qs);
+    object.set(JsString::from(QUERY_STRING_KEY), Value::str(qs));
+    true
+}
+
+/// The headers `req.fresh` compares.
+const CONDITIONAL: &[&str] = &["if-none-match", "if-modified-since"];
+
+/// Whether nothing but the application reads `req.method` after `req.method = value`: Express
+/// sends no body when it is `HEAD`, and may answer a conditional `GET` with a 304.
+fn method_is_free(head: &RequestHead, value: &Value) -> bool {
+    let is = |name: &str| matches!(value, Value::String(method) if method.eq_str(name));
+    is(&head.method)
+        || !is("HEAD")
+            && head.method != "HEAD"
+            && CONDITIONAL.iter().all(|name| head.header(name).is_none())
+}
+
+/// `req.headers = value`, unless Express would read another value in one of them than the
+/// client sent. `hostname` is computed from them: it is refused when it is read.
+fn assign_headers(object: &mut Object, head: &RequestHead, value: &Value) -> bool {
+    let Value::Object(headers) = value else {
+        return false;
+    };
+    let headers = headers.borrow();
+    if !headers.is_plain() {
+        return false;
+    }
+    let same = |name: &str| match (head.header(name), headers.get(&JsString::from(name))) {
+        (None, None) => true,
+        (Some(sent), Some(Value::String(now))) => sent == *now,
+        // `res.redirect()` takes both for "anything".
+        (Some(sent), None) => name == "accept" && sent.eq_str("*/*"),
+        _ => false,
+    };
+    let read = [
+        "accept",
+        "cache-control",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+    ];
+    if !read.iter().chain(CONDITIONAL).all(|name| same(name)) {
+        return false;
+    }
+    if !same("host") {
+        object.remove(&JsString::from("hostname"));
+    }
+    true
+}
+
+/// Whether `parseurl` hands the target to Node's legacy `url.parse()`.
+fn is_legacy_url(url: &str) -> bool {
+    let legacy = ['\t', '\n', '\u{c}', '\r', ' ', '#', '\u{a0}', '\u{feff}'];
+    !url.starts_with('/') || url.contains(legacy)
 }
 
 /// `req.url` while Express runs what is mounted at a path.
@@ -884,8 +982,7 @@ fn path_of(request: &Object) -> crate::Outcome {
         Some(Value::String(url)) => url.to_string_lossy(),
         _ => String::new(),
     };
-    let legacy = ['\t', '\n', '\u{c}', '\r', ' ', '#', '\u{a0}', '\u{feff}'];
-    if !url.starts_with('/') || url.contains(legacy) {
+    if is_legacy_url(&url) {
         return Err(crate::Thrown::unsupported(
             "`req.path` of a request target that Express reads with `url.parse()`".to_owned(),
         ));
@@ -928,6 +1025,49 @@ mod passed_on {
             js::set(request, "user", Value::Null).unwrap();
             assert!(matches!(js::get(request, "user"), Ok(Value::Null)));
         }
+    }
+
+    #[test]
+    fn what_only_the_application_reads_can_be_assigned_once_routed() {
+        let head = |headers: &[(&str, &str)]| RequestHead {
+            method: "POST".to_owned(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), JsString::from(*value)))
+                .collect(),
+            ..RequestHead::default()
+        };
+        let set = |request: &Arc<Request>, key: &str, value: Value| {
+            !unsupported(js::set(&request.js_object(), key, value))
+        };
+        let sent = [("accept", "*/*"), ("host", "a:1")];
+        let routed = Arc::new(Request::new(head(&sent), Vec::new(), Value::Undefined));
+        assert!(!set(&routed, "method", Value::str("GET")));
+        routed.know_self();
+        assert!(set(&routed, "method", Value::str("GET")));
+        assert!(!set(&routed, "method", Value::str("HEAD")));
+        assert!(set(&routed, "route", Value::Null));
+        assert!(!set(&routed, "body", Value::Null));
+        assert!(set(&routed, "url", Value::str("/b?c=2")));
+        let read = |key: &str| js::get(&routed.js_object(), key);
+        assert!(matches!(read("path"), Ok(Value::String(path)) if path.eq_str("/b")));
+        assert!(matches!(routed.query_value("c"), Value::String(c) if c.eq_str("2")));
+        let headers = |list: Vec<(&str, Value)>| Value::object(list);
+        assert!(set(
+            &routed,
+            "headers",
+            headers(vec![("x", Value::str("y"))])
+        ));
+        assert!(matches!(routed.header("x"), Value::String(x) if x.eq_str("y")));
+        assert!(unsupported(read("hostname")));
+        let conditional = headers(vec![("if-none-match", Value::str("*"))]);
+        assert!(!set(&routed, "headers", conditional));
+
+        let sent = [("accept", "text/html"), ("if-none-match", "*")];
+        let routed = Arc::new(Request::new(head(&sent), Vec::new(), Value::Undefined));
+        routed.know_self();
+        assert!(!set(&routed, "method", Value::str("GET")));
+        assert!(!set(&routed, "headers", headers(Vec::new())));
     }
 
     #[test]
