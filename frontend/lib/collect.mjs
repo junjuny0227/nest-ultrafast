@@ -139,6 +139,7 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
     }
   }
   checkLoggerInstances(project, bag);
+  reader.addFieldMethods();
   return {
     globals,
     modules,
@@ -188,6 +189,8 @@ class AppReader {
     this.globalEnhancers = [];
     /** The `@WebSocketGateway()` decorators read (M24): `{ node, dir }`. */
     this.gateways = [];
+    /** The methods for fields that other providers use: name -> IR. */
+    this.fieldMethods = new Map();
     /** Classes whose code only works around an HTTP route, or only in a gateway: id -> why. */
     this.httpOnly = new Map();
     this.gatewayOnly = new Map();
@@ -840,13 +843,22 @@ class AppReader {
   }
 
   /**
-   * A method of a gateway with decorators: a `@SubscribeMessage()` handler, or a hook with
-   * `@UseFilters()`. The IR of the method, or null after a diagnostic.
+   * A method of a gateway with decorators: a `@SubscribeMessage()` handler, a hook with
+   * `@UseFilters()`, or one that a package calls (`@OnEvent()`, `@Cron()`). The IR of the
+   * method, or null after a diagnostic.
    */
   gatewayMethod(member, owner, gateway) {
+    const ofPackage = (d) => isPackageMethodDecorator(this.checker, d);
+    const all = this.decorators(member);
+    const method = this.messageMethod(member, all.filter((d) => !ofPackage(d)), owner, gateway);
+    const packaged = this.packageDecorators(all.filter(ofPackage));
+    if (method && packaged.length > 0) method.decorators = packaged;
+    return method;
+  }
+
+  messageMethod(member, decorators, owner, gateway) {
     const { bag, checker, project } = this;
     const name = member.name.text;
-    const decorators = this.decorators(member);
     const subscribe = decorators.filter((d) => websocketsDecorator(checker, d) === 'SubscribeMessage');
     const enhanced = { guards: [], interceptors: [], pipes: [], filters: [], metadata: [] };
     for (const decorator of decorators) {
@@ -860,7 +872,7 @@ class AppReader {
     if (subscribe.length === 0) {
       // Nest runs a hook with the exception filters only; its other decorators do nothing.
       if (HOOKS.has(name) && enhanced.filters.length > 0) gateway.ir.hookFilters.push({ method: name, filters: enhanced.filters });
-      return this.method(member, owner, { clients: HOOKS.has(name) ? 1 : 0 });
+      return this.method(member, owner, { clients: HOOKS.has(name) ? 1 : 0, servers: name === 'afterInit' ? 1 : 0 });
     }
     const [decorator, ...more] = subscribe;
     const fail = (node, message) => {
@@ -912,6 +924,23 @@ class AppReader {
       { name: gateway.ir.setServer, params: ['server'], async: false, body, source },
       ...gateway.servers.map((name) => ({ name: serverReader(name), params: [], async: false, body: [{ kind: 'return', value: { kind: 'field', name } }], source })),
     ];
+  }
+
+  /** The name of a method that returns `value`, for `this.gateway.clients` of a service. */
+  fieldMethod(target, name, params, value) {
+    this.fieldMethods.set(name, { field: value.name ?? value.target.name, name, params, async: false, body: [{ kind: 'return', value }], source: this.bag.source(target.name) });
+    return name;
+  }
+
+  /**
+   * Gives those methods to the classes, and to every other provider with such a field: a
+   * token may stand for another class (`{ provide: Service, useClass: Fake }`).
+   */
+  addFieldMethods() {
+    const used = [...this.fieldMethods.values()];
+    for (const ir of this.providers.values()) {
+      if (ir) ir.methods.push(...used.filter((method) => ir.fields.some((field) => field.name === method.field)).map(({ field, ...method }) => method));
+    }
   }
 
   /** An entry of `controllers`: a `@Controller()` class and its routes. */
@@ -978,6 +1007,9 @@ class AppReader {
       /** `get name() { ... }` accessors, by name. */
       getters: new Map(),
       idOf: (target) => this.ids.idOf(target),
+      /** The methods that read and write a field of another provider ([`addFieldMethods`]). */
+      fieldReader: (target, name) => this.fieldMethod(target, `#field.get_${name}`, [], { kind: 'field', name }),
+      fieldWriter: (target, name) => this.fieldMethod(target, `#field.set_${name}`, ['value'], { kind: 'assign', target: { kind: 'field', name }, op: '=', value: { kind: 'local', name: 'value' } }),
       /** A package's class the chain ends with (`AuthGuard('jwt')`), if any. */
       base: chain.base ?? null,
       /** The class has `@Catch()`: `catch()` gets what was thrown. */
@@ -1076,20 +1108,9 @@ class AppReader {
         if (route) routes.push(route);
         continue;
       }
-      const packageDecorators = [];
-      for (const decorator of decorators) {
-        const read = readPackageDecorator(project, bag, decorator, 'method');
-        if (read === undefined) {
-          bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
-        } else if (read?.metadata) {
-          bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` is supported on controllers and route handlers only`);
-        } else if (read) {
-          packageDecorators.push(read.method);
-        }
-      }
+      const packageDecorators = this.packageDecorators(decorators);
       const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0, servers: gateway && member.name.text === 'afterInit' ? 1 : 0 });
-      // Decorators apply bottom up, and each appends its entry to the method's metadata.
-      if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
+      if (method && packageDecorators.length > 0) method.decorators = packageDecorators;
       if (method) methods.push(method);
     }
     for (const member of getterMembers) {
@@ -1177,10 +1198,11 @@ class AppReader {
           if (!fields.has(member.name.text)) fields.set(member.name.text, member);
         } else if (ts.isMethodDeclaration(member)) {
           if (!member.body || !this.checkMember(member, 'methods')) continue;
-          if (c !== declaration && this.decorators(member).length > 0) {
+          if (c !== declaration && !gateway && this.decorators(member).length > 0) {
             bag.at(member.name, Code.CLASS_MEMBER, 'decorated methods of a base class (route handlers, package listeners) are not supported yet');
             continue;
           }
+          if (gateway) this.checkOverride(owner.methods.get(member.name.text), member);
           owner.methods.delete(member.name.text);
           owner.methods.set(member.name.text, member);
         } else if (ts.isGetAccessorDeclaration(member)) {
@@ -1221,7 +1243,10 @@ class AppReader {
     }
     const methods = [];
     const routes = [];
-    for (const member of owner.methods.values()) {
+    // Nest's scanner goes from the class to its bases, which is the order of the handlers.
+    const members = [...owner.methods.values()];
+    if (gateway) members.sort((a, b) => chain.indexOf(b.parent) - chain.indexOf(a.parent));
+    for (const member of members) {
       const decorators = this.decorators(member);
       if (gateway && decorators.length > 0) {
         const method = this.gatewayMethod(member, owner, gateway);
@@ -1233,15 +1258,9 @@ class AppReader {
         if (route) routes.push(route);
         continue;
       }
-      const packageDecorators = [];
-      for (const decorator of decorators) {
-        const read = readPackageDecorator(project, bag, decorator, 'method');
-        if (read === undefined) bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
-        else if (read?.metadata) bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` is supported on controllers and route handlers only`);
-        else if (read) packageDecorators.push(read.method);
-      }
+      const packageDecorators = this.packageDecorators(decorators);
       const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0, servers: gateway && member.name.text === 'afterInit' ? 1 : 0 });
-      if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
+      if (method && packageDecorators.length > 0) method.decorators = packageDecorators;
       if (method) methods.push(method);
     }
     for (const member of owner.getters.values()) {
@@ -1252,7 +1271,7 @@ class AppReader {
     const constructorBody = compileInheritedConstructor(project, chain, params, bag, owner);
     // `super.method()` targets, which may call further ones.
     for (const [member, name] of owner.superMethods) {
-      const method = this.method(member, owner);
+      const method = this.method(member, owner, { called: true });
       if (method) methods.push({ ...method, name });
     }
     // The methods the class inherits from the package's class (`AuthGuard('jwt')`'s
@@ -1273,6 +1292,18 @@ class AppReader {
       base,
       streams: owner.streams,
     };
+  }
+
+  /**
+   * The parameters' decorators of a method of a gateway stay when a subclass overrides it:
+   * TypeScript's helper adds those of the override to them. Refused unless the override
+   * repeats them.
+   */
+  checkOverride(base, member) {
+    const decorated = (method) => method.parameters.flatMap((parameter, i) => (ts.getDecorators(parameter) ?? []).map((d) => `${i} ${d.expression.getText()}`));
+    if (!base || !ts.getDecorators(member)?.length) return;
+    const own = new Set(decorated(member));
+    if (decorated(base).some((d) => !own.has(d))) this.bag.at(member.name, Code.DECORATOR, `\`${member.name.text}()\` overrides a method whose parameters have decorators, which Nest reads here too: write the same ones`, { help: gatewayHelp() });
   }
 
   /**
@@ -1300,6 +1331,21 @@ class AppReader {
     return found;
   }
 
+  /**
+   * What a package's decorators record on a method (`@OnEvent()`, `@Cron()`): the IR's
+   * `decorators`. They apply bottom up, and each appends its entry to the metadata.
+   */
+  packageDecorators(decorators) {
+    const found = [];
+    for (const decorator of decorators) {
+      const read = readPackageDecorator(this.project, this.bag, decorator, 'method');
+      if (read === undefined) this.bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
+      else if (read?.metadata) this.bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` is supported on controllers and route handlers only`);
+      else if (read) found.push(read.method);
+    }
+    return found.reverse();
+  }
+
   /** Static, abstract, private-named, decorated-field and accessor members are not supported. */
   checkMember(member, what) {
     const modifiers = ts.getModifiers(member) ?? [];
@@ -1322,13 +1368,13 @@ class AppReader {
   }
 
   /** A method without a route decorator: a helper, a service method or a lifecycle hook. */
-  method(member, owner, { clients = 0, servers = 0 } = {}) {
+  method(member, owner, { clients = 0, servers = 0, called = false } = {}) {
     const params = [];
     const kinds = [];
     let rest = null;
     for (const parameter of member.parameters) {
       // Nest passes a hook of a gateway its arguments by position, whatever decorates them.
-      const inert = (d) => clients + servers > 0 && websocketsDecorator(this.checker, describeDecorator(this.checker, d));
+      const inert = (d) => (called || clients + servers > 0) && websocketsDecorator(this.checker, describeDecorator(this.checker, d));
       const decorator = ts.getDecorators(parameter)?.find((d) => !inert(d));
       if (decorator) {
         this.bag.at(decorator, Code.DECORATOR, 'parameter decorators are supported on route handlers and message handlers only');

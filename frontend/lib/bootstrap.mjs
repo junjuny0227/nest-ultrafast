@@ -14,7 +14,7 @@ import ts from 'typescript';
 import { Code, DiagnosticBag } from './diagnostics.mjs';
 import { BOOT_REPORTED, Unsupported, awaitIn, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
 import { adapterKind, checkFastifyCall, checkFastifyHost, checkFastifyOptions, choosesAdapter, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
-import { readAdapterCall, usesGateways } from './gateways.mjs';
+import { heldAdapterOptions, readAdapterCall, usesGateways } from './gateways.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { FASTIFY_VIEW_HELP, readFastifyStatic, readFastifyViews } from './packages/fastify-plugins.mjs';
@@ -2793,6 +2793,11 @@ function bootRegistry(project, bag, state) {
   return {
     entryFile: project.entryFile,
     swaggerCall: swagger.call,
+    /** `const adapter = new WsAdapter(app, options)`: the value is the options. */
+    adapterConst: (compiler, node) => {
+      const options = heldAdapterOptions(checker, node, refuse);
+      return options === null ? { kind: 'undefined' } : options && compiler.expression(options);
+    },
     create(compiler, node) {
       const context = node.expression.name.text === 'createApplicationContext';
       if (state.createNode && state.createNode !== node) {
@@ -2927,6 +2932,8 @@ function bootRegistry(project, bag, state) {
           state.usesWebSocketAdapter = true;
           const adapter = readAdapterCall(checker, node, refuse, (arg) => isNestApplication(checker, unwrap(arg)));
           state.webSocketAdapter ??= { node, io: adapter.io, dir: adapter.dir };
+          // The options that `const adapter = new WsAdapter(app, options)` computed.
+          if (adapter.held && adapter.options) return boot({ kind: 'webSocketAdapter', options: true }, [compiler.expression(args[0])]);
           return boot({ kind: 'webSocketAdapter', options: adapter.options !== null }, adapter.options ? [compiler.expression(adapter.options)] : []);
         }
         case 'enableCors': {

@@ -17,7 +17,7 @@ class AnswerFilter implements ExceptionFilter {
     const socket = host.switchToWs();
     const client = socket.getClient();
     const error = exception instanceof WsException ? exception.getError() : exception.getResponse();
-    client.send(JSON.stringify({ event: 'error', pattern: socket.getPattern(), kind: host.getType(), error, message: exception.message }));
+    client.send(JSON.stringify({ event: 'error', pattern: socket.getPattern(), kind: host.getType(), error, details: error instanceof Object ? { ...error } : { message: error }, message: exception.message }));
   }
 }
 

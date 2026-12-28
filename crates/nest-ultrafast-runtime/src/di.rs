@@ -1739,16 +1739,21 @@ impl Container {
                     called.push((class, hook(instance)));
                 }
             }
-            js::run_microtasks();
+            // The next group is called in the same turn, unless a hook waits for something:
+            // a rejection that nothing handles is reported when the turn ends.
+            js::promise::run_jobs();
             if let Some(ready) = ready.filter(|_| at == last) {
                 // In the turn in which the last one settles: this thread is woken
                 // later, when a client may have come.
                 when_fulfilled(called.iter().map(|(_, outcome)| outcome), ready);
-                js::run_microtasks();
+                js::promise::run_jobs();
             }
             for (class, outcome) in called {
                 let settled = match outcome {
                     Ok(Value::Promise(promise)) => {
+                        if promise.result().is_none() {
+                            js::run_microtasks();
+                        }
                         crate::io::wait(&promise, &mut realm);
                         promise.result().unwrap_or_else(|| {
                             Err(Thrown::unsupported("a hook that never settles".to_owned()))
@@ -1970,13 +1975,26 @@ pub fn call(
     target: &Injected,
     method: &str,
     callee: &str,
-    args: Vec<Value>,
+    mut args: Vec<Value>,
 ) -> Result<Value, Thrown> {
+    if let (Injected::Value(object), Some((writes, field))) = (target, field_of(method)) {
+        if !writes {
+            return js::get(object, field);
+        }
+        let value = args.pop().unwrap_or(Value::Undefined);
+        js::set(object, field, value.clone())?;
+        return Ok(value);
+    }
     match target {
         Injected::Object { instance, dispatch } => dispatch
             .as_ref()
             .and_then(|dispatch| dispatch(instance, method, args))
-            .unwrap_or_else(|| Err(TypeError(format!("{callee} is not a function")).into())),
+            .unwrap_or_else(|| match field_of(method) {
+                Some((_, field)) => Err(Thrown::unsupported(format!(
+                    "`{field}` of a provider whose class does not declare it"
+                ))),
+                None => Err(TypeError(format!("{callee} is not a function")).into()),
+            }),
         Injected::Value(Value::Undefined) => Err(TypeError(format!(
             "Cannot read properties of undefined (reading '{method}')"
         ))
@@ -1987,6 +2005,19 @@ pub fn call(
         .into()),
         Injected::Value(_) => Err(TypeError(format!("{callee} is not a function")).into()),
     }
+}
+
+/// The field that a method the frontend made for `this.service.field` reads, or writes
+/// (`true`).
+fn field_of(method: &str) -> Option<(bool, &str)> {
+    let read = method
+        .strip_prefix("#field.get_")
+        .map(|field| (false, field));
+    read.or_else(|| {
+        method
+            .strip_prefix("#field.set_")
+            .map(|field| (true, field))
+    })
 }
 
 /// `value.method(args)` by name on a value: the instance a factory's parameter holds

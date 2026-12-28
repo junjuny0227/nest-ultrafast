@@ -57,6 +57,11 @@ pub fn instance_of_builtin(value: &Value, class: &str) -> Value {
         "Date" => value.date_value().is_some(),
         "Map" => collection(false),
         "Set" => collection(true),
+        "Object" => match value {
+            Value::Object(object) => !object.borrow().has_null_prototype(),
+            Value::Array(_) | Value::Promise(_) | Value::Observable(_) => true,
+            _ => false,
+        },
         _ => false,
     })
 }

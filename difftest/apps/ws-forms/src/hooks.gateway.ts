@@ -18,7 +18,7 @@ export class RestGateway implements OnGatewayConnection, OnGatewayDisconnect {
 @WebSocketGateway({ path: '/decorated' })
 export class DecoratedGateway implements OnGatewayConnection {
   handleConnection(@ConnectedSocket() client: WebSocket, ...[request]: any[]): void {
-    client.send(request.url);
+    client.send(`${request.url} ${request.socket.remoteAddress} ${request.connection?.remoteAddress}`);
   }
 
   // By position, whatever the decorator says.

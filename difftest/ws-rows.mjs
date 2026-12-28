@@ -389,6 +389,21 @@ const LISTENERS = [
   ...['now', 'later'].map((how) => ({ name: `listeners: an error thrown ${how}`, fresh: true, steps: [{ listening: true }, EVENTS, ask('throw', how), ask('unknown'), { exit: true }] })),
 ];
 
+const JOBS = upgrade('/jobs');
+const PACKAGES = [
+  { name: '`@OnEvent()` on a gateway', steps: [JOBS, ask('emit', { id: 1 }), ask('ship', 2)] },
+  { name: '`@Interval()` on a gateway', fresh: true, wait: 200, steps: [{ listening: true }, JOBS, ask('await', 'interval')] },
+  { name: '`@Cron()` on a gateway', fresh: true, wait: 1100, steps: [{ listening: true }, JOBS, ask('await', 'cron')] },
+  { name: '`@Timeout()` on a gateway', fresh: true, env: { JOBS: '1' }, steps: [{ line: 'timeout 0' }] },
+];
+
+const BASE = ['who', 'hidden', 'twice', 'again'];
+const BASES = [
+  ...['/first', '/second'].map((path) => ({ name: `handlers of a base class: ${path}`, fresh: true, steps: [{ listening: true }, upgrade(path), ...BASE.map((event) => ask(event, 1)), ask('note', { text: 'x' }), ask('note', { text: 1 }), ask('generic', { a: 1 })] })),
+  { name: '`@OnEvent()` of a base class', steps: [JOBS, ask('emit', 'base')] },
+  { name: 'fields of an injected service and gateway', fresh: true, steps: [{ listening: true }, { from: 'c', send: get('/shared') }, upgrade('/first'), ask('tell', 'hi'), { from: 'd', send: get('/shared') }, ask('tell', 'ho')] },
+];
+
 const KINDS = upgrade('/kinds');
 /** What a message holds instead of what the handler's types say. */
 const WRONG = [undefined, null, true, 5, '', 'h\u00e9\ud83d\ude00', [], [1, 'a', null], {}, { length: 2, 0: 'a' }, { length: '2', 0: 'a' }];
@@ -433,5 +448,5 @@ export const ROWS = {
   },
   'ws-logger': { messages: [one(upgrade('/cats'), 'find'), one(upgrade('/dogs'), 'find', undefined, { name: 'the same event of another gateway' }), one(upgrade('/cats'), 'lose', 1), { name: 'a bad frame', steps: [upgrade('/cats'), frame(3, 'x')] }] },
   'ws-shutdown': { shutdown: SHUTDOWN },
-  'ws-forms': { forms: FORMS, signatures: SIGNATURES, listeners: LISTENERS, values: VALUES },
+  'ws-forms': { forms: FORMS, signatures: SIGNATURES, listeners: LISTENERS, packages: PACKAGES, bases: BASES, values: VALUES },
 };

@@ -475,10 +475,10 @@ fn members_of_the_objects_of_ws_are_refused_by_name() {
     refused(
         "request-untyped",
         &gateway(
-            "  handleConnection(client: any, request: any) {\n    console.log(request.socket.remoteAddress);\n  }",
+            "  handleConnection(client: any, request: any) {\n    console.log(request.socket.remotePort);\n  }",
         ),
-        "NU0004 `socket` of `IncomingMessage` (node:http) is not supported yet",
-        "10:25",
+        "NU0004 `remotePort` of `Socket` (node:net) is not supported yet",
+        "10:32",
     );
     for (name, call) in [("emit", "emit('a', 1)"), ("close", "close()")] {
         refused(
@@ -614,6 +614,106 @@ fn listeners_of_a_client() {
         ),
     ] {
         refused(name, &handler(typed, statement), message, at);
+    }
+}
+
+#[test]
+fn methods_of_a_gateway_that_packages_call() {
+    accepted(
+        "packages",
+        &main_ts(ADAPTER, ""),
+        "import { OnEvent } from '@nestjs/event-emitter';
+import { Cron, Interval, Timeout } from '@nestjs/schedule';
+@WebSocketGateway()
+class G {
+  @OnEvent('a') a(value: any) {}
+  @Cron('* * * * * *') b() {}
+  @Interval(1000) c() {}
+  @Timeout(1000) @SubscribeMessage('d') d() {}
+}
+@Module({ providers: [G] })
+export class AppModule {}
+",
+    );
+}
+
+#[test]
+fn a_const_that_holds_the_adapter() {
+    let held = |statements: &str| main_ts(ADAPTER, "").replace(ADAPTER, statements);
+    let app = handler("", "return 1;");
+    accepted(
+        "held-adapter",
+        &held(
+            "const adapter = new WsAdapter(app, { maxPayload: 5 });\n  app.useWebSocketAdapter(adapter);",
+        ),
+        &app,
+    );
+    let (_, stderr) = check(
+        "held-adapter-used",
+        &held(
+            "const adapter = new WsAdapter(app);\n  app.useWebSocketAdapter(adapter);\n  adapter.setMessageParser((data: any) => data);",
+        ),
+        &app,
+        &[],
+    );
+    let found = located(&stderr);
+    assert!(
+        found[0].0.contains("the adapter of the gateways is supported as the argument of `app.useWebSocketAdapter()` only"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_base_class_and_the_fields_of_a_service() {
+    let app = |base: &str, body: &str| {
+        format!(
+            "import {{ Logger }} from '@nestjs/common';
+@Injectable() class S {{ server: any; count = 0; got = new Logger('S'); }}
+abstract class Base {{ {base} }}
+@WebSocketGateway() class G extends Base {{
+  constructor(private readonly s: S) {{ super(); }}
+  {body}
+}}
+@Module({{ providers: [G, S] }})
+export class AppModule {{}}
+"
+        )
+    };
+    accepted(
+        "base-handlers",
+        &main_ts(ADAPTER, ""),
+        &app(
+            "@SubscribeMessage('a') a(@MessageBody() v: any) { return v; }",
+            "afterInit(server: Server) { this.s.server = server; }
+  @SubscribeMessage('a') a(@MessageBody() v: any) { return super.a(this.s.count); }",
+        ),
+    );
+    for (name, base, body, message) in [
+        (
+            "base-parameters",
+            "@SubscribeMessage('a') a(@MessageBody() v: any) { return v; }",
+            "@SubscribeMessage('a') a(v: any) { return 1; }",
+            "NU0001 `a()` overrides a method whose parameters have decorators, which Nest reads here too: write the same ones",
+        ),
+        (
+            "field-op",
+            "",
+            "b() { this.s.count += 1; }",
+            "NU0004 `this.s.count` is a field of an injected provider: only `=` is supported for it here",
+        ),
+        (
+            "field-logger",
+            "",
+            "b() { return this.s.got; }",
+            "NU0004 `this.s` is an injected provider: only its methods can be called (`this.s.method()`)",
+        ),
+    ] {
+        let (_, stderr) = check(name, &main_ts(ADAPTER, ""), &app(base, body), &[]);
+        let found = located(&stderr);
+        assert!(
+            found.len() == 1 && found[0].0 == message,
+            "{name}: {found:?}\n{stderr}"
+        );
     }
 }
 

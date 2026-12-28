@@ -477,7 +477,8 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   subclass its own property), a base constructor (or field initializer) that calls a
   method or getter a subclass overrides (it would run before the subclass's
   constructor), a constructor parameter that holds a value read by its name, `super(...)`
-  that is not the first statement, decorated methods of a base class, and extending a
+  that is not the first statement, decorated methods of a base class (but a
+  gateway's), and extending a
   class of a package, a mixin or another expression;
 - Nest's `Logger` (`@nestjs/common`, M10): a field `logger = new Logger(context)` of a
   provider or controller, the context `X.name` of a class of the application, a string
@@ -1016,8 +1017,12 @@ each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difft
   `exceptionFactory` of `ValidationPipe` (from `@nestjs/common` 12.2.0).
 - `@WebSocketServer()`, `afterInit()`, `handleConnection(client, request)` and
   `handleDisconnect(client, reason)`, also written `(client, ...args: any[])` as in Nest's
-  interfaces; a gateway injected into services and controllers,
-  and `this.gateway.server.clients` there.
+  interfaces; a gateway injected into services and controllers, and
+  `this.gateway.server.clients` there.
+- Handlers, hooks and `@WebSocketServer()` of a base class. An override with
+  `@SubscribeMessage()` repeats the decorators of its base method's parameters: Nest reads
+  those too.
+- `@OnEvent()`, `@Cron()`, `@Interval()` and `@Timeout()` on a gateway's methods.
 - Listeners on a client: `on()`, `once()`, `addListener()`, `off()` and `removeListener()`
   of `message`, `close`, `error`, `ping` and `pong`, in the order Node calls them with
   Nest's own: those added in `handleConnection()` get a message before its handler, later
@@ -1028,7 +1033,8 @@ each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difft
   `send()`, `ping()` and `pong()`, `readyState` and its constants,
   `bufferedAmount`, `protocol`, `extensions`, `isPaused`, `binaryType`, `url` (`undefined`,
   as on every client of a server), comparison, keys of a `Map` or `Set`, and properties the application sets on it. Of the server: `clients`.
-  Of the request: `url`, `method` and `headers`.
+  Of the request: `url`, `method`, `headers` and `socket.remoteAddress` (as it was when the
+  client connected; Node may answer `undefined` once it has left).
 
 Each other form is a located diagnostic. Another member of these objects is refused by
 its name (NU0004), for a client typed `any` too: it is known by its place in a message

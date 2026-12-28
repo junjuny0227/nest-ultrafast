@@ -9,7 +9,8 @@ const LIMITS = { maxPayload: 2000, maxConcurrentMessages: Number(process.env.WS_
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  app.useWebSocketAdapter(new WsAdapter(app, LIMITS));
+  const adapter = new WsAdapter(app, LIMITS);
+  app.useWebSocketAdapter(adapter);
   await app.listen(process.env.PORT ?? 3000);
 }
 bootstrap();

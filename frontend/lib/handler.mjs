@@ -1569,7 +1569,7 @@ class Compiler {
       if (owner && !/^the package @nestjs\//.test(owner)) {
         throw new Unsupported(node.right, `\`${right.getText()}\` is a class of ${owner}: \`instanceof\` with it is not supported`, SUBSET_HELP, Code.PACKAGE);
       }
-      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Map`, `Set`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
+      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Map`, `Set`, `Object`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
     };
     // An error class of a registered package (`Prisma.PrismaClientKnownRequestError`).
     const packageError = packageErrorClass(this.checker, right);
@@ -1577,7 +1577,7 @@ class Compiler {
     if (packageError) return { kind: 'instanceOf', value, target: { kind: 'exception', name: packageError.name } };
     if (!ts.isIdentifier(right)) fail();
     if (right.text === 'Array' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'array' } };
-    if (['Date', 'Map', 'Set'].includes(right.text) && this.isGlobal(resolveSymbol(this.checker, right))) {
+    if (['Date', 'Map', 'Object', 'Set'].includes(right.text) && this.isGlobal(resolveSymbol(this.checker, right))) {
       return { kind: 'instanceOf', value, target: { kind: 'builtin', name: right.text } };
     }
     if (this.isErrorClass(right)) return { kind: 'instanceOf', value, target: { kind: 'exception', name: right.text } };
@@ -1992,6 +1992,12 @@ class Compiler {
     if (ts.isBinaryExpression(node)) {
       const assignment = ASSIGNMENT.get(node.operatorToken.kind);
       if (assignment) {
+        const left = unwrap(node.left);
+        const field = ts.isPropertyAccessExpression(left) && !left.questionDotToken ? this.providerField(left) : null;
+        if (field) {
+          if (assignment !== '=') throw new Unsupported(node.left, `\`${firstLineOf(left)}\` is a field of an injected provider: only \`=\` is supported for it here`, THIS_HELP);
+          return { ...field.call, method: field.owner.fieldWriter(field.target, left.name.text), args: [this.expression(node.right)] };
+        }
         return { kind: 'assign', target: this.target(node.left), op: assignment, value: this.expression(node.right) };
       }
       if (node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return this.instanceOf(node);
@@ -2357,6 +2363,8 @@ class Compiler {
       const target = this.owner.deps.get(provider.name.text);
       return { kind: 'methodCall', receiver: { kind: 'dependency', name: provider.name.text }, class: target ? this.owner.idOf(target) : null, method: serverReader(node.name.text), args: [] };
     }
+    const field = this.providerField(node);
+    if (field) return { ...field.call, method: field.owner.fieldReader(field.target, node.name.text), args: [] };
     // `job.isActive` of cron's `CronJob`: a getter of a registered package's object.
     const getter = packagePropertyOf(this.checker, node);
     if (getter?.problem) throw new Unsupported(node.name, getter.problem, getter.help, Code.PACKAGE);
@@ -2365,6 +2373,21 @@ class Compiler {
     if (special) return special;
     this.notOfApplication(node, node.expression, node.name.text);
     return this.memberRead(this.expression(node.expression), node.name, node.name.text);
+  }
+
+  /**
+   * `this.service.field`, a field of an injected provider's class: `{ owner, target, call }`,
+   * the class and the call of a method that reads or writes it, which that class gets; or
+   * null. A dependency or a logger of that class is none.
+   */
+  providerField(node) {
+    const provider = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(provider) || !isThis(provider.expression) || !this.owner?.fieldReader) return null;
+    const target = this.owner.deps.get(provider.name.text);
+    const field = target && this.checker.getTypeAtLocation(provider).getProperty(node.name.text)?.valueDeclaration;
+    if (!field || !ts.isPropertyDeclaration(field) || !ts.isClassDeclaration(field.parent) || isFromPackage(field.parent)) return null;
+    if (ts.getDecorators(field)?.length || (field.initializer && newNestLogger(this.checker, field.initializer))) return null;
+    return { owner: this.owner, target, call: { kind: 'methodCall', receiver: { kind: 'dependency', name: provider.name.text }, class: this.owner.idOf(target) } };
   }
 
   /** Refuses a property of Nest's application (or a context) that is not called there. */
@@ -3660,6 +3683,8 @@ class Compiler {
       // `new DocumentBuilder()` in the bootstrap's code, outside a chain.
       const swagger = bootRegistry?.swaggerCall?.(this, node);
       if (swagger) return swagger;
+      const adapter = bootRegistry?.adapterConst?.(this, node);
+      if (adapter) return adapter;
       // A built-in constructor of the registry (`new Date(...)`), by its construct signature.
       const builtin = this.builtinCall(node, node.expression);
       if (builtin) return builtin;

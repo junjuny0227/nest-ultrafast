@@ -1419,6 +1419,15 @@ fn incoming(head: &RequestHead) -> Value {
         method: Value::str(&head.method),
         url: Value::str(&head.original_url),
         headers: request.headers(),
+        socket: node::open_value(
+            "`Socket` of node:net",
+            Arc::new(PeerState(
+                head.remote_address
+                    .as_deref()
+                    .map_or(Value::Undefined, Value::str),
+            )),
+            peer_property,
+        ),
     };
     node::open_value(
         "`IncomingMessage` of node:http",
@@ -1431,6 +1440,18 @@ struct IncomingState {
     method: Value,
     url: Value,
     headers: Value,
+    socket: Value,
+}
+
+/// The `Socket` of a request: its `remoteAddress`.
+struct PeerState(Value);
+
+fn peer_property(object: &Opaque, name: &str) -> Option<Outcome> {
+    let address = object.state::<PeerState>()?;
+    match name {
+        "remoteAddress" => Some(Ok(address.0.clone())),
+        _ => Some(refused(name, "Socket", "node:net")),
+    }
 }
 
 fn incoming_property(object: &Opaque, name: &str) -> Option<Outcome> {
@@ -1439,11 +1460,10 @@ fn incoming_property(object: &Opaque, name: &str) -> Option<Outcome> {
         "method" => Some(Ok(state.method.clone())),
         "url" => Some(Ok(state.url.clone())),
         "headers" => Some(Ok(state.headers.clone())),
+        "socket" | "connection" => Some(Ok(state.socket.clone())),
         "httpVersion"
         | "httpVersionMajor"
         | "httpVersionMinor"
-        | "socket"
-        | "connection"
         | "client"
         | "rawHeaders"
         | "headersDistinct"

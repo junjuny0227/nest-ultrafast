@@ -16,7 +16,7 @@
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
-import { describeDecorator, packageExport } from './symbols.mjs';
+import { describeDecorator, packageExport, resolveSymbol } from './symbols.mjs';
 import { IO, IO_ADAPTER_OPTIONS, IO_CALLS, IO_OFF, IO_OPTIONS, IO_REFUSED, SOCKET_IO_HELP, ioObjectNamed, ioOptionProblem } from './socketio.mjs';
 import { FIXED_IN, PLATFORM_SOCKET_IO, PLATFORM_WS, WEBSOCKETS, checkVersions, gatewayReleasesOf, installedBefore, loadedPackageDir, packageDirOf, readVersion } from './versions.mjs';
 
@@ -185,6 +185,35 @@ export function readGatewayArguments({ checker, program }, bag, decorator, value
   return { port, options: read };
 }
 
+/** The `new WsAdapter(app)` of `const adapter = new WsAdapter(app)`, or null. */
+function heldAdapter(checker, node) {
+  const inner = unwrap(node);
+  const declaration = ts.isIdentifier(inner) ? resolveSymbol(checker, inner)?.valueDeclaration : null;
+  const value = declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer ? unwrap(declaration.initializer) : null;
+  return value && ts.isNewExpression(value) ? value : null;
+}
+
+/**
+ * The options of a `new WsAdapter(app, options)` that a `const` holds, computed there: null
+ * without options, undefined when `node` is something else. The `const` is only for
+ * `app.useWebSocketAdapter()`: another use is refused.
+ */
+export function heldAdapterOptions(checker, node, refuse) {
+  const made = classesOf(checker, checker.getTypeAtLocation(node)).some((t) => isExport(t, 'WsAdapter', PLATFORM_WS.specifier) || isExport(t, 'IoAdapter', PLATFORM_SOCKET_IO.specifier));
+  const declaration = node.parent;
+  if (!made || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return undefined;
+  const symbol = resolveSymbol(checker, declaration.name);
+  const visit = (n) => {
+    if (ts.isIdentifier(n) && n !== declaration.name && n.text === symbol.name && resolveSymbol(checker, n) === symbol) {
+      const call = n.parent;
+      if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'useWebSocketAdapter') throw refuse(n, 'the adapter of the gateways is supported as the argument of `app.useWebSocketAdapter()` only', WS_HELP);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node.getSourceFile());
+  return node.arguments?.[1] ?? null;
+}
+
 /**
  * `app.useWebSocketAdapter(...)`: `{ io, dir, options }` of `new WsAdapter(app, options)` or
  * `new IoAdapter(app, options)` (`dir`: the installed package it is from), or throws what
@@ -197,7 +226,8 @@ export function readAdapterCall(checker, node, refuse, isApplication) {
     throw refuse(at, message, io ? SOCKET_IO_HELP : WS_HELP, code);
   };
   if (!adapter || more.length > 0) fail(more[0] ?? node, '`app.useWebSocketAdapter()` takes one adapter');
-  const created = unwrap(adapter);
+  const held = heldAdapter(checker, adapter);
+  const created = held ?? unwrap(adapter);
   const callee = ts.isNewExpression(created) ? unwrap(created.expression) : null;
   const type = checker.getTypeAtLocation(created);
   const chain = classesOf(checker, type);
@@ -214,7 +244,7 @@ export function readAdapterCall(checker, node, refuse, isApplication) {
   if (rest.length > 0) fail(rest[0], `\`new ${name}()\` takes the application and options`);
   const known = io ? { supported: IO_ADAPTER_OPTIONS, refused: {}, off: new Set() } : { supported: ADAPTER_OPTIONS, refused: REFUSED_ADAPTER_OPTIONS, off: WS_OFF };
   if (options) checkOptions(checker, options, known, `\`new ${name}()\``, fail);
-  return { io, dir: packageDirOf(type.getSymbol().declarations[0].getSourceFile().fileName, specifier), options: options ?? null };
+  return { held: Boolean(held), io, dir: packageDirOf(type.getSymbol().declarations[0].getSourceFile().fileName, specifier), options: options ?? null };
 }
 
 /**
@@ -285,8 +315,16 @@ const REQUEST = {
   text: 'IncomingMessage',
   from: 'node:http',
   methods: {},
-  properties: ['url', 'method', 'headers'],
-  refused: ['httpVersion', 'httpVersionMajor', 'httpVersionMinor', 'socket', 'connection', 'rawHeaders', 'headersDistinct', 'trailers', 'trailersDistinct', 'rawTrailers', 'complete', 'aborted', 'statusCode', 'statusMessage', 'destroy', 'destroyed', 'setTimeout', 'read', 'pipe', 'unpipe', 'pause', 'resume', 'isPaused', 'setEncoding', 'readable', 'push', 'unshift'],
+  properties: ['url', 'method', 'headers', 'socket', 'connection'],
+  refused: ['httpVersion', 'httpVersionMajor', 'httpVersionMinor', 'rawHeaders', 'headersDistinct', 'trailers', 'trailersDistinct', 'rawTrailers', 'complete', 'aborted', 'statusCode', 'statusMessage', 'destroy', 'destroyed', 'setTimeout', 'read', 'pipe', 'unpipe', 'pause', 'resume', 'isPaused', 'setEncoding', 'readable', 'push', 'unshift'],
+};
+/** `request.socket`, known by its place: other code reads the `Socket` of a request too. */
+const SOCKET = {
+  text: 'Socket',
+  from: 'node:net',
+  methods: {},
+  properties: ['remoteAddress'],
+  refused: ['remotePort', 'remoteFamily', 'localAddress', 'localPort', 'localFamily', 'address', 'encrypted', 'authorized', 'getPeerCertificate', 'bytesRead', 'bytesWritten', 'destroy', 'destroyed', 'end', 'write', 'setTimeout', 'setNoDelay', 'setKeepAlive', 'readyState', 'server', 'pause', 'resume'],
 };
 const EMITTER = ['on', 'once', 'off', 'emit', 'addListener', 'removeListener', 'removeAllListeners', 'prependListener', 'prependOnceListener', 'listeners', 'rawListeners', 'listenerCount', 'eventNames', 'setMaxListeners', 'getMaxListeners'];
 
@@ -346,6 +384,7 @@ function objectOf(context, node) {
   if (ts.isIdentifier(inner) && requests?.has(symbolOf(inner))) return REQUEST;
   // `args[0]` of `handleConnection(client, ...args)`
   if (ts.isElementAccessExpression(inner) && ts.isIdentifier(unwrap(inner.expression)) && context.restRequests?.has(symbolOf(unwrap(inner.expression))) && inner.argumentExpression.getText() === '0') return REQUEST;
+  if (ts.isPropertyAccessExpression(inner) && ['socket', 'connection'].includes(inner.name.text) && objectOf(context, inner.expression) === REQUEST) return SOCKET;
   const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
   let found = wsObjectOfType(checker, type);
   // `(client as any).userId`: what the value is, not what the code says of it.
