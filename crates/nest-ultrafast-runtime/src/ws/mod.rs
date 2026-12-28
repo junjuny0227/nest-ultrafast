@@ -39,7 +39,7 @@ pub(crate) use frames::message as frame;
 pub use frames::{Message, ProtocolError};
 #[cfg(feature = "socketio")]
 pub(crate) use handshake::{accept, refusal, request};
-pub use socket::{Batched, Client, CloseError, Data, ReadyState};
+pub use socket::{Batched, Client, CloseError, Data, ReadyState, SendOptions};
 
 /// `normalizePath()` of `@nestjs/common`.
 pub(crate) fn normalize_path(path: &str) -> String {

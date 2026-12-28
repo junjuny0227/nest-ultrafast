@@ -1177,12 +1177,7 @@ fn broadcast_call(
 fn call_back(callback: &Function, args: Vec<Value>) {
     const WHAT: &str = "a callback of `emit()`";
     match callback.call(args) {
-        Ok(Value::Promise(promise)) => promise.then(|settled| {
-            if let Err(thrown) = settled {
-                promise::unhandled(thrown);
-            }
-        }),
-        Ok(_) => {}
+        Ok(result) => promise::dropped(result),
         Err(thrown) => timers::uncaught_in(WHAT, thrown, false),
     }
 }

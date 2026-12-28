@@ -637,12 +637,7 @@ fn fire(timeout: &Timeout) {
         return;
     };
     match callback.call(Vec::new()) {
-        Ok(Value::Promise(promise)) => promise.then(|settled| {
-            if let Err(thrown) = settled {
-                super::promise::unhandled(thrown);
-            }
-        }),
-        Ok(_) => {}
+        Ok(result) => super::promise::dropped(result),
         Err(thrown) => uncaught(thrown, false),
     }
 }

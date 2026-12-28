@@ -570,27 +570,12 @@ fn subscribe_level(
                         .subscribe()
                         .then(move |inner| settle.settle(inner));
                 }
-                Ok(value) => settle.settle(Err(not_a_stream(&value))),
+                Ok(value) => settle.settle(Err(rx::invalid_stream(&value))),
                 Err(thrown) => settle.settle(Err(thrown)),
             });
             Value::Promise(flattened)
         }
     }
-}
-
-/// RxJS's error for `mergeAll()` of something that is not an Observable (the frontend
-/// only lets `intercept()` return Observables; this is what an untranslated path would
-/// meet).
-pub(crate) fn not_a_stream(value: &Value) -> Thrown {
-    let what = match value {
-        Value::Undefined => "'undefined'".to_owned(),
-        Value::Null => "'null'".to_owned(),
-        _ => "an invalid object".to_owned(),
-    };
-    js::TypeError(format!(
-        "You provided {what} where a stream was expected. You can provide an Observable, Promise, ReadableStream, Array, AsyncIterable, or Iterable."
-    ))
-    .into()
 }
 
 /// `transformDeferred(next)`: calls `next()` at once and emits what its promise
@@ -700,23 +685,19 @@ pub fn date_now() -> Value {
 /// Builds `rx::map`/`rx::tap`/`rx::filter`/`rx::take` and `pipe` for generated code.
 pub use rx::{filter, map, take, tap};
 
-/// `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY` of RxJS
+/// `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)` or `EMPTY` of RxJS
 /// (`kind` is the function's name).
 pub fn rx_source(kind: &str, args: Vec<Value>) -> Result<Value, Thrown> {
-    let number = |args: &[Value]| -> Result<f64, Thrown> {
-        Ok(args
-            .first()
-            .cloned()
-            .unwrap_or(Value::Undefined)
-            .to_number()?)
-    };
-    Ok(rx::source(match kind {
-        "interval" => rx::Source::Interval(number(&args)?),
-        "timer" => rx::Source::Timer(number(&args)?),
-        "of" => rx::Source::Of(args),
-        "from" => rx::Source::From(args.into_iter().next().unwrap_or(Value::Undefined)),
-        _ => rx::Source::Empty,
-    }))
+    if kind == "of" {
+        return Ok(rx::source(rx::Source::Of(args)));
+    }
+    let first = args.into_iter().next().unwrap_or(Value::Undefined);
+    match kind {
+        "interval" => rx::interval(first),
+        "timer" => Ok(rx::timer(first)),
+        "from" => rx::from(first),
+        _ => Ok(rx::source(rx::Source::Empty)),
+    }
 }
 
 /// `observable.pipe(...)`

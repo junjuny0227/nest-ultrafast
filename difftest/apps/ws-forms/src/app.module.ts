@@ -1,6 +1,7 @@
 import { Controller, Module, Param, Post } from '@nestjs/common';
 import { ClassGateway, RolesGuard } from './class.gateway.js';
 import { ErrorsGateway } from './errors.gateway.js';
+import { KindsGateway } from './kinds.gateway.js';
 import { RoomsGateway, RoomsService } from './rooms.gateway.js';
 
 @Controller('tell')
@@ -15,6 +16,6 @@ class TellController {
 
 @Module({
   controllers: [TellController],
-  providers: [{ provide: 'ROOMS', useClass: RoomsGateway }, RoomsService, ClassGateway, RolesGuard, ErrorsGateway],
+  providers: [{ provide: 'ROOMS', useClass: RoomsGateway }, RoomsService, ClassGateway, RolesGuard, ErrorsGateway, KindsGateway],
 })
 export class AppModule {}

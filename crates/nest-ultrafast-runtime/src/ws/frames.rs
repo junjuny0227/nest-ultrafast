@@ -397,6 +397,21 @@ pub(crate) fn message(data: &[u8], binary: bool) -> Vec<u8> {
     frame(if binary { BINARY } else { TEXT }, data)
 }
 
+/// A frame of a message that `client.send(data, { fin })` sends in pieces: `opcode` is 0 for
+/// all but the first.
+pub(super) fn piece(data: &[u8], binary: bool, first: bool, fin: bool) -> Vec<u8> {
+    let opcode = match (first, binary) {
+        (false, _) => 0,
+        (true, true) => BINARY,
+        (true, false) => TEXT,
+    };
+    let mut frame = frame(opcode, data);
+    if !fin {
+        frame[0] &= 0x7f;
+    }
+    frame
+}
+
 pub(super) fn ping() -> Vec<u8> {
     frame(PING, &[])
 }

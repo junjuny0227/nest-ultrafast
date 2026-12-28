@@ -1480,7 +1480,7 @@ pub enum Expr {
         callee: String,
         operators: Vec<RxOperator>,
     },
-    /// `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY` of RxJS,
+    /// `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)` or `EMPTY` of RxJS,
     /// returned by an `@Sse()` handler (M20).
     RxSource {
         source: RxSourceKind,

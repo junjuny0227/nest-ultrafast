@@ -3352,7 +3352,7 @@ class Compiler {
   }
 
   /**
-   * `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY` of RxJS, as
+   * `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)` or `EMPTY` of RxJS, as
    * what an `@Sse()` handler returns (M20): its IR, or null for another expression.
    */
   rxSource(node) {
@@ -3374,14 +3374,17 @@ class Compiler {
     if (exported.name === 'interval' || exported.name === 'timer') {
       // A scheduler, `timer(due, period)` or a `Date` due time: not supported.
       if (args.length > 1) throw new Unsupported(args[1], `\`${exported.name}()\` takes one number of milliseconds here`, help);
-      if (args[0] && !(this.checker.getTypeAtLocation(args[0]).flags & ts.TypeFlags.NumberLike)) {
+      if (args[0] && !(this.checker.getTypeAtLocation(args[0]).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.Any))) {
         throw new Unsupported(args[0], `\`${exported.name}()\` takes one number of milliseconds here`, help);
       }
     } else if (exported.name === 'from') {
-      const type = args[0] && this.checker.getTypeAtLocation(args[0]);
-      if (args.length !== 1 || !(this.checker.isArrayType(type) || this.checker.isTupleType(type))) {
-        throw new Unsupported(args[0] ?? node, '`from()` takes one array here', help);
-      }
+      // (A second one is a scheduler.)
+      if (args.length !== 1) throw new Unsupported(args[1] ?? node, '`from()` takes one value here', help);
+      const type = this.checker.getTypeAtLocation(args[0]);
+      const later = this.checker.getPropertiesOfType(type).some((property) => property.name.startsWith('__@asyncIterator'));
+      if (later) throw new Unsupported(args[0], '`from()` of a stream or another async iterable is not supported yet', help);
+      this.promiseOk = true;
+      this.observableOk = true;
     }
     return { kind: 'rxSource', source: exported.name, args: args.map((arg) => this.expression(arg)) };
   }
@@ -4751,7 +4754,7 @@ const LOGGER_HELP =
   'a `Logger` of @nestjs/common is supported as a field `logger = new Logger(context)` (the context `X.name` of a class, a literal or a `const`; the options `{ timestamp: true }` or `false`) whose `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines a method writes (`this.logger.log(...)`), and as the static `Logger.log(...)`; their arguments may be strings (template literals too), numbers, booleans, `null` or `undefined`, a caught error (`this.logger.error(message, e)`) or its stack (`this.logger.error(message, e.stack)`), not objects';
 const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
 const STREAM_HELP =
-  'around the message handlers of a gateway, nest-ultrafast supports the Observables `of(...values)`, `from(array)`, `interval(ms)`, `timer(ms)` and `EMPTY`, `next.handle()` of an interceptor, and `.pipe()` with `map`, `filter`, `take` and `tap`, returned where they are made';
+  'around the message handlers of a gateway, nest-ultrafast supports the Observables `of(...values)`, `from(value)`, `interval(ms)`, `timer(ms)` and `EMPTY`, `next.handle()` of an interceptor, and `.pipe()` with `map`, `filter`, `take` and `tap`, returned where they are made';
 const EXCEPTION_FACTORY_HELP = 'write `exceptionFactory: (errors) => new WsException(...)`, or another exception that `throw new X(...)` can throw here';
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common (`throw new NotFoundException()`), `new Error(message)` with a string message, or a caught error again (`throw e`)';
 const CATCH_HELP =
@@ -4768,7 +4771,7 @@ const PARAM_FACTORY_HELP =
   'a parameter decorator made with `createParamDecorator((data, ctx) => ...)` may use `ctx.switchToHttp().getRequest()` (its properties), `data` (also as a key: `user[data]`) and the rest of the method subset; it runs once per request and gets no `this`';
 const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
 const SSE_HELP =
-  'an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`';
+  'an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`';
 /** The RxJS functions an `@Sse()` handler's Observable may start from (M20). */
 const RX_SOURCES = new Set(['interval', 'timer', 'of', 'from']);
 const CLASS_HELP =

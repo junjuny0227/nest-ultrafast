@@ -1931,7 +1931,7 @@ pub enum Op {
         operators: Vec<RxOperator>,
     },
     /// An Observable of RxJS an `@Sse()` handler returns (M20): `interval(ms)`,
-    /// `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`; pops `argc` arguments.
+    /// `timer(ms)`, `of(...values)`, `from(value)` or `EMPTY`; pops `argc` arguments.
     RxSource {
         source: RxSourceKind,
         argc: u32,

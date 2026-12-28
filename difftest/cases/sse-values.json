@@ -30,5 +30,53 @@
     "sse": {
       "ms": 300
     }
+  },
+  {
+    "name": "from() of a query parameter that is missing: a TypeError before the stream",
+    "method": "GET",
+    "path": "/values/from",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "from() of one string: its characters",
+    "method": "GET",
+    "path": "/values/from?ids=ab",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "from() of an empty string",
+    "method": "GET",
+    "path": "/values/from?ids=",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "from() of several",
+    "method": "GET",
+    "path": "/values/from?ids=ab&ids=c",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "from() of an object",
+    "method": "GET",
+    "path": "/values/from?ids[a]=1",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "interval() of a string",
+    "method": "GET",
+    "path": "/values/interval?ms=20",
+    "sse": {
+      "ms": 300
+    }
   }
 ]

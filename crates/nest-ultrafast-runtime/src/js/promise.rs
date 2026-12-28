@@ -103,27 +103,46 @@ pub fn unhandled(thrown: Thrown) {
     lock(&UNHANDLED).push_back(thrown);
 }
 
+/// What a function returned to code that drops it: a rejection of its promise is
+/// [`unhandled`].
+pub fn dropped(result: Value) {
+    if let Value::Promise(promise) = result {
+        promise.then(|settled| {
+            if let Err(thrown) = settled {
+                unhandled(thrown);
+            }
+        });
+    }
+}
+
 /// Runs queued jobs, and the jobs they queue, until the queue is empty: what Node does
 /// after the JavaScript of one event-loop callback returns; then reports the rejections
 /// nothing handled ([`unhandled`]). None once the process ends
 /// ([`crate::boot::exiting`]): Node runs no JavaScript after `process.exit()`.
 pub fn run_microtasks() {
-    run_ticks();
     loop {
+        run_jobs();
         if crate::boot::exiting().is_some() {
             return;
         }
+        let rejected = lock(&UNHANDLED).pop_front();
+        match rejected {
+            Some(thrown) => super::timers::uncaught(thrown, true),
+            None => return,
+        }
+    }
+}
+
+/// The queued jobs alone: in the middle of what is one callback in Node, whose end is the
+/// next [`run_microtasks`].
+pub(crate) fn run_jobs() {
+    run_ticks();
+    while crate::boot::exiting().is_none() {
         let job = lock(&MICROTASKS).pop_front();
         match job {
             Some(job) => job(),
             None if run_ticks() => {}
-            None => {
-                let rejected = lock(&UNHANDLED).pop_front();
-                match rejected {
-                    Some(thrown) => super::timers::uncaught(thrown, true),
-                    None => return,
-                }
-            }
+            None => return,
         }
     }
 }

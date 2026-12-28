@@ -1188,7 +1188,7 @@ streams what the Observable emits through `RouterResponseController.sse()` and i
 the 17 `@Sse` sites of the real-app corpus (10 apps) use Subjects, `new Observable()` and
 `merge` that a subset would not reach, while the sample needs `interval` and `map`. The
 subset is what the sample uses plus what is cheap on the same machinery: `interval(ms)`,
-`timer(ms)`, `of(...values)`, `from(array)` and `EMPTY`, through `map`, `filter`, `take`
+`timer(ms)`, `of(...values)`, `from(value)` and `EMPTY`, through `map`, `filter`, `take`
 and `tap`.
 
 *Build side.* `collect.mjs` reads `@Sse(path)` as a GET route marked `sse` (IR `Route.sse`,

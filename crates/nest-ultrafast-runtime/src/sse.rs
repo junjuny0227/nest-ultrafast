@@ -814,7 +814,7 @@ mod tests {
     /// goes with it.
     #[test]
     fn an_ended_stream_is_dropped() {
-        use crate::js::rx::{Source, source};
+        use crate::js::rx::{Source, interval, source, timer};
         let failed = || Err(Thrown::builtin(404, "Not Found", &[]));
         let ends: [(&str, &str, Settled, bool); 5] = [
             (
@@ -826,16 +826,11 @@ mod tests {
             (
                 "completes later",
                 "GET",
-                Ok(source(Source::Timer(5.0))),
+                Ok(timer(Value::Number(5.0))),
                 false,
             ),
-            (
-                "client gone",
-                "GET",
-                Ok(source(Source::Interval(5.0))),
-                true,
-            ),
-            ("head", "HEAD", Ok(source(Source::Interval(5.0))), false),
+            ("client gone", "GET", interval(Value::Number(5.0)), true),
+            ("head", "HEAD", interval(Value::Number(5.0)), false),
             ("error answer", "GET", failed(), false),
         ];
         for (name, method, settled, leaves) in ends {

@@ -18,10 +18,10 @@
 //! interceptors with other promises of the same request could tell (docs/architecture.md).
 //!
 //! The Observables of an `@Sse()` handler ([`Stream`]) emit any number of values:
-//! `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` and `EMPTY`, piped through
+//! `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)` and `EMPTY`, piped through
 //! `map`, `filter`, `take` and `tap`. They are subscribed by Nest's event-stream response
 //! only ([`crate::sse`]), and run as RxJS 7.8 runs them: `of`/`from` emit synchronously
-//! while subscribing, `interval`/`timer` from a `setInterval()` of the async scheduler
+//! while subscribing (`from` of a promise in a microtask of it), `interval`/`timer` from a `setInterval()` of the async scheduler
 //! (one Node timer per subscription, [`super::timers::callback`]), each operator calls
 //! its callback with the value and its own index, `take(n)` completes after its n-th
 //! value (`take(0)` subscribes nothing), and an error or completion unsubscribes the
@@ -38,8 +38,9 @@ use std::{
 };
 
 use super::{
-    Value,
+    JsString, Value,
     promise::{Promise, Settled},
+    syntax,
 };
 use crate::exception::Thrown;
 
@@ -159,18 +160,109 @@ pub fn take(count: &Value) -> Result<Operator, Thrown> {
 
 /// Where the values of a [`Stream`] come from.
 pub enum Source {
-    /// `interval(period)`: 0, 1, 2, ... every `period` ms (a negative one is 0).
-    Interval(f64),
-    /// `timer(due)`: 0 after `due` ms (a negative one is 0), then completes.
-    Timer(f64),
+    /// `timer(due, period)`: 0 after `due` ms, then 1, 2, ... every `period` ms, if there is
+    /// one.
+    Timer { due: Value, period: Value },
     /// `of(...values)`
     Of(Vec<Value>),
-    /// `from(array)`: its elements, read while emitting.
-    From(Value),
+    /// `from()` of something with a `length`: its elements, read while emitting.
+    Items(Value),
+    /// `from()` of an iterable: what its iterator yields while emitting.
+    Iterable(Value),
+    /// `from(promise)`
+    Promise(Arc<Promise>),
     /// `EMPTY`
     Empty,
     /// Values other code of the runtime gives to the subscription ([`chain`]).
     Chain(Arc<Feed>),
+}
+
+/// `interval(period)`
+pub fn interval(period: Value) -> Result<Value, Thrown> {
+    if period.date_value().is_some() {
+        return Err(Thrown::unsupported("`interval()` of a `Date`".to_owned()));
+    }
+    let period = match period {
+        Value::Undefined => Value::Number(0.0),
+        other if other.to_number()? < 0.0 => Value::Number(0.0),
+        other => other,
+    };
+    Ok(source(Source::Timer {
+        due: period.clone(),
+        period,
+    }))
+}
+
+/// `timer(due)`
+pub fn timer(due: Value) -> Value {
+    source(Source::Timer {
+        due: match due {
+            Value::Undefined => Value::Number(0.0),
+            other => other,
+        },
+        period: Value::Undefined,
+    })
+}
+
+/// `from(value)`: RxJS's `innerFrom()`, which looks for an Observable, a `length`, a promise
+/// and an iterator, in that order.
+pub fn from(value: Value) -> Result<Value, Thrown> {
+    let made = match &value {
+        Value::Observable(_) => return Ok(value),
+        Value::Promise(promise) => Source::Promise(Arc::clone(promise)),
+        // (An empty string is falsy, so it is no array to RxJS, but an iterable.)
+        Value::Array(_) | Value::String(_) => Source::Items(value),
+        Value::Object(object) if object.borrow().function().is_some() => {
+            return Err(Thrown::unsupported("`from()` of a function".to_owned()));
+        }
+        Value::Object(_) if matches!(super::get(&value, "length")?, Value::Number(_)) => {
+            Source::Items(value)
+        }
+        Value::Object(object)
+            if matches!(
+                object.borrow().node(),
+                Some(super::node::NodeObject::Params(_))
+            ) =>
+        {
+            return Err(Thrown::unsupported(
+                "`from()` of a `URLSearchParams`".to_owned(),
+            ));
+        }
+        Value::Object(_) if syntax::iterable(&value, None).is_ok() => Source::Iterable(value),
+        _ => return Err(invalid_stream(&value)),
+    };
+    Ok(source(made))
+}
+
+/// `createInvalidObservableTypeError(value)`
+pub(crate) fn invalid_stream(value: &Value) -> Thrown {
+    let what = match value {
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+            let text = value.to_js_string().unwrap_or_else(|_| JsString::from(""));
+            format!("'{text}'")
+        }
+        _ => "an invalid object".to_owned(),
+    };
+    Thrown::exact_error(format!(
+        "TypeError: You provided {what} where a stream was expected. You can provide an Observable, Promise, ReadableStream, Array, AsyncIterable, or Iterable."
+    ))
+}
+
+/// The element at `index` of what has a `length`, while it has one there.
+fn item(items: &Value, index: usize) -> Result<Option<Value>, Thrown> {
+    match items {
+        Value::Array(items) => return Ok(items.borrow().get(index).cloned()),
+        Value::String(text) => {
+            let unit = text.units().get(index);
+            return Ok(unit.map(|&unit| Value::String(JsString::from_units(vec![unit]))));
+        }
+        _ => {}
+    }
+    if (index as f64) < super::get(items, "length")?.to_number()? {
+        super::get(items, &index.to_string()).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Starts a subscription of [`Source::Chain`]: gives it its values, now or later.
@@ -183,15 +275,15 @@ pub(crate) fn chain(feed: impl Fn(&Arc<Subscription>) + Send + Sync + 'static) -
 
 /// The Observable of an `@Sse()` handler: a source and the operators piped to it.
 pub struct Stream {
-    source: Source,
+    source: Arc<Source>,
     operators: Vec<Operator>,
 }
 
-/// `interval(ms)`, `timer(ms)`, `of(...)`, `from(array)` or `EMPTY`.
+/// An Observable of what `source` gives.
 pub fn source(source: Source) -> Value {
     Value::Observable(Arc::new(Observable {
         kind: Kind::Stream(Arc::new(Stream {
-            source,
+            source: Arc::new(source),
             operators: Vec::new(),
         })),
     }))
@@ -245,39 +337,10 @@ impl Stream {
             subscription.complete();
             return subscription;
         }
-        match &self.source {
-            Source::Interval(period) | Source::Timer(period) => {
-                // `interval(NaN)` is `timer(NaN, NaN)`: `0 <= NaN` is false, so it completes
-                // after its first value.
-                let repeat = matches!(self.source, Source::Interval(p) if !p.is_nan());
-                let due = if *period < 0.0 { 0.0 } else { *period };
-                let weak = Arc::downgrade(&subscription);
-                let next = Mutex::new(0.0);
-                let id = super::timers::callback(
-                    due,
-                    repeat,
-                    false,
-                    Arc::new(move || {
-                        let Some(subscription) = weak.upgrade() else {
-                            return;
-                        };
-                        let n = {
-                            let mut next = next.lock().unwrap_or_else(PoisonError::into_inner);
-                            let n = *next;
-                            *next += 1.0;
-                            n
-                        };
-                        subscription.emit(Value::Number(n));
-                        if !repeat {
-                            subscription.complete();
-                        }
-                    }),
-                );
-                let mut state = subscription.lock();
-                if state.closed {
-                    super::timers::cancel(id);
-                } else {
-                    state.timer = Some(id);
+        match &*self.source {
+            Source::Timer { due, period } => {
+                if let Err(thrown) = subscription.start(due, period) {
+                    subscription.fail(thrown);
                 }
             }
             Source::Of(values) => {
@@ -289,21 +352,37 @@ impl Stream {
                 }
                 subscription.complete();
             }
-            Source::From(array) => {
+            Source::Items(items) => {
                 let mut index = 0;
-                loop {
-                    let item = match array {
-                        Value::Array(items) => items.borrow().get(index).cloned(),
-                        _ => None,
-                    };
-                    let Some(item) = item else { break };
-                    if subscription.closed() {
-                        break;
+                while !subscription.closed() {
+                    match item(items, index) {
+                        Ok(Some(value)) => subscription.emit(value),
+                        Ok(None) => subscription.complete(),
+                        Err(thrown) => subscription.fail(thrown),
                     }
-                    subscription.emit(item);
                     index += 1;
                 }
-                subscription.complete();
+            }
+            Source::Iterable(iterable) => match syntax::iterable(iterable, None) {
+                Ok(iterator) => {
+                    while !subscription.closed() {
+                        match super::collections::step(&iterator) {
+                            Some(value) => subscription.emit(value),
+                            None => subscription.complete(),
+                        }
+                    }
+                }
+                Err(error) => subscription.fail(error.into()),
+            },
+            Source::Promise(promise) => {
+                let subscription = Arc::clone(&subscription);
+                promise.then(move |settled| match settled {
+                    Ok(value) => {
+                        subscription.emit(value);
+                        subscription.complete();
+                    }
+                    Err(thrown) => subscription.fail(thrown),
+                });
             }
             Source::Empty => subscription.complete(),
             Source::Chain(feed) => feed(&subscription),
@@ -313,6 +392,51 @@ impl Stream {
 }
 
 impl Subscription {
+    /// What `timer(due, period)` does when it is subscribed: a `setInterval()` of the async
+    /// scheduler, which it leaves after the first value unless `0 <= period`.
+    fn start(self: &Arc<Self>, due: &Value, period: &Value) -> Result<(), Thrown> {
+        let repeat = !period.is_nullish() && period.to_number()? >= 0.0;
+        let due = match due.date_value() {
+            Some(at) if !at.is_nan() => Value::Number(at - super::date::now()),
+            _ => due.clone(),
+        };
+        let due = if due.to_number()? < 0.0 {
+            Value::Number(0.0)
+        } else {
+            due
+        };
+        let after = super::timers::timeout_after(&due)?;
+        let weak = Arc::downgrade(self);
+        let next = Mutex::new(0.0);
+        let id = super::timers::callback(
+            after,
+            repeat,
+            false,
+            Arc::new(move || {
+                let Some(subscription) = weak.upgrade() else {
+                    return;
+                };
+                let n = {
+                    let mut next = next.lock().unwrap_or_else(PoisonError::into_inner);
+                    let n = *next;
+                    *next += 1.0;
+                    n
+                };
+                subscription.emit(Value::Number(n));
+                if !repeat {
+                    subscription.complete();
+                }
+            }),
+        );
+        let mut state = self.lock();
+        if state.closed {
+            super::timers::cancel(id);
+        } else {
+            state.timer = Some(id);
+        }
+        Ok(())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, SubscriptionState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -486,14 +610,7 @@ pub fn pipe(source: &Value, callee: &str, operators: Vec<Operator>) -> Result<Va
     if let Kind::Stream(stream) = &source.kind {
         return Ok(Value::Observable(Arc::new(Observable {
             kind: Kind::Stream(Arc::new(Stream {
-                source: match &stream.source {
-                    Source::Interval(ms) => Source::Interval(*ms),
-                    Source::Timer(ms) => Source::Timer(*ms),
-                    Source::Of(values) => Source::Of(values.clone()),
-                    Source::From(array) => Source::From(array.clone()),
-                    Source::Empty => Source::Empty,
-                    Source::Chain(feed) => Source::Chain(Arc::clone(feed)),
-                },
+                source: Arc::clone(&stream.source),
                 operators: stream.operators.iter().cloned().chain(operators).collect(),
             })),
         })));

@@ -6,6 +6,7 @@
 //   node   the first Node.js major whose answer the row is about (a known difference before)
 //   fresh  a server of its own: the row begins before it starts and may end it
 //   slow   takes seconds: started first
+//   env    of the server of a fresh row
 // and a step is
 //   bytes                      sent by client `a`, all in one write
 //   FIN, RST                   client `a` closes its side, or resets the connection
@@ -363,6 +364,25 @@ const FORMS = [
   { name: 'the forms in one packet', wait: 200, steps: [ERRORS, together(ask('missing'), ask('ws'), ask('order', { item: 3 }), ask('http'), ask('caught', 'x'), ask('ws-object'))] },
 ];
 
+const KINDS = upgrade('/kinds');
+/** What a message holds instead of what the handler's types say. */
+const WRONG = [undefined, null, true, 5, '', 'h\u00e9\ud83d\ude00', [], [1, 'a', null], {}, { length: 2, 0: 'a' }, { length: '2', 0: 'a' }];
+
+const VALUES = [
+  ...WRONG.map((ids) => one(KINDS, 'from', { ids })),
+  one(KINDS, 'from-first', { ids: 'abc' }),
+  ...['set', 'map', 'buffer', 'observable', 'promise', 'rejected'].map((kind) => one(KINDS, 'from-made', kind)),
+  ...['interval', 'timer'].flatMap((event) => [undefined, null, -5, '10', true].map((ms) => one(KINDS, event, { ms }, { wait: 40 }))),
+  ...[undefined, null, -1, 1.5, '2', 'x'].map((count) => one(KINDS, 'take', { count })),
+  ...[...WRONG, 0, false, 1.5, [104, 105], [1, '2', 300, -1, 'x', 1.7], { type: 'Buffer', data: [104, 105] }].map((data) => one(KINDS, 'send', { data })),
+  ...['map', 'buffer', 'text', 'binary', 'pieces'].map((kind) => one(KINDS, 'send-made', kind)),
+  one(KINDS, 'client'),
+  // Node warns of the first `NaN` only.
+  { name: 'timers of what is no number', fresh: true, wait: 40, steps: [{ listening: true }, KINDS, ask('interval', { ms: 'x' }), ask('timer', { ms: {} }), ask('interval', { ms: 'x' })] },
+  { name: '`client.send()` of a Date', fresh: true, env: { TZ: 'UTC' }, steps: [{ listening: true }, KINDS, ask('send-made', 'date')] },
+  { name: 'a promise of `afterInit()` that is rejected', fresh: true, env: { INIT: 'rejects' }, steps: [{ exit: true }] },
+];
+
 /** By app, by group. */
 export const ROWS = {
   'sample-16-gateways-ws': {
@@ -388,5 +408,5 @@ export const ROWS = {
   },
   'ws-logger': { messages: [one(upgrade('/cats'), 'find'), one(upgrade('/dogs'), 'find', undefined, { name: 'the same event of another gateway' }), one(upgrade('/cats'), 'lose', 1), { name: 'a bad frame', steps: [upgrade('/cats'), frame(3, 'x')] }] },
   'ws-shutdown': { shutdown: SHUTDOWN },
-  'ws-forms': { forms: FORMS },
+  'ws-forms': { forms: FORMS, values: VALUES },
 };

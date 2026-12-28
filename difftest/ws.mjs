@@ -16,6 +16,8 @@
 //   node difftest/ws.mjs --show             # also print every transcript of Node's
 //   node difftest/ws.mjs --save=<file>      # write them to a file (to compare two versions)
 //   node difftest/ws.mjs --oracle-only      # real Nest against real Nest, builds no binary
+//   node difftest/ws.mjs --shake            # a random order of the rows and a random pause in
+//                                           # front of each: what depends on neither stays equal
 //   node difftest/ws.mjs --repeat=10        # the second side ten times
 //   node difftest/ws.mjs --controls         # the harness against itself, see below
 //
@@ -270,10 +272,11 @@ async function transcribe(server, row, side) {
 // ---- One side of one app.
 
 /** `{ startup, rows }` of `side`: transcripts by row name. */
-async function observe(side, { app, ports }, rows, listen, binary) {
+async function observe(side, { app, ports }, rows, listen, binary, shake) {
   const appDir = path.join(root, 'difftest', 'apps', app);
   let noPort = 0;
-  const queue = [...rows].sort((a, b) => Number(b.slow ?? false) - Number(a.slow ?? false));
+  const order = new Map(rows.map((row) => [row, shake ? Math.random() : 0]));
+  const queue = [...rows].sort((a, b) => order.get(a) - order.get(b) || Number(b.slow ?? false) - Number(a.slow ?? false));
   const result = { startup: null, rows: new Map() };
   const work = async (port) => {
     let server = null;
@@ -293,9 +296,10 @@ async function observe(side, { app, ports }, rows, listen, binary) {
         if (row.fresh || server === null || server.ended !== null) {
           if (server) await stop(server);
           server = null;
-          if (row.fresh) server = await launch(side, appDir, port, ports);
+          if (row.fresh) server = await launch(side, appDir, port, ports, row.env);
           else await fresh();
         }
+        if (shake) await sleep(Math.random() * 300);
         let transcript;
         try {
           transcript = await transcribe(server, row, side);
@@ -355,14 +359,14 @@ const listenOn = ({ ports, servers = ports.length > 0 ? 1 : SERVERS }, rows) => 
 const oracle = { name: 'nest', node: true, command: process.execPath, args: ['dist/main.js'] };
 
 /** Runs both sides; the names of the rows that differ. */
-async function compare(entry, rows, other, { report = true, show = false, save, repeat = 1 } = {}) {
+async function compare(entry, rows, other, { report = true, show = false, save, repeat = 1, shake = false } = {}) {
   const ports = await listenOn(entry, rows);
   const binary = !other.node;
-  const nest = await observe(oracle, entry, rows, ports, binary);
+  const nest = await observe(oracle, entry, rows, ports, binary, shake);
   if (save) fs.appendFileSync(save, `## ${entry.app}\n### startup\n${nest.startup.join('\n')}\n${rows.map((row) => `### ${row.name}\n${visible(nest.rows.get(row.name))}`).join('\n')}\n`);
   const red = new Set();
   for (let i = 0; i < repeat; i++) {
-    const ours = await observe(other, entry, rows, ports, binary);
+    const ours = await observe(other, entry, rows, ports, binary, shake);
     const differ = [];
     if (JSON.stringify(nest.startup) !== JSON.stringify(ours.startup)) differ.push(['startup', nest.startup.join('\n'), ours.startup.join('\n')]);
     else if (show) console.log(`ok   startup\n${nest.startup.join('\n')}`);
@@ -402,7 +406,7 @@ async function controls(entries) {
 async function main() {
   const args = process.argv.slice(2);
   const value = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-  const flags = ['--native', '--oracle-only', '--show', '--controls'];
+  const flags = ['--native', '--oracle-only', '--show', '--shake', '--controls'];
   const unknown = args.find((arg) => arg.startsWith('--') && !flags.includes(arg) && !/^--(only|save|repeat)=/.test(arg));
   if (unknown) throw new Error(`${unknown} is no option of ws.mjs`);
   const named = args.filter((arg) => !arg.startsWith('--'));
@@ -427,7 +431,7 @@ async function main() {
     const appDir = path.join(root, 'difftest', 'apps', entry.app);
     if (!oracleOnly) run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...(native ? ['--native'] : []), '--app', appDir], root, 'nest-ultrafast build');
     const other = oracleOnly ? { ...oracle, name: 'nest again' } : { name: `nest-ultrafast, ${native ? 'native' : 'engine'}`, command: path.join(appDir, 'dist', 'app'), args: [] };
-    failed += (await compare(entry, rows, other, { show: args.includes('--show'), save, repeat: Number(value('repeat') ?? 1) })).size;
+    failed += (await compare(entry, rows, other, { show: args.includes('--show'), shake: args.includes('--shake'), save, repeat: Number(value('repeat') ?? 1) })).size;
     const left = rowsOf(entry.app).length === Object.values(ROWS[entry.app]).flat().length ? [] : Object.values(ROWS[entry.app]).flat().filter((row) => (row.node ?? 0) > NODE);
     for (const row of left) console.log(`left out under Node.js ${NODE}: ${row.name} (a known difference, compared from ${row.node})`);
   }

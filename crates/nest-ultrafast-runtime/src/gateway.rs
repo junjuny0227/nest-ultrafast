@@ -33,7 +33,9 @@ use crate::{
     exception::{self, Thrown},
     express::RequestHead,
     js::{
-        self, JsString, Object, Value, json,
+        self, JsString, Object, Value,
+        buffer::Encoding,
+        json,
         node::{self, Opaque},
         promise::{self, Promise},
         rx::{self, Observable, Sink, Subscription},
@@ -41,7 +43,10 @@ use crate::{
     log::{self, Level},
     pipeline::{self, CallHandler, ExecutionContext, Handler, Message, lock},
     request::Request,
-    ws::{self, Batched, Client, CloseError, Data, Endpoint, OwnPort, ReadyState, Report, Setup},
+    ws::{
+        self, Batched, Client, CloseError, Data, Endpoint, OwnPort, ReadyState, Report,
+        SendOptions, Setup,
+    },
 };
 
 /// The installed Nest: one switch per difference, `true` when it has the change (the
@@ -214,7 +219,7 @@ pub fn register(
 fn connect(gateway: &Gateway, server: &Value) -> Result<(), Thrown> {
     (gateway.set_server)(server)?;
     if let Some(hook) = &gateway.after_init {
-        (hook.call)(vec![server.clone()])?;
+        promise::dropped((hook.call)(vec![server.clone()])?);
     }
     for handler in &gateway.handlers {
         let message = name_of(&handler.message);
@@ -1178,12 +1183,12 @@ fn subscribe_level(call: &Call, next: &Next, at: usize, subscription: &Arc<Subsc
 fn merge(result: Value, subscription: &Arc<Subscription>) {
     let subscription = Arc::clone(subscription);
     promise::to_promise(result).then(move |settled| match settled {
-        Ok(Value::Observable(observable)) => {
-            if !subscription.closed() {
-                subscription.follow(&observable);
-            }
-        }
-        Ok(value) => subscription.fail(pipeline::not_a_stream(&value)),
+        Ok(value) if !subscription.closed() => match rx::from(value) {
+            Ok(Value::Observable(observable)) => subscription.follow(&observable),
+            Ok(_) => {}
+            Err(thrown) => subscription.fail(thrown),
+        },
+        Ok(_) => {}
         Err(thrown) => subscription.fail(thrown),
     });
 }
@@ -1550,6 +1555,9 @@ fn client_property(object: &Opaque, name: &str) -> Option<Outcome> {
         "bufferedAmount" => number(client.buffered_amount() as f64),
         "protocol" => Some(Ok(Value::str(client.protocol()))),
         "extensions" => Some(Ok(Value::str(""))),
+        // Only a client that connects somewhere has one.
+        "url" => Some(Ok(Value::Undefined)),
+        "binaryType" => Some(Ok(Value::str("nodebuffer"))),
         "isPaused" => Some(Ok(Value::Bool(client.is_paused()))),
         "send"
         | "close"
@@ -1560,8 +1568,6 @@ fn client_property(object: &Opaque, name: &str) -> Option<Outcome> {
         | "resume"
         | "setSocket"
         | "emitClose"
-        | "binaryType"
-        | "url"
         | "onopen"
         | "onmessage"
         | "onclose"
@@ -1613,7 +1619,7 @@ fn member(object: &Value, name: &str, args: Vec<Value>) -> Outcome {
     };
     let first = args.first().cloned().unwrap_or(Value::Undefined);
     match name {
-        "send" => send(&client, &first, args.len())?,
+        "send" => send(&client, &first, args.get(1).unwrap_or(&Value::Undefined))?,
         "terminate" => client.terminate(),
         "close" => {
             let second = args.get(1).cloned().unwrap_or(Value::Undefined);
@@ -1624,30 +1630,32 @@ fn member(object: &Value, name: &str, args: Vec<Value>) -> Outcome {
     Ok(Value::Undefined)
 }
 
-/// `client.send(data)`
-fn send(client: &Client, data: &Value, arguments: usize) -> Result<(), Thrown> {
-    if arguments > 1 {
-        return Err(Thrown::unsupported(
-            "`send()` of a `WebSocket` with options or a callback".to_owned(),
-        ));
+/// `client.send(data, options)`
+fn send(client: &Client, data: &Value, options: &Value) -> Result<(), Thrown> {
+    let mut chosen = SendOptions::default();
+    if let Value::Object(_) = options {
+        if js::get(options, "mask")?.truthy() {
+            return Err(Thrown::unsupported(
+                "`send()` of a `WebSocket` with `mask`: a server's frames have none".to_owned(),
+            ));
+        }
+        // `{ binary: typeof data !== 'string', fin: true, ...options }`
+        let own = |name: &str| -> Result<Option<Value>, Thrown> {
+            let has = options.has_own(&JsString::from(name));
+            has.then(|| js::get(options, name)).transpose()
+        };
+        chosen.binary = own("binary")?.map(|binary| binary.truthy());
+        chosen.fin = own("fin")?.is_none_or(|fin| fin.truthy());
     }
     match data {
-        Value::String(text) => client.send(Data::Text(text)),
-        Value::Number(_) => {
-            // ws sends `data.toString()`.
-            client.send(Data::Text(&data.to_js_string()?));
+        Value::String(text) => client.send_with(Data::Text(text), chosen),
+        Value::Number(_) => client.send_with(Data::Text(&data.to_js_string()?), chosen),
+        // `data || EMPTY_BUFFER`
+        _ if !data.truthy() => client.send_with(Data::Binary(&[]), chosen),
+        _ => {
+            let bytes = node::to_bytes(data, Encoding::Utf8)?;
+            client.send_with(Data::Binary(&bytes), chosen);
         }
-        other => match node::bytes_of(other) {
-            Some(bytes) => client.send(Data::Binary(&bytes)),
-            None if client.ready_state() != ReadyState::Open => {}
-            None => {
-                return Err(node::invalid_arg_type(
-                    "first argument",
-                    "of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object",
-                    other,
-                ));
-            }
-        },
     }
     Ok(())
 }

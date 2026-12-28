@@ -261,9 +261,9 @@ const CLIENT = {
   from: 'ws',
   free: true,
   call: 'ws.client',
-  methods: { send: 1, close: 2, terminate: 0 },
-  properties: ['readyState', 'CONNECTING', 'OPEN', 'CLOSING', 'CLOSED', 'bufferedAmount', 'protocol', 'extensions', 'isPaused'],
-  refused: ['ping', 'pong', 'pause', 'resume', 'binaryType', 'url', 'onopen', 'onmessage', 'onclose', 'onerror', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'setSocket', 'emitClose'],
+  methods: { send: 2, close: 2, terminate: 0 },
+  properties: ['readyState', 'CONNECTING', 'OPEN', 'CLOSING', 'CLOSED', 'bufferedAmount', 'protocol', 'extensions', 'isPaused', 'url', 'binaryType'],
+  refused: ['ping', 'pong', 'pause', 'resume', 'onopen', 'onmessage', 'onclose', 'onerror', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'setSocket', 'emitClose'],
 };
 const SERVER = {
   text: 'WebSocketServer',
@@ -413,9 +413,11 @@ export function gatewayCall(context, call, callee) {
       return { problem: `\`of()\` of \`Server\` (socket.io) with ${listener ? 'a listener is not supported yet' : 'a regular expression or a function (a dynamic namespace) is not supported: write the name as a string'}`, node: listener ?? space ?? callee.name, help: listed(object) };
     }
   }
+  const callback = object === CLIENT && name === 'send' && call.arguments.find((arg, i) => i > 0 && context.checker.getTypeAtLocation(arg).getCallSignatures().length > 0);
+  if (callback) return { problem: '`send()` of `WebSocket` (ws) with a callback is not supported yet', node: callback, help: listed(object) };
   const extra = call.arguments[object.methods[name]];
   if (extra) {
-    const what = object === CLIENT && name === 'send' ? 'options or a callback' : object.methods[name] === 0 ? 'arguments' : `more than ${object.methods[name]} argument${object.methods[name] === 1 ? '' : 's'}`;
+    const what = object.methods[name] === 0 ? 'arguments' : `more than ${object.methods[name]} argument${object.methods[name] === 1 ? '' : 's'}`;
     return { problem: `\`${name}()\` of \`${object.text}\` (${object.from}) with ${what} is not supported yet`, node: extra, help: listed(object) };
   }
   const args = call.arguments.map((arg, index) => {

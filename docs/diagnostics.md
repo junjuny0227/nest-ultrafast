@@ -942,14 +942,14 @@ fire-and-forget promises need Node's unhandled-rejection crash, a candidate for 
 ### Server-sent events (M20)
 
 Since 0.16.0. An `@Sse(path)` handler may return, or resolve to, an
-Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)`
+Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)`
 or `EMPTY`, through `.pipe(...)` with `map(callback)`, `filter(callback)`, `take(count)`
 and `tap(callback)` (`handler.mjs` `rxSource`/`rxOperator`; Nest's stream:
 [architecture.md](architecture.md#server-sent-events-m20)). Each other form is a located
 diagnostic carrying the help ``an `@Sse()` handler returns an Observable of RxJS built
 from ...``: another RxJS function or operator (NU0004 at its name), a scheduler or a
-second argument of `interval()`/`timer()`, `timer()` of a `Date`, `from()` of anything but
-an array (a promise, an iterable, a string), a spread argument of `of()`, and an
+second argument of `interval()`/`timer()`, `timer()` of a `Date`, `from()` of a
+stream or another async iterable, a spread argument of `of()`, and an
 Observable kept in a variable, passed or used anywhere but as the value of the handler's
 own `return` (NU0004); the options of `@Sse()` (NU0001: `maxPendingDataLength` acts only
 on a client that stops reading, a [known difference](#known-differences)); `@Res()` on an
@@ -967,8 +967,8 @@ error[NU0004]: `interval()` takes one number of milliseconds here
   --> src/app.module.ts:19:55
 error[NU0004]: `timer()` takes one number of milliseconds here
   --> src/app.module.ts:21:48
-error[NU0004]: `from()` takes one array here
-  --> src/app.module.ts:23:47
+error[NU0004]: `from()` takes one value here
+  --> src/app.module.ts:23:64
 error[NU0004]: a spread argument of `of()` is not supported yet
   --> src/app.module.ts:25:75
 error[NU0004]: an Observable is supported here only as the value the `@Sse()` handler returns
@@ -1006,7 +1006,7 @@ each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difft
 - `@SubscribeMessage(event)` methods with `@MessageBody(key?, ...pipes)`,
   `@ConnectedSocket()`, decorators of `createParamDecorator()`, or no decorators
   (`(client, data)`). They may return a value, `{ event, data }`, a promise, or an
-  Observable of `of`, `from(array)`, `interval`, `timer` or `EMPTY` through `map`,
+  Observable of `of`, `from(value)`, `interval`, `timer` or `EMPTY` through `map`,
   `filter`, `take` and `tap`.
 - `@UseGuards`, `@UsePipes`, `@UseInterceptors` and `@UseFilters` on the gateway and its
   methods, and the global ones, except filters: Nest does not apply those to gateways.
@@ -1017,9 +1017,10 @@ each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difft
 - `@WebSocketServer()`, `afterInit()`, `handleConnection(client, request)` and
   `handleDisconnect(client, reason)`; a gateway injected into services and controllers,
   and `this.gateway.server.clients` there.
-- Of a client: `send(data)`, `close(code?, reason?)`, `terminate()`, `readyState` and its
-  constants, `bufferedAmount`, `protocol`, `extensions`, `isPaused`, comparison, keys of
-  a `Map` or `Set`, and properties the application sets on it. Of the server: `clients`.
+- Of a client: `send(data, options?)` of whatever the value is when it runs, as ws sends
+  it, `close(code?, reason?)`, `terminate()`, `readyState` and its constants,
+  `bufferedAmount`, `protocol`, `extensions`, `isPaused`, `binaryType`, `url` (`undefined`,
+  as on every client of a server), comparison, keys of a `Map` or `Set`, and properties the application sets on it. Of the server: `clients`.
   Of the request: `url`, `method` and `headers`.
 
 Each other form is a located diagnostic. Another member of these objects is refused by

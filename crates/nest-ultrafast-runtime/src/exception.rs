@@ -114,7 +114,12 @@ impl JsError {
     /// `name` and `message`: the text before and after its first `": "` (no class
     /// name of an error the runtime makes has one).
     fn name_and_message(&self) -> (&str, &str) {
-        self.text.split_once(": ").unwrap_or((&self.text, ""))
+        let (name, message) = self.text.split_once(": ").unwrap_or((&self.text, ""));
+        // Node puts an error's code behind its name in `toString()` and in the stack only.
+        (
+            name.split_once(" [").map_or(name, |(name, _)| name),
+            message,
+        )
     }
 }
 
@@ -334,6 +339,20 @@ impl Thrown {
     /// An error whose text is Node's exactly (see [`JsError`]).
     pub fn exact_error(text: impl Into<String>) -> Thrown {
         Thrown::error(text).exactly()
+    }
+
+    /// An error of Node's own (`NodeError`): `code` is in its `String()` and its stack, and
+    /// is its one enumerable property.
+    pub fn node_error(class: &str, code: &'static str, message: &str) -> Thrown {
+        match Thrown::exact_error(format!("{class} [{code}]: {message}"))
+            .showing("code", format!("'{code}'"))
+        {
+            Thrown::Error(error) => Thrown::Error(JsError {
+                fields: Some(Value::object(vec![("code", Value::str(code))])),
+                ..error
+            }),
+            other => other,
+        }
     }
 
     /// The same, with an error's text marked exact: for the errors of a package whose

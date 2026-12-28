@@ -52,12 +52,12 @@ const running = new Set();
  * Starts `side` in `appDir` on `port`. `at` maps a port of the application to the one the
  * harness connects to, which is that of `side.proxy` if there is one (a control).
  */
-export async function launch(side, appDir, port, ownPorts) {
+export async function launch(side, appDir, port, ownPorts, env = {}) {
   for (const own of ownPorts) await until(async () => !(await canConnect(own)), `port ${own}, which another program has`);
   const file = path.join(temporary, `${started++}.log`);
   // Appending, so that both streams write behind each other.
   const out = fs.openSync(file, 'a');
-  const child = spawn(side.command, side.args, { cwd: appDir, env: { ...process.env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', out, out] });
+  const child = spawn(side.command, side.args, { cwd: appDir, env: { ...process.env, ...env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', out, out] });
   fs.closeSync(out);
   running.add(child);
   const server = { child, file, port, at: new Map(), proxies: [], ended: null };
@@ -104,6 +104,10 @@ export function lines(text, side) {
     .split('\n')
     .map((line) => line.replace(NEST_LINE, '$1 ').replace(BINARY_LINE, '$1 ').replace(/ \+\d+ms$/, ' +<n>ms'))
     .join('\n')
+    .replace(/^\(node:\d+\) /gm, '(node:<pid>) ')
+    // Where V8 says an error was thrown that ends the process, and what Node adds.
+    .replace(/^\/[^\n]*:\d+\n[^\n]*\n *\^+\n/gm, '')
+    .replace(/^Node\.js v[\d.]+$/gm, '')
     .replace(/(?:\n {4}at [^\n]*)+/g, (frames) => (frames.endsWith(' {') ? ' {' : ''));
   // Node 22 prints a property whose key is a symbol as `[Symbol(x)]: 1`, later ones and the
   // binary as `Symbol(x): 1`.

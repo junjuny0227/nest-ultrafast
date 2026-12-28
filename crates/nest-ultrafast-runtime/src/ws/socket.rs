@@ -67,6 +67,24 @@ pub enum Data<'a> {
     Binary(&'a [u8]),
 }
 
+/// The options of `client.send(data, options)`.
+#[derive(Clone, Copy, Debug)]
+pub struct SendOptions {
+    /// Another opcode than that of `data`.
+    pub binary: Option<bool>,
+    /// The last piece of a message.
+    pub fin: bool,
+}
+
+impl Default for SendOptions {
+    fn default() -> Self {
+        SendOptions {
+            binary: None,
+            fin: true,
+        }
+    }
+}
+
 /// What `client.close(code, reason)` throws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseError {
@@ -99,6 +117,8 @@ struct State {
     out: Out,
     /// The bytes given to `send()` after the client was closing, which ws counts for ever.
     unsent: usize,
+    /// `send(data, { fin: false })`: the message goes on.
+    in_pieces: bool,
     /// `socket.end()` was called, and the end is sent.
     ends: bool,
     end_sent: bool,
@@ -286,6 +306,7 @@ impl Client {
                 socket: Some(socket),
                 out: Out::default(),
                 unsent: 0,
+                in_pieces: false,
                 ends: false,
                 end_sent: false,
                 ended,
@@ -354,7 +375,12 @@ impl Client {
 
     /// `client.send(data)`
     pub fn send(&self, data: Data<'_>) {
-        self.state().send(data, Written::Nobody);
+        self.send_with(data, SendOptions::default());
+    }
+
+    /// `client.send(data, options)`
+    pub fn send_with(&self, data: Data<'_>, options: SendOptions) {
+        self.state().send(data, options, Written::Nobody);
     }
 
     /// `client.send(data, callback)`, `data` as a frame of [`super::frame`]: with `tells`
@@ -406,7 +432,7 @@ impl Client {
                 return;
             }
             state.replies += 1;
-            state.send(data, Written::Reply);
+            state.send(data, SendOptions::default(), Written::Reply);
         }
         if self.within_limit() {
             self.state().update_paused();
@@ -623,7 +649,7 @@ impl State {
         }
     }
 
-    fn send(&mut self, data: Data<'_>, done: Written) {
+    fn send(&mut self, data: Data<'_>, options: SendOptions, done: Written) {
         let (bytes, length, binary);
         let utf8;
         match data {
@@ -637,7 +663,9 @@ impl State {
             self.unsent += bytes.len();
             return;
         }
-        let frame = frames::message(bytes, binary);
+        let binary = options.binary.unwrap_or(binary);
+        let first = !std::mem::replace(&mut self.in_pieces, !options.fin);
+        let frame = frames::piece(bytes, binary, first, options.fin);
         let counted = frame.len() - bytes.len() + length;
         self.write(frame, Some(counted), done);
     }

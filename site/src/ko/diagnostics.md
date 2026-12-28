@@ -176,19 +176,19 @@ error[NU0004]: `@Combo()` is not supported yet: Node calls this decorator when `
   --> src/handlers.ts:18:1
 ```
 
-**Server-sent events**(M20, 0.16.0부터). `@Sse()` 핸들러는 RxJS의 `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)`, `EMPTY`로 만들고 `map`, `filter`, `take`, `tap`을 붙인 Observable을 반환합니다([기능](./features#sse)). 그 밖의 형태는 쓴 위치의 진단입니다. 다른 RxJS 함수나 연산자, 스케줄러나 `interval()`/`timer()`의 두 번째 인수, `Date`를 받는 `timer()`, 배열이 아닌 것의 `from()`, 펼침 인수, 변수에 담거나 핸들러의 반환값이 아닌 곳에 쓴 Observable(NU0004); `@Sse()`의 옵션(읽기를 멈춘 클라이언트에만 작동하는 `maxPendingDataLength`)과 `@Sse()` 라우트의 메서드, 컨트롤러, 애플리케이션 수준 인터셉터(NU0001); 그런 라우트의 `@Res()`(NU0003). `crates/nest-ultrafast-cli/tests/sse.rs`의 결과입니다.
+**Server-sent events**(M20, 0.16.0부터). `@Sse()` 핸들러는 RxJS의 `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)`, `EMPTY`로 만들고 `map`, `filter`, `take`, `tap`을 붙인 Observable을 반환합니다([기능](./features#sse)). 그 밖의 형태는 쓴 위치의 진단입니다. 다른 RxJS 함수나 연산자, 스케줄러나 `interval()`/`timer()`의 두 번째 인수, `Date`를 받는 `timer()`, 스트림 같은 비동기 이터러블의 `from()`, 펼침 인수, 변수에 담거나 핸들러의 반환값이 아닌 곳에 쓴 Observable(NU0004); `@Sse()`의 옵션(읽기를 멈춘 클라이언트에만 작동하는 `maxPendingDataLength`)과 `@Sse()` 라우트의 메서드, 컨트롤러, 애플리케이션 수준 인터셉터(NU0001); 그런 라우트의 `@Res()`(NU0003). `crates/nest-ultrafast-cli/tests/sse.rs`의 결과입니다.
 각각 같은 도움말이 붙습니다(여기서는 한 번만 보입니다).
 
 ```txt
 error[NU0001]: the options of `@Sse()` are not supported yet
   --> src/app.module.ts:14:13
-   = help: an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`
+   = help: an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`
 error[NU0004]: only the RxJS operators `map(callback)`, `filter(callback)`, `take(count)` and `tap(callback)` are supported in an `@Sse()` handler yet
   --> src/app.module.ts:17:60
 error[NU0004]: `interval()` takes one number of milliseconds here
   --> src/app.module.ts:19:55
-error[NU0004]: `from()` takes one array here
-  --> src/app.module.ts:23:47
+error[NU0004]: `from()` takes one value here
+  --> src/app.module.ts:23:64
 error[NU0004]: an Observable is supported here only as the value the `@Sse()` handler returns
   --> src/app.module.ts:27:50
 error[NU0003]: `@Res()` on an `@Sse()` route is not supported yet

@@ -1,5 +1,5 @@
-import { BadRequestException, Controller, MessageEvent, Sse } from '@nestjs/common';
-import { Observable, map, of } from 'rxjs';
+import { BadRequestException, Controller, MessageEvent, Query, Sse } from '@nestjs/common';
+import { Observable, from, interval, map, of, take } from 'rxjs';
 
 @Controller('values')
 export class ValuesController {
@@ -40,5 +40,17 @@ export class ValuesController {
         return { data: `n${n}` };
       }),
     );
+  }
+
+  /** `from()` of a query parameter that may be missing, one string or several. */
+  @Sse('from')
+  fromQuery(@Query('ids') ids: string[]): Observable<MessageEvent> {
+    return from(ids).pipe(map((id) => ({ data: { id } })));
+  }
+
+  /** `interval()` of a string, or of nothing. */
+  @Sse('interval')
+  everyQuery(@Query('ms') ms: any): Observable<MessageEvent> {
+    return interval(ms).pipe(take(2), map((n) => ({ data: `n${n}` })));
   }
 }

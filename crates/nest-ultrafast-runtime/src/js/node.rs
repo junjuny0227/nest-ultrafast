@@ -403,23 +403,57 @@ fn arg(args: &[Value], index: usize) -> Value {
 
 /// Node's description of a value in `ERR_INVALID_ARG_TYPE` (`determineSpecificType`).
 fn received(value: &Value) -> String {
-    match value {
-        Value::Undefined => "Received undefined".to_owned(),
-        Value::Null => "Received null".to_owned(),
-        Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+    let class = match value {
+        Value::Undefined => return "Received undefined".to_owned(),
+        Value::Null => return "Received null".to_owned(),
+        Value::Bool(_) | Value::Number(_) => {
             let kind = match value {
                 Value::Bool(_) => "boolean",
-                Value::Number(_) => "number",
-                _ => "string",
+                _ => "number",
             };
-            format!(
+            return format!(
                 "Received type {kind} ({})",
                 inspect::inspect(value).to_string_lossy()
-            )
+            );
         }
-        Value::Array(_) => "Received an instance of Array".to_owned(),
-        _ => "Received an instance of Object".to_owned(),
-    }
+        Value::String(text) => {
+            let shown = if text.len() > 28 {
+                let mut cut = JsString::from_units(text.units()[..25].to_vec());
+                cut.push_str("...");
+                cut
+            } else {
+                text.clone()
+            };
+            return if shown.units().contains(&u16::from(b'\'')) {
+                let mut quoted = JsString::from("");
+                super::json::quote(&shown, &mut quoted);
+                format!("Received type string ({quoted})")
+            } else {
+                format!("Received type string ('{shown}')")
+            };
+        }
+        Value::Array(_) => "Array".to_owned(),
+        Value::Promise(_) => "Promise".to_owned(),
+        Value::Observable(_) => "Observable".to_owned(),
+        Value::Object(object) => {
+            let named = value
+                .get(&JsString::from("constructor"))
+                .and_then(|made| made.get(&JsString::from("name")));
+            let object = object.borrow();
+            match named {
+                Ok(Value::String(name)) if object.is_plain() && !name.is_empty() => {
+                    name.to_string_lossy()
+                }
+                _ => object
+                    .builtin_tag()
+                    .map(|tag| tag.trim_start_matches("[object ").trim_end_matches(']'))
+                    .or(object.class_name())
+                    .unwrap_or("Object")
+                    .to_owned(),
+            }
+        }
+    };
+    format!("Received an instance of {class}")
 }
 
 /// `ERR_INVALID_ARG_TYPE`: a `TypeError` with Node's wording, not marked exact.
@@ -1040,70 +1074,112 @@ pub fn unprintable(value: &Value) -> Option<String> {
 
 /// `Buffer.from(value, encodingOrOffset)`
 fn buffer_from(args: &[Value]) -> Result<Value, Thrown> {
-    let value = arg(args, 0);
-    let encoding = arg(args, 1);
-    match &value {
-        Value::String(text) => {
-            let encoding = match &encoding {
-                Value::String(name) if !name.is_empty() && !name.eq_str("utf8") => {
-                    buffer::encoding_ops(name).ok_or_else(|| unknown_encoding(name))?
+    let encoding = match arg(args, 1) {
+        Value::String(name) if !name.is_empty() && !name.eq_str("utf8") => {
+            // (Only a string is decoded with it.)
+            match arg(args, 0) {
+                Value::String(_) => {
+                    buffer::encoding_ops(&name).ok_or_else(|| unknown_encoding(&name))?
                 }
                 _ => Encoding::Utf8,
-            };
-            Ok(buffer(if text.is_empty() {
-                Vec::new()
-            } else {
-                buffer::write(text, encoding)
-            }))
+            }
         }
+        _ => Encoding::Utf8,
+    };
+    to_bytes(&arg(args, 0), encoding).map(buffer)
+}
+
+/// The bytes of `Buffer.from(value)`; `encoding` is that of a string.
+pub(crate) fn to_bytes(value: &Value, encoding: Encoding) -> Result<Vec<u8>, Thrown> {
+    let object = match value {
+        Value::String(text) if text.is_empty() => return Ok(Vec::new()),
+        Value::String(text) => return Ok(buffer::write(text, encoding)),
         Value::Array(items) => {
             let items: Vec<Value> = items.borrow().clone();
-            let mut bytes = Vec::with_capacity(items.len());
-            for item in &items {
-                bytes.push(to_uint8(item.to_number()?));
-            }
-            Ok(buffer(bytes))
+            return items
+                .iter()
+                .map(|item| Ok(to_uint8(item.to_number()?)))
+                .collect();
         }
-        Value::Object(_) => {
-            if let Some(bytes) = bytes_of(&value) {
-                return Ok(buffer(bytes));
+        Value::Object(object) => object,
+        _ => return Err(not_bytes(value)),
+    };
+    {
+        let object = object.borrow();
+        match object.node() {
+            Some(NodeObject::Buffer(bytes) | NodeObject::Uint8Array(bytes)) => {
+                return Ok(bytes.clone());
             }
-            let plain = {
-                let Value::Object(object) = &value else {
-                    unreachable!()
-                };
-                let object = object.borrow();
-                object.is_plain() && !object.has_null_prototype()
-            };
-            // `{ type: 'Buffer', data: [...] }` (what `toJSON()` gives) of a plain object;
-            // other objects go through `valueOf`, `length` and `Symbol.toPrimitive`.
-            let own = |key: &str| value.get(&JsString::from(key));
-            if plain
-                && own("valueOf")?.is_nullish()
-                && own("length")?.is_nullish()
-                && own("buffer")?.is_nullish()
+            Some(_) => {
+                return Err(Thrown::unsupported(format!(
+                    "`Buffer.from()` of a {}",
+                    what(&object)
+                )));
+            }
+            None if object.date_value().is_some() => {
+                // `value[Symbol.toPrimitive]('string')`
+                drop(object);
+                return Ok(buffer::write(&value.to_js_string()?, encoding));
+            }
+            None if object.has_null_prototype()
+                || object.function().is_some()
+                || object.thrown().is_some()
+                || !object.own_properties_known() =>
             {
-                if matches!(own("type")?, Value::String(t) if t.eq_str("Buffer"))
-                    && let data @ Value::Array(_) = own("data")?
-                {
-                    return buffer_from(&[data]);
-                }
-                return Err(invalid_arg_type(
-                    "first argument",
-                    "of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object",
-                    &value,
+                return Err(Thrown::unsupported(
+                    "`Buffer.from()` of an object that is no plain one".to_owned(),
                 ));
             }
-            Err(Thrown::unsupported(
-                "`Buffer.from()` of an object other than a Buffer, an array or `{ type: 'Buffer', data }`".to_owned(),
-            ))
+            // Those have none of the properties that are looked for.
+            None if object.collection().is_some() || object.cursor().is_some() => {
+                drop(object);
+                return Err(not_bytes(value));
+            }
+            None => {}
         }
-        other => Err(invalid_arg_type(
-            "first argument",
-            "of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object",
-            other,
-        )),
     }
+    let own = |key: &str| super::get(value, key);
+    match own("valueOf")? {
+        Value::Undefined => {}
+        Value::Null | Value::Bool(false) | Value::Number(0.0) => {}
+        Value::String(text) if text.is_empty() => return Ok(Vec::new()),
+        _ => return Err(TypeError("value.valueOf is not a function".to_owned()).into()),
+    }
+    // `fromObject()`
+    match own("length")? {
+        Value::Undefined => {}
+        Value::Number(length) => {
+            if length > MAX_ALLOCATION {
+                return Err(Thrown::unsupported(format!("a Buffer of {length} bytes")));
+            }
+            // (`NaN` and what is below 0 are 0.)
+            return (0..length as usize)
+                .map(|index| {
+                    let item = super::get(value, &index.to_string())?;
+                    Ok(to_uint8(item.to_number()?))
+                })
+                .collect();
+        }
+        _ => return Ok(Vec::new()),
+    }
+    if matches!(own("type")?, Value::String(name) if name.eq_str("Buffer"))
+        && let data @ Value::Array(_) = own("data")?
+    {
+        return to_bytes(&data, encoding);
+    }
+    Err(not_bytes(value))
+}
+
+/// What `Buffer.from(value)` throws.
+fn not_bytes(value: &Value) -> Thrown {
+    Thrown::node_error(
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        &format!(
+            "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. {}",
+            received(value)
+        ),
+    )
 }
 
 /// `ToUint8`: what a `Uint8Array` stores for a number.

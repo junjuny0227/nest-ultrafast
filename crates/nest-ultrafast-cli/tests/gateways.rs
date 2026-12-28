@@ -437,14 +437,14 @@ fn members_of_the_objects_of_ws_are_refused_by_name() {
             "send-callback",
             untyped,
             "client.send('a', () => {});",
-            "NU0004 `send()` of `WebSocket` (ws) with options or a callback is not supported yet",
+            "NU0004 `send()` of `WebSocket` (ws) with a callback is not supported yet",
             "11:22",
         ),
         (
-            "url",
+            "onmessage",
             typed,
-            "return client.url;",
-            "NU0004 `url` of `WebSocket` (ws) is not supported yet",
+            "return client.onmessage;",
+            "NU0004 `onmessage` of `WebSocket` (ws) is not supported yet",
             "11:19",
         ),
         (
@@ -509,10 +509,10 @@ fn observables_of_message_handlers() {
             "11:23",
         ),
         (
-            "from-promise",
-            "return from(Promise.resolve(1));",
-            "NU0004 `from()` takes one array here",
-            "11:17",
+            "from-scheduler",
+            "return from([1], null as any);",
+            "NU0004 `from()` takes one value here",
+            "11:22",
         ),
         (
             "kept",

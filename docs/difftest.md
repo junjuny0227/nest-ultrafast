@@ -193,7 +193,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (17/17), and M18's `params-uuid` (9/9; M18 also added cases to `params`, `exceptions`,
 `pipeline` and `providers`, and moved four from `params-custom`), and the three of M17b,
 `timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3), and the three of
-M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6), and the four of
+M20 (0.16.0), `sse` (21/21), `sse-values` (10/10) and `sample-28-sse` (6/6), and the four of
 M21 (0.17.0), `sample-35-zod-validation` (20/20),
 `sample-36-valibot-serializer` (3/3), `standard-schema-zod` (54/54) and
 `standard-schema-valibot` (22/22), and the four of M22 (0.17.0), `sample-15-mvc`
@@ -1020,7 +1020,7 @@ The M20 apps (released in 0.16.0), each case an `sse` case (see
   JSON data, the end); every `MessageEvent` field (string and JSON data, `event:`, an id
   and a type with CR or LF taken out, `retry:`, multi-line data split at `\r\n`, `\r` and
   `\n`, comments, a comment with data, `data: null`, an empty `type`, an explicit id that
-  does not use up the counter, arrays, non-ASCII text); `from(array)` through `filter` and
+  does not use up the counter, arrays, non-ASCII text); `from(value)` through `filter` and
   `map` with their indexes; `EMPTY`; `take(0)`; `timer(200)`; `tap`, `filter` and `map` in
   order; errors after the headers (an HttpException's message, a plain `Error`'s
   `Internal server error`, an object response) and before them (the exception filter's 400
@@ -1033,7 +1033,7 @@ The M20 apps (released in 0.16.0), each case an `sse` case (see
   bucket's centre: in 100 ms buckets the first tick lies on the rounding edge, and the
   binary, which reaches the subscription about 2 ms sooner than Nest, landed one bucket
   early on a CI runner.
-- `difftest/apps/sse-values` (no `package.json` of its own): **4/4 matched**. Values
+- `difftest/apps/sse-values` (no `package.json` of its own): **10/10 matched**. Values
   that are no `MessageEvent` (strings, numbers, booleans) and `data` that is no string,
   and errors after the headers: a plain `Error`, a `TypeError`, an `HttpException` with a
   list of messages. `difftest/logs.mjs` compares `RouterResponseController`'s `ERROR`
@@ -1551,9 +1551,12 @@ takes. The startup lines are one more row per app. The apps:
 - `ws-logger`: the application's own logger;
 - `ws-shutdown`: clients while the application starts and after a real `SIGTERM`;
 - `ws-forms`: forms of ordinary applications: clients typed `any`, properties set on
-  them, a base class, `useClass`, options of the adapter, `exceptionFactory`.
+  them, a base class, `useClass`, options of the adapter, `exceptionFactory`; and values of
+  another type than the code says, given to `from()`, `interval()`, `timer()`, `take()` and
+  `client.send()`.
 
-`node difftest/ws.mjs [--native] [app...] [--only=text] [--show]`. `--oracle-only` runs
+`node difftest/ws.mjs [--native] [app...] [--only=text] [--show] [--shake]`. `--shake` takes
+the rows in a random order with a random pause in front of each. `--oracle-only` runs
 real Nest against itself, and `--controls` breaks real Nest in one way at a time and
 requires exactly the named rows to turn red. Two rows run only from Node.js 26 on, and in
 rows with requests in front of an upgrade the answers to those requests are not compared

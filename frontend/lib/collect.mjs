@@ -52,7 +52,7 @@ const ROUTE_DECORATORS = new Map([
   ['Sse', 'GET'],
 ]);
 const SSE_HELP =
-  'an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`';
+  'an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(value)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`';
 
 const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers', 'Ip', 'UploadedFile', 'UploadedFiles']);
 /** `@Req()`/`@Request()` and `@Res()`/`@Response()` of @nestjs/common. */

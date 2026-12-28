@@ -1075,7 +1075,9 @@ fn websockets(container: &Container) -> Result<Option<crate::server::WebSockets>
         }
     };
     let setup = gateway::register(gateways, &adapter, releases)?;
-    js::run_microtasks();
+    // `init()` goes on in the same turn: a rejection of `afterInit()` is reported once the
+    // first hooks were called.
+    js::promise::run_jobs();
     crate::server::open(setup)
         .map(Some)
         .map_err(|error| Thrown::error(error.to_string()))

@@ -83,7 +83,7 @@ fn refused(
 }
 
 /// The handlers of the subset (each two lines: decorator, then the method).
-const SUPPORTED: [&str; 10] = [
+const SUPPORTED: [&str; 11] = [
     "  @Sse('a')\n  a(): Observable<MessageEvent> { return interval(1000).pipe(map((_) => ({ data: { hello: 'world' } }) as MessageEvent)); }",
     "  @Sse()\n  b(): Observable<MessageEvent> { return of({ data: 'x' }, { data: 'y', id: '7', type: 't', retry: 5 }); }",
     "  @Sse('c')\n  c(): Observable<MessageEvent> { return from([1, 2, 3]).pipe(filter((n, i) => n > i), take(2), map((n) => ({ data: `${n}` }))); }",
@@ -94,6 +94,7 @@ const SUPPORTED: [&str; 10] = [
     "  @Sse('h')\n  h(): Observable<number> { return interval(100).pipe(take(0)); }",
     "  @Sse('i')\n  i(): Observable<MessageEvent> { const n = 3; return of(n, n + 1).pipe(map((x) => ({ data: `${x * n}` }))); }",
     "  @Sse('j')\n  j(): Observable<MessageEvent> { throw new Error('before'); }",
+    "  @Sse('k')\n  k(): Observable<MessageEvent> { return from(Promise.resolve({ data: '1' })); }",
 ];
 
 #[test]
@@ -107,7 +108,7 @@ const HELP_ROUTES: [&str; 9] = [
     "  @Sse('b')\n  b(): Observable<MessageEvent> { return interval(10).pipe(switchMap(() => of({ data: '1' }))); }",
     "  @Sse('c')\n  c(): Observable<MessageEvent> { return interval(10, asyncScheduler).pipe(map(() => ({ data: '1' }))); }",
     "  @Sse('d')\n  d(): Observable<MessageEvent> { return timer(new Date()).pipe(map(() => ({ data: '1' }))); }",
-    "  @Sse('e')\n  e(): Observable<MessageEvent> { return from(Promise.resolve({ data: '1' })); }",
+    "  @Sse('e')\n  e(): Observable<MessageEvent> { return from([{ data: '1' }], asyncScheduler); }",
     "  @Sse('f')\n  f(): Observable<MessageEvent> { const list = [{ data: '1' }]; return of(...list); }",
     "  @Sse('g')\n  g(): Observable<MessageEvent> { const events = of({ data: '1' }); return events; }",
     "  @Sse('h')\n  h(@Res() res: Response): Observable<MessageEvent> { return EMPTY; }",
@@ -154,9 +155,9 @@ fn forms_outside_the_subset_are_refused() {
             (
                 "app.module.ts",
                 line(4) + 1,
-                47,
+                64,
                 "NU0004",
-                "`from()` takes one array here",
+                "`from()` takes one value here",
             ),
             (
                 "app.module.ts",
