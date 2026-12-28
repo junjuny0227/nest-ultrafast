@@ -4428,7 +4428,7 @@ the source code does not show it:
   message (`Error: No such file or directory (os error 2) (reading ...)`).
 
 - **WebSocket gateways: requests in front of an upgrade, a body on it, a `Host` outside
-  ASCII, a silent client at shutdown** (M24).
+  ASCII, a silent client at shutdown, a port that is taken** (M24).
   - A client may pipeline requests and an upgrade on one connection. Node gives the socket
     to `ws` at once, so the 101 (and messages) can come before answers Node still owes, or
     those answers never come. The binary answers in order. No WebSocket client pipelines.
@@ -4438,4 +4438,9 @@ the source code does not show it:
   - A client that connected to a gateway's own port and never sent a byte is cut off when
     the application shuts down, as under Node 26. Under Node 22 and 24 the process waits
     for that client, without a limit.
+  - When a gateway's own port is taken, the application runs on without it in both, and
+    `WsAdapter` logs one error. Nest's shows Node's error (`listen EADDRINUSE: address
+    already in use :::8080`, its stack, `code`, `syscall`, ...), the binary's the operating
+    system's message (`Error: Address already in use (os error 48)`), before the startup
+    line of the port rather than after it.
 
