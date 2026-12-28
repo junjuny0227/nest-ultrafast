@@ -270,9 +270,9 @@ const CLIENT = {
   from: 'ws',
   free: true,
   call: 'ws.client',
-  methods: { send: 2, close: 2, terminate: 0 },
+  methods: { send: 3, close: 2, terminate: 0, ping: 3, pong: 3, on: 2, once: 2, addListener: 2, off: 2, removeListener: 2 },
   properties: ['readyState', 'CONNECTING', 'OPEN', 'CLOSING', 'CLOSED', 'bufferedAmount', 'protocol', 'extensions', 'isPaused', 'url', 'binaryType'],
-  refused: ['ping', 'pong', 'pause', 'resume', 'onopen', 'onmessage', 'onclose', 'onerror', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'setSocket', 'emitClose'],
+  refused: ['pause', 'resume', 'onopen', 'onmessage', 'onclose', 'onerror', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'setSocket', 'emitClose'],
 };
 const SERVER = {
   text: 'WebSocketServer',
@@ -291,7 +291,11 @@ const REQUEST = {
 const EMITTER = ['on', 'once', 'off', 'emit', 'addListener', 'removeListener', 'removeAllListeners', 'prependListener', 'prependOnceListener', 'listeners', 'rawListeners', 'listenerCount', 'eventNames', 'setMaxListeners', 'getMaxListeners'];
 
 /** Methods whose name alone makes a call on an untyped value a client's ([`member`]). */
-const CLIENT_CALLS = new Set(['send', 'close', 'terminate']);
+const CLIENT_CALLS = new Set(Object.keys(CLIENT.methods));
+
+/** What the listeners of a client get: `caught` for an error. */
+const LISTENERS = { message: ['value', 'value'], close: ['value', 'value'], error: ['caught'], ping: ['value'], pong: ['value'], open: [], redirect: [], upgrade: [], 'unexpected-response': [] };
+const CALLBACK_HELP = 'write the function there (`client.on(\'message\', (data) => { ... })`), or name a `const` or a function of this file';
 
 const STATES = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 };
 
@@ -396,6 +400,21 @@ export function gatewayPatternProblem(context, pattern, element) {
   return refusal(object, key.text, key, false);
 }
 
+const LISTEN = new Set(['on', 'once', 'addListener', 'off', 'removeListener']);
+
+const isFunction = (checker, node) => ts.isArrowFunction(unwrap(node)) || ts.isFunctionExpression(unwrap(node)) || checker.getTypeAtLocation(node).getCallSignatures().length > 0;
+
+/** `client.on(event, function)` and the like of a client of ws. */
+function listenerCall(context, call, callee, name) {
+  const [event, listener, extra] = call.arguments;
+  const what = `\`${name}()\` of \`WebSocket\` (ws)`;
+  if (extra || !listener) return { problem: `${what} takes an event and a function`, node: extra ?? callee.name, help: CALLBACK_HELP };
+  const type = context.checker.getTypeAtLocation(event);
+  if (!type.isStringLiteral()) return { problem: `${what} needs the name of the event written here`, node: event, help: CALLBACK_HELP };
+  const { value, key } = context.listener(listener, Object.hasOwn(LISTENERS, type.value) ? LISTENERS[type.value] : [], 'a listener');
+  return { ir: { kind: 'package', function: 'ws.client', args: [context.expression(callee.expression), { kind: 'string', value: name }, { kind: 'string', value: type.value }, value, key ?? { kind: 'undefined' }] } };
+}
+
 /** `object.name(...)`: `{ ir }`, `{ problem, node, help }`, or undefined for another call. */
 export function gatewayCall(context, call, callee) {
   if (ts.isIdentifier(callee) && context.acks?.has(context.symbolOf(callee))) {
@@ -424,14 +443,15 @@ export function gatewayCall(context, call, callee) {
       return { problem: `\`of()\` of \`Server\` (socket.io) with ${listener ? 'a listener is not supported yet' : 'a regular expression or a function (a dynamic namespace) is not supported: write the name as a string'}`, node: listener ?? space ?? callee.name, help: listed(object) };
     }
   }
-  const callback = object === CLIENT && name === 'send' && call.arguments.find((arg, i) => i > 0 && context.checker.getTypeAtLocation(arg).getCallSignatures().length > 0);
-  if (callback) return { problem: '`send()` of `WebSocket` (ws) with a callback is not supported yet', node: callback, help: listed(object) };
+  if (object === CLIENT && LISTEN.has(name)) return listenerCall(context, call, callee, name);
   const extra = call.arguments[object.methods[name]];
   if (extra) {
     const what = object.methods[name] === 0 ? 'arguments' : `more than ${object.methods[name]} argument${object.methods[name] === 1 ? '' : 's'}`;
     return { problem: `\`${name}()\` of \`${object.text}\` (${object.from}) with ${what} is not supported yet`, node: extra, help: listed(object) };
   }
   const args = call.arguments.map((arg, index) => {
+    // `client.send(data, options, (error) => { ... })`
+    if (object === CLIENT && ['send', 'ping', 'pong'].includes(name) && (index > 0 || name !== 'send') && isFunction(context.checker, arg)) return context.listener(arg, [{ kind: 'caught', optional: true }], `the callback of \`${name}()\``).value;
     const last = index === call.arguments.length - 1 && index > 0;
     // `client.emit(event, data, (answer) => { ... })`
     if (name === 'emit' && object.callbacks && last && (ts.isArrowFunction(unwrap(arg)) || ts.isFunctionExpression(unwrap(arg)))) return context.functionValue(arg, { maxParams: 8, what: 'the callback of `emit()`' });

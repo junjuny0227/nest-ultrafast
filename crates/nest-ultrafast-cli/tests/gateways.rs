@@ -406,24 +406,24 @@ fn members_of_the_objects_of_ws_are_refused_by_name() {
     let untyped = "client: any, data: any";
     let refusals = [
         (
-            "on",
+            "prepend",
             typed,
-            "client.on('message', () => {});",
-            "NU0004 `on()` of `WebSocket` (ws) is not supported yet",
+            "client.prependListener('message', () => {});",
+            "NU0004 `prependListener()` of `WebSocket` (ws) is not supported yet",
             "11:12",
         ),
         (
-            "on-untyped",
+            "listeners-untyped",
             untyped,
-            "client.on('message', () => {});",
-            "NU0004 `on()` of `WebSocket` (ws) is not supported yet",
+            "client.removeAllListeners();",
+            "NU0004 `removeAllListeners()` of `WebSocket` (ws) is not supported yet",
             "11:12",
         ),
         (
-            "ping",
+            "pause",
             typed,
-            "client.ping();",
-            "NU0004 `ping()` of `WebSocket` (ws) is not supported yet",
+            "client.pause();",
+            "NU0004 `pause()` of `WebSocket` (ws) is not supported yet",
             "11:12",
         ),
         (
@@ -432,13 +432,6 @@ fn members_of_the_objects_of_ws_are_refused_by_name() {
             "client.join('room');",
             "NU0004 `join()` of `WebSocket` (ws) is not supported",
             "11:12",
-        ),
-        (
-            "send-callback",
-            untyped,
-            "client.send('a', () => {});",
-            "NU0004 `send()` of `WebSocket` (ws) with a callback is not supported yet",
-            "11:22",
         ),
         (
             "onmessage",
@@ -570,6 +563,57 @@ fn printing_a_collection_of_clients_is_refused() {
             message,
             "12:17",
         );
+    }
+}
+
+#[test]
+fn listeners_of_a_client() {
+    accepted(
+        "listeners",
+        &main_ts(ADAPTER, ""),
+        &format!(
+            "function listen(data: any) {{ console.log(String(data)); }}\n{}",
+            handler(
+                "client: WebSocket",
+                "const local = (code: number, reason: Buffer) => console.log(code, reason.toString());
+    client.on('close', local).off('close', local);
+    client.once('message', function (data, isBinary) { console.log(data.toString(), isBinary); });
+    client.on('ping', listen);
+    client.on('error', console.error);
+    client.addListener('pong', async () => {});
+    client.ping('x', false, (error) => console.log(error?.message));
+    client.send('x', (error) => { if (error) console.log(error.message); });"
+            )
+        ),
+    );
+    let typed = "client: WebSocket, name: string";
+    for (name, statement, message, at) in [
+        (
+            "listener-event",
+            "client.on(name, () => {});",
+            "NU0004 `on()` of `WebSocket` (ws) needs the name of the event written here",
+            "11:15",
+        ),
+        (
+            "listener-this",
+            "client.on('pong', function () { this.close(); });",
+            "NU0004 `this` of a listener (Node sets it to the client) is not supported: use the variable that holds the client",
+            "11:37",
+        ),
+        (
+            "listener-value",
+            "client.on('pong', (client as any).answer);",
+            "NU0004 a listener must be a function written here, a `const` of this function that holds one, or a function of the module",
+            "11:23",
+        ),
+        (
+            "listener-assigns",
+            "let n = 0; client.on('pong', () => { n += 1; });",
+            "NU0004 `n` is a variable of the enclosing function: a listener cannot assign it yet (the value it returns can carry it out)",
+            "11:42",
+        ),
+    ] {
+        refused(name, &handler(typed, statement), message, at);
     }
 }
 

@@ -534,6 +534,23 @@ function isAmbient(declaration) {
 }
 
 /** The symbols of the variables a function body assigns or updates. */
+/** The first `this` or `arguments` that belongs to the function whose body is `node`. */
+function ownThis(node) {
+  if (node.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(node) && node.text === 'arguments' && !ts.isPropertyAccessExpression(node.parent))) return node;
+  if (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) return undefined;
+  return ts.forEachChild(node, ownThis);
+}
+
+/** Whether the function that `declaration` names is an argument of `x.on(event, name)` or the like. */
+function isListener(checker, declaration) {
+  const symbol = resolveSymbol(checker, declaration.name);
+  const visit = (node) => {
+    if (ts.isIdentifier(node) && node.text === symbol.name && ts.isCallExpression(node.parent) && node.parent.arguments[1] === node && resolveSymbol(checker, node) === symbol) return true;
+    return ts.forEachChild(node, visit);
+  };
+  return Boolean(visit(ts.findAncestor(declaration, ts.isBlock) ?? declaration));
+}
+
 function assignedSymbols(checker, body) {
   const assigned = new Set();
   const visit = (node) => {
@@ -986,6 +1003,8 @@ class Compiler {
     /** `afterInit(server)`, and the acknowledgements of a message handler (Socket.IO). */
     this.servers = new Set();
     this.acks = new Set();
+    /** What stands for the identity of a local function ([`Compiler.listener`]). */
+    this.functionIds = new Map();
     /** Symbols the function assigns somewhere. */
     this.assigned = new Set();
     /** The locals of enclosing functions each arrow being read uses: `{ depth, names }`. */
@@ -1185,7 +1204,13 @@ class Compiler {
       if (kind === 'const' && initializer && ts.isArrowFunction(initializer)) {
         const value = this.arrow(initializer, false, { stored: true }).arrow;
         this.declare(symbol, name, 'function');
-        return [{ kind, name, value }];
+        // `client.on(event, name)`, `client.off(event, name)`: the same function.
+        const id = usesGateways(this.program) && isListener(this.checker, declaration) ? {} : null;
+        if (id) {
+          this.functionIds.set(symbol, id);
+          this.declare(id, this.hidden('f'));
+        }
+        return [{ kind, name, value }, ...(id ? [{ kind, name: this.locals.get(id).name, value: { kind: 'object', properties: [] } }] : [])];
       }
       // `const response = context.switchToHttp().getResponse()`: read for its
       // `statusCode` where the code reads it.
@@ -1511,7 +1536,10 @@ class Compiler {
     // `e?.message` of a `catch (e)` binding: a caught error is never `null` or `undefined`
     // (only errors are thrown in the supported subset).
     const caught = links.length === 1 && ts.isPropertyAccessExpression(root) ? this.caughtBinding(receiver) : null;
-    if (caught) return this.caughtRead(root, receiver, caught, root.name.text, false);
+    if (caught) {
+      const read = this.caughtRead(root, receiver, caught, root.name.text, false);
+      return caught.optional ? { kind: 'conditional', test: { kind: 'local', name: caught.name }, then: read, otherwise: { kind: 'undefined' } } : read;
+    }
     if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
       const field = receiver.name.text;
       if (this.owner?.deps.has(field) || this.owner?.loggers?.has(field)) {
@@ -1646,7 +1674,7 @@ class Compiler {
     const inner = unwrap(node);
     if (ts.isIdentifier(inner)) {
       const local = this.localOf(inner);
-      if (local?.kind === 'caught' && local.testable) return { kind: 'local', name: local.name };
+      if (local?.kind === 'caught' && (local.testable || local.optional)) return { kind: 'local', name: local.name };
     }
     if (ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.ExclamationToken) {
       return { kind: 'unary', op: '!', operand: this.test(inner.operand) };
@@ -2678,6 +2706,7 @@ class Compiler {
       gateways: usesGateways(this.program),
       io: usesGateways(this.program) && !runsOnWs(this.program),
       functionValue: (node, options) => this.functionValue(node, options),
+      listener: (node, kinds, what) => this.listener(node, kinds, what),
       symbolOf: (node) => resolveSymbol(this.checker, node),
       expression: (node) => this.expression(node),
     };
@@ -3896,9 +3925,9 @@ class Compiler {
    * enclosing function's (checked here). It may return a promise: the package awaits
    * what it returns.
    */
-  functionValue(node, { maxParams = 1, what = 'this callback' } = {}) {
+  functionValue(node, { maxParams = 1, what = 'this callback', kinds = null } = {}) {
     const fn = unwrap(node);
-    if (!ts.isArrowFunction(fn)) {
+    if (!ts.isArrowFunction(fn) && !(kinds && ts.isFunctionExpression(fn) && !fn.asteriskToken)) {
       throw new Unsupported(node, `${what} must be an arrow function written here (\`async (x) => { ... }\`)`, SUBSET_HELP);
     }
     const outside = (symbol) => !(symbol?.declarations ?? []).some((d) => d.pos >= fn.pos && d.end <= fn.end && d.getSourceFile() === fn.getSourceFile());
@@ -3912,9 +3941,51 @@ class Compiler {
       ts.forEachChild(child, visit);
     };
     visit(fn.body);
-    const { arrow } = this.arrow(fn, true, { stored: true, maxParams, allowAsync: true });
+    const { arrow } = this.arrow(fn, true, { stored: true, maxParams, allowAsync: true, kinds });
     const isAsync = (ts.getModifiers(fn) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
     return { kind: 'function', params: arrow.params, body: arrow.body, async: isAsync };
+  }
+
+  /**
+   * A function that `ws` keeps and calls (`client.on(event, listener)`), written there or
+   * named: `{ value, key }`, its IR and what tells it from others when it is removed, which
+   * a function written there needs not. `kinds`: those of the arguments it gets.
+   */
+  listener(node, kinds, what) {
+    const fn = unwrap(node);
+    const options = { maxParams: Math.max(kinds.length, 1), what, kinds };
+    if (ts.isArrowFunction(fn)) return { value: this.functionValue(fn, options), key: null };
+    if (ts.isFunctionExpression(fn)) {
+      const own = ownThis(fn.body);
+      if (own) throw new Unsupported(own, `\`${own.getText()}\` of ${what} (Node sets it to the client) is not supported: use the variable that holds the client`, SUBSET_HELP);
+      return { value: this.functionValue(fn, options), key: null };
+    }
+    const forwards = (count, body) => {
+      const params = Array.from({ length: count }, () => this.hidden('a'));
+      return { kind: 'function', params, body: [{ kind: 'return', value: body(params.map((name) => ({ kind: 'local', name }))) }], async: false };
+    };
+    // `client.on('error', console.error)`
+    if (ts.isPropertyAccessExpression(fn) && ts.isIdentifier(fn.expression) && fn.expression.text === 'console' && this.isNodeGlobal(resolveSymbol(this.checker, fn.expression)) && ['log', 'info', 'debug', 'error', 'warn'].includes(fn.name.text)) {
+      const callee = `console.${fn.name.text}`;
+      return { value: forwards(kinds.length, (args) => ({ kind: 'call', callee, args })), key: { kind: 'string', value: callee } };
+    }
+    if (ts.isIdentifier(fn)) {
+      const symbol = resolveSymbol(this.checker, fn);
+      if (this.localOf(fn)?.kind === 'function') {
+        const id = this.functionIds.get(symbol);
+        return { value: this.functionValue(unwrap(symbol.valueDeclaration.initializer), options), key: id && { kind: 'local', name: this.useLocal(fn, id).name } };
+      }
+      const declaration = symbol?.declarations?.map((d) => (ts.isVariableDeclaration(d) && d.initializer ? unwrap(d.initializer) : d)).find((d) => ts.isFunctionLike(d) && d.body);
+      const own = declaration && !ts.isArrowFunction(declaration) && ownThis(declaration.body);
+      if (own) throw new Unsupported(fn, `\`${fn.text}\` reads \`${own.getText()}\`, which Node sets for ${what}: write a function here that uses the variable of the client`, SUBSET_HELP);
+      const helper = this.helperOf(fn);
+      if (helper) {
+        return { value: forwards(kinds.length, (args) => ({ kind: 'functionCall', function: helper, args })), key: { kind: 'string', value: helper } };
+      }
+    }
+    const early = ts.isIdentifier(fn) && this.capturedTooEarly(fn, resolveSymbol(this.checker, fn));
+    if (early) throw new Unsupported(node, early, SUBSET_HELP);
+    throw new Unsupported(node, `${what} must be a function written here, a \`const\` of this function that holds one, or a function of the module`, SUBSET_HELP);
   }
 
   /** The `next` parameter of the middleware `call` calls, if it is such a call. */
@@ -4055,7 +4126,9 @@ class Compiler {
           return hidden;
         }
         const name = asciiName(parameter.name);
-        this.declare(resolveSymbol(this.checker, parameter.name), name, kinds?.[node.parameters.indexOf(parameter)] ?? 'value');
+        const given = kinds?.[node.parameters.indexOf(parameter)] ?? 'value';
+        this.declare(resolveSymbol(this.checker, parameter.name), name, given.kind ?? given);
+        if (given.optional) this.locals.get(resolveSymbol(this.checker, parameter.name)).optional = true;
         return name;
       });
       const prologue = patterns.flatMap(([parameter, hidden]) => this.parameter(parameter, hidden));

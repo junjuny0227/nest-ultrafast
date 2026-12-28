@@ -1,6 +1,7 @@
 //! WebSockets: a port of `ws` as `WsAdapter` of `@nestjs/platform-ws` uses it (M24).
 //!
 //! - `handshake`: which gateway a request for an upgrade is for, ws's checks and answers;
+//! - `events`: the application's own listeners on a client;
 //! - `frames`: a client's bytes to messages, and messages to frames;
 //! - `socket`: a client's connection: turns, closing, what waits for the client.
 //!
@@ -14,6 +15,7 @@
 //! What depends on the installed release is a switch of [`Releases`], computed by the build
 //! like those of [`crate::releases`]; no version is read here.
 
+mod events;
 mod frames;
 mod handshake;
 mod socket;
@@ -34,12 +36,14 @@ use crate::{
     wire::Upgraded,
 };
 
+pub(crate) use events::call;
+pub use events::{Listener, On};
 #[cfg(feature = "socketio")]
 pub(crate) use frames::message as frame;
 pub use frames::{Message, ProtocolError};
 #[cfg(feature = "socketio")]
 pub(crate) use handshake::{accept, refusal, request};
-pub use socket::{Batched, Client, CloseError, Data, ReadyState, SendOptions};
+pub use socket::{Batched, Client, CloseError, Control, Data, ReadyState, SendOptions};
 
 /// `normalizePath()` of `@nestjs/common`.
 pub(crate) fn normalize_path(path: &str) -> String {
@@ -58,6 +62,11 @@ pub trait Gateway: Send + Sync {
 
     /// The client's `close` event, once, after it left [`Server::clients`].
     fn disconnected(&self, client: &Arc<Client>, code: u16, reason: &[u8]);
+
+    /// How many gateways there are, for Node's warning about too many listeners.
+    fn count(&self) -> usize {
+        1
+    }
 
     /// What the adapter logs, and the client it is about.
     fn report(&self, client: Option<&Arc<Client>>, report: Report);

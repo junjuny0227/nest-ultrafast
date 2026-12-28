@@ -506,6 +506,8 @@ function idOf(program, declaration) {
   return { id: `${PROTOTYPE_OF.get(interfaceName) ?? interfaceName}.prototype.${name}`, method: true, owner: PROTOTYPE_OF.get(interfaceName) ?? interfaceName };
 }
 
+const isRawData = ({ aliasSymbol: alias }) => alias?.name === 'RawData' && Boolean(alias.declarations?.some((d) => /\/node_modules\/(@types\/)?ws\//.test(d.getSourceFile().fileName)));
+
 /**
  * The built-in a call expression calls: `{ id, method, owner, dynamic }`, or null when
  * the callee is not one. A method called on a receiver typed `any` has no declaration:
@@ -514,9 +516,14 @@ function idOf(program, declaration) {
  */
 export function builtinOf(checker, program, node, receiverIsAny) {
   const declaration = checker.getResolvedSignature(node)?.getDeclaration();
+  const callee = node.expression;
+  // ws types the data of a message as one of three; it is a `Buffer` unless `binaryType` is
+  // set, which is refused.
+  if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'toString' && isRawData(checker.getTypeAtLocation(callee.expression))) {
+    return { id: 'Buffer.prototype.toString', method: true, owner: 'Buffer', dynamic: true };
+  }
   const found = declaration ? idOf(program, declaration) : null;
   if (found) return found;
-  const callee = node.expression;
   if (!declaration && receiverIsAny && ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)) {
     const id = [...SUPPORTED].find(
       (candidate) => candidate.includes('.prototype.') && candidate.endsWith(`.prototype.${callee.name.text}`) && !TYPED_ONLY.has(candidate.split('.')[0]),

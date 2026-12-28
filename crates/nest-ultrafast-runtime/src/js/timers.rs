@@ -224,14 +224,14 @@ static WARNED: AtomicBool = AtomicBool::new(false);
 static WARNED_NEGATIVE: AtomicBool = AtomicBool::new(false);
 static WARNED_NAN: AtomicBool = AtomicBool::new(false);
 
-/// `process.emitWarning(message + '\nTimeout duration was set to 1.', name)` as Node
-/// prints it: `(node:<pid>) <name>: <message>`, and after the process's first warning
-/// the hint to `--trace-warnings`.
 fn warn(name: &str, message: &str) {
-    let mut text = format!(
-        "(node:{}) {name}: {message}\nTimeout duration was set to 1.\n",
-        std::process::id()
-    );
+    emit_warning(name, &format!("{message}\nTimeout duration was set to 1."));
+}
+
+/// `process.emitWarning(message, name)` as Node prints it: `(node:<pid>) <name>:
+/// <message>`, and after the process's first warning the hint to `--trace-warnings`.
+pub(crate) fn emit_warning(name: &str, message: &str) {
+    let mut text = format!("(node:{}) {name}: {message}\n", std::process::id());
     if !WARNED.swap(true, Ordering::Relaxed) {
         text.push_str("(Use `node --trace-warnings ...` to show where the warning was created)\n");
     }

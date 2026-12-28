@@ -371,6 +371,24 @@ const SIGNATURES = [
   { name: 'hooks with `...[request]` and decorated parameters', steps: [upgrade('/decorated?a=1'), ask('a'), FIN] },
 ];
 
+const EVENTS = upgrade('/events');
+const pong = (payload) => frame(10, payload);
+const LISTENERS = [
+  { name: 'listeners in front of Nest and behind it', steps: [EVENTS, ask('listen'), ask('unknown'), close(3002, 'bye')] },
+  { name: 'listeners: several messages in one packet', steps: [EVENTS, together(ask('listen'), ask('unknown'), frame(2, 'bytes'), text('{'))] },
+  { name: 'listeners: ping and pong of the client', steps: [EVENTS, together(ping('a'), pong('b'), ping()), pong('later')] },
+  { name: 'listeners: a bad frame', steps: [EVENTS, frame(3, 'x')] },
+  { name: 'listeners: text that is no UTF-8', steps: [EVENTS, frame(1, Buffer.from([0xff]))] },
+  { name: 'listeners: FIN', steps: [EVENTS, FIN] },
+  { name: 'listeners: removed', steps: [EVENTS, ask('remove'), ask('unknown'), ask('unknown')] },
+  { name: 'listeners: a message to a client that closes', steps: [EVENTS, ask('callback', true), ask('unknown')] },
+  { name: '`send()` with a callback', steps: [EVENTS, ask('callback', false)] },
+  { name: '`ping()` and `pong()`', steps: [EVENTS, ask('ping'), ask('ping', 'abc'), ask('ping', 5), ask('ping', null), ask('ping', 'x'.repeat(126)), ask('ping', {})] },
+  { name: 'the heartbeat: who does not answer is cut off', fresh: true, wait: 500, steps: [{ listening: true }, EVENTS, { from: 'b', send: EVENTS }, { from: 'b', send: ask('heartbeat', 4) }] },
+  { name: 'too many listeners', fresh: true, steps: [{ listening: true }, EVENTS, ask('many'), ask('many')] },
+  ...['now', 'later'].map((how) => ({ name: `listeners: an error thrown ${how}`, fresh: true, steps: [{ listening: true }, EVENTS, ask('throw', how), ask('unknown'), { exit: true }] })),
+];
+
 const KINDS = upgrade('/kinds');
 /** What a message holds instead of what the handler's types say. */
 const WRONG = [undefined, null, true, 5, '', 'h\u00e9\ud83d\ude00', [], [1, 'a', null], {}, { length: 2, 0: 'a' }, { length: '2', 0: 'a' }];
@@ -415,5 +433,5 @@ export const ROWS = {
   },
   'ws-logger': { messages: [one(upgrade('/cats'), 'find'), one(upgrade('/dogs'), 'find', undefined, { name: 'the same event of another gateway' }), one(upgrade('/cats'), 'lose', 1), { name: 'a bad frame', steps: [upgrade('/cats'), frame(3, 'x')] }] },
   'ws-shutdown': { shutdown: SHUTDOWN },
-  'ws-forms': { forms: FORMS, signatures: SIGNATURES, values: VALUES },
+  'ws-forms': { forms: FORMS, signatures: SIGNATURES, listeners: LISTENERS, values: VALUES },
 };

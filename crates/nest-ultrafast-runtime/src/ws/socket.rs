@@ -16,7 +16,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     task::{Context, Poll, Wake, Waker, ready},
     time::Duration,
@@ -30,14 +30,16 @@ use tokio::{
 };
 
 use crate::{
+    exception,
     express::RequestHead,
-    js::{self, JsString, run_microtasks},
+    js::{self, JsString, Value, node, run_microtasks},
     realm,
     wire::UpgradeBody,
 };
 
 use super::{
     Report, Server,
+    events::{Heard, Listeners, On},
     frames::{self, Event, Message, ProtocolError, Receiver},
 };
 
@@ -85,6 +87,16 @@ impl Default for SendOptions {
     }
 }
 
+/// The frames of `client.ping(data)` and `client.pong(data)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Ping,
+    Pong,
+}
+
+/// The callback of a write, called with whether it was written.
+type Callback = Box<dyn FnOnce(bool) + Send>;
+
 /// What `client.close(code, reason)` throws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseError {
@@ -108,6 +120,9 @@ pub struct Client {
     server: Arc<Server>,
     protocol: String,
     state: Mutex<State>,
+    pub(super) listeners: Mutex<Listeners>,
+    /// Whether a listener was ever added.
+    pub(super) heard: AtomicBool,
 }
 
 struct State {
@@ -155,8 +170,10 @@ struct State {
     broken: bool,
     /// The end of the connection is on its way ([`Client::gone`]).
     leaving: bool,
-    /// What the last [`Client::transmit`] came to, until its callback runs.
-    told: Option<bool>,
+    /// The callbacks of the frames marked [`Written::Told`] that are not written, in order.
+    callbacks: VecDeque<Callback>,
+    /// Those that are to run.
+    told: Vec<(Callback, bool)>,
 }
 
 /// What Node's socket holds of what was written to it.
@@ -186,7 +203,7 @@ enum Written {
     Reply,
     Close,
     Probe,
-    /// [`Client::transmit`]
+    /// Whoever gave the first of [`State::callbacks`].
     Told,
 }
 
@@ -199,7 +216,7 @@ enum Woken {
     Gone,
     /// There is another timer to wait for.
     Timer,
-    /// A frame of [`Client::transmit`] is written, or will never be.
+    /// A frame with a callback is written, or will never be.
     Told,
 }
 
@@ -262,25 +279,43 @@ impl Sides {
 pub struct Batched<'a> {
     client: &'a Arc<Client>,
     events: std::vec::IntoIter<Event>,
+    /// The listeners behind Nest's own, for the message that is out.
+    late: Option<Heard>,
 }
 
 impl Iterator for Batched<'_> {
     type Item = Message;
 
     fn next(&mut self) -> Option<Message> {
+        let client = self.client;
+        if let Some(late) = self.late.take() {
+            late.late(client);
+        }
         loop {
             match self.events.next()? {
                 Event::Message(message) => {
-                    if self.client.takes_messages() {
+                    let mut heard = client.hears(On::Message, || {
+                        let data = node::buffer(message.data.clone());
+                        vec![data, Value::Bool(message.binary)]
+                    });
+                    if let Some(heard) = &mut heard {
+                        heard.early(client);
+                    }
+                    if client.takes_messages() {
+                        self.late = heard;
                         return Some(message);
                     }
+                    if let Some(heard) = heard {
+                        heard.late(client);
+                    }
                 }
-                Event::Ping(data) => self.client.state().pinged(&data, &self.client.server),
-                Event::Pong => {}
+                Event::Ping(data) => {
+                    client.state().pinged(&data, &client.server);
+                    client.emit(On::Ping, || vec![node::buffer(data)]);
+                }
+                Event::Pong(data) => client.emit(On::Pong, || vec![node::buffer(data)]),
                 Event::Close(code, reason) => {
-                    self.client
-                        .state()
-                        .concluded(code, reason, &self.client.server);
+                    client.state().concluded(code, reason, &client.server);
                 }
             }
         }
@@ -331,8 +366,11 @@ impl Client {
                 reads_first: false,
                 broken: false,
                 leaving: false,
-                told: None,
+                callbacks: VecDeque::new(),
+                told: Vec::new(),
             }),
+            listeners: Mutex::default(),
+            heard: AtomicBool::new(false),
         })
     }
 
@@ -341,7 +379,15 @@ impl Client {
         self.state().write(head.into_bytes(), None, Written::Nobody);
         self.server.remember(self);
         self.server.gateway.connected(self, request);
+        self.bound();
         self.turn(Some(behind).filter(|behind| !behind.is_empty()));
+    }
+
+    /// `client.emit()` of an event Nest does not listen to.
+    fn emit(self: &Arc<Self>, event: On, args: impl FnOnce() -> Vec<Value>) {
+        if let Some(heard) = self.hears(event, args) {
+            heard.late(self);
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -383,40 +429,87 @@ impl Client {
         self.state().send(data, options, Written::Nobody);
     }
 
+    /// `client.send(data, options, callback)`
+    pub fn send_then(
+        self: &Arc<Self>,
+        data: Data<'_>,
+        options: SendOptions,
+        callback: impl FnOnce(bool) + Send + 'static,
+    ) {
+        self.then(Box::new(callback), |state| {
+            state.send(data, options, Written::Told);
+        });
+    }
+
+    /// `client.ping(data)` and `client.pong(data)`. The caller has checked the length.
+    pub fn control(&self, control: Control, data: &[u8]) {
+        self.state().control(control, data, Written::Nobody);
+    }
+
+    /// The same with a callback.
+    pub fn control_then(
+        self: &Arc<Self>,
+        control: Control,
+        data: &[u8],
+        callback: impl FnOnce(bool) + Send + 'static,
+    ) {
+        self.then(Box::new(callback), |state| {
+            state.control(control, data, Written::Told);
+        });
+    }
+
     /// `client.send(data, callback)`, `data` as a frame of [`super::frame`]: with `tells`
-    /// the callback is [`super::Gateway::transmitted`]. It comes in `process.nextTick()` if
-    /// the system takes the frame at once, else in a turn of its own.
+    /// the callback is [`super::Gateway::transmitted`].
     #[cfg(feature = "socketio")]
     pub(crate) fn transmit(self: &Arc<Self>, frame: Vec<u8>, tells: bool) {
+        let send = |state: &mut State, done| {
+            if state.ready == ReadyState::Open {
+                state.write(frame, None, done);
+            } else {
+                state.unsent += frame.len();
+            }
+        };
+        if !tells {
+            return send(&mut self.state(), Written::Nobody);
+        }
+        let client = Arc::downgrade(self);
+        let callback = move |written| {
+            let client = client.upgrade();
+            // (Its `close` event says that it is gone.)
+            let client = client.filter(|c| written || c.ready_state() != ReadyState::Closed);
+            if let Some(client) = client {
+                client.server.gateway.transmitted(&client, written);
+            }
+        };
+        self.then(Box::new(callback), |state| send(state, Written::Told));
+    }
+
+    /// Writes a frame marked [`Written::Told`]. `callback` comes in `process.nextTick()` if
+    /// the system takes the frame at once, or if the client is not open; else in a turn of
+    /// its own.
+    fn then(&self, callback: Callback, write: impl FnOnce(&mut State)) {
         let told = {
             let mut state = self.state();
             if state.ready == ReadyState::Open {
-                let done = if tells {
-                    Written::Told
-                } else {
-                    Written::Nobody
-                };
-                state.write(frame, None, done);
-                state.told.take()
+                state.callbacks.push_back(callback);
+                write(&mut state);
+                std::mem::take(&mut state.told)
             } else {
-                state.unsent += frame.len();
-                tells.then_some(false)
+                write(&mut state);
+                vec![(callback, false)]
             }
         };
-        if let Some(written) = told {
-            let client = Arc::clone(self);
-            crate::js::promise::next_tick(move || {
-                client.server.gateway.transmitted(&client, written);
-            });
+        for (callback, written) in told {
+            js::next_tick(move || callback(written));
         }
     }
 
-    /// The callback of a frame the system took later.
+    /// The callbacks of what the system took later.
     fn tell(self: &Arc<Self>) {
         let _realm = realm::enter();
-        let told = self.state().told.take();
-        if let Some(written) = told {
-            self.server.gateway.transmitted(self, written);
+        let told = std::mem::take(&mut self.state().told);
+        for (callback, written) in told {
+            callback(written);
         }
         self.state().written_in_turn();
         run_microtasks();
@@ -515,7 +608,7 @@ impl Client {
             return;
         }
         state.probing = true;
-        state.write(frames::ping(), None, Written::Probe);
+        state.write(frames::ping(&[]), None, Written::Probe);
         state.update_paused();
     }
 
@@ -591,6 +684,7 @@ impl Client {
         let mut batch = Batched {
             client: self,
             events: events.into_iter(),
+            late: None,
         };
         if !batch.events.as_slice().is_empty() {
             self.server.gateway.messages(self, &mut batch);
@@ -600,9 +694,13 @@ impl Client {
         // `process.nextTick()`: behind all that ran, in front of its microtasks.
         if let Some(error) = error {
             self.state().fail(error.status, &self.server);
+            let heard = self.hears(On::Error, || vec![exception::caught(error.thrown())]);
             self.server
                 .gateway
                 .report(Some(self), Report::Failed(error));
+            if let Some(heard) = heard {
+                heard.late(self);
+            }
         }
     }
 
@@ -626,13 +724,26 @@ impl Client {
             }
         };
         self.batch(rest.0, rest.1);
-        let (code, reason) = {
+        let (code, reason, never) = {
             let mut state = self.state();
             state.ready = ReadyState::Closed;
-            (state.close_code, std::mem::take(&mut state.close_reason))
+            let reason = std::mem::take(&mut state.close_reason);
+            // `errorBuffer()`: what waited to be written when the socket was destroyed.
+            let never = std::mem::take(&mut state.callbacks);
+            (state.close_code, reason, never)
         };
+        for callback in never {
+            callback(false);
+        }
+        let heard = self.hears(On::Close, || {
+            let reason = node::buffer(reason.clone());
+            vec![Value::Number(f64::from(code)), reason]
+        });
         self.server.forget(self);
         self.server.gateway.disconnected(self, code, &reason);
+        if let Some(heard) = heard {
+            heard.late(self);
+        }
         run_microtasks();
     }
 }
@@ -668,6 +779,18 @@ impl State {
         let frame = frames::piece(bytes, binary, first, options.fin);
         let counted = frame.len() - bytes.len() + length;
         self.write(frame, Some(counted), done);
+    }
+
+    fn control(&mut self, control: Control, data: &[u8], done: Written) {
+        if self.ready != ReadyState::Open {
+            self.unsent += data.len();
+            return;
+        }
+        let frame = match control {
+            Control::Ping => frames::ping(data),
+            Control::Pong => frames::pong(data),
+        };
+        self.write(frame, None, done);
     }
 
     /// `socket.write()`: to the system at once, if nothing is in front of it.
@@ -748,7 +871,10 @@ impl State {
                 self.probing = false;
                 self.update_paused();
             }
-            Written::Told => self.told = Some(true),
+            Written::Told => {
+                let callback = self.callbacks.pop_front();
+                self.told.extend(callback.map(|callback| (callback, true)));
+            }
         }
     }
 
@@ -777,9 +903,10 @@ impl State {
 
     /// The socket is gone: a frame that waits is never written.
     fn untold(&mut self) {
-        let waits = |batch: &Batch| batch.done.contains(&Written::Told);
-        if waits(&self.out.flight) || waits(&self.out.waiting) {
-            self.told = Some(false);
+        if !self.callbacks.is_empty() {
+            let never = std::mem::take(&mut self.callbacks);
+            self.told
+                .extend(never.into_iter().map(|told| (told, false)));
             self.out = Out::default();
         }
     }
@@ -892,7 +1019,7 @@ impl State {
             // still there.
             self.ping_timer = (self.ready == ReadyState::Open).then(|| now + PAUSED_PING);
             if self.ready == ReadyState::Open && self.buffered() == 0 {
-                self.write(frames::ping(), None, Written::Nobody);
+                self.write(frames::ping(&[]), None, Written::Nobody);
             }
         }
     }
@@ -907,7 +1034,7 @@ impl State {
                 Poll::Ready(Ok(())) => self.flush(false),
             }
         }
-        if self.told.is_some() {
+        if !self.told.is_empty() {
             return;
         }
         if self.ends && !self.end_sent && self.out.flight.frames.is_empty() {
@@ -928,7 +1055,7 @@ impl State {
     /// Goes on with the socket; `timer` is the one the task waits for.
     fn poll(&mut self, timer: Option<Instant>, cx: &mut Context<'_>) -> Poll<Woken> {
         self.task = Some(cx.waker().clone());
-        if self.told.is_some() {
+        if !self.told.is_empty() {
             return Poll::Ready(Woken::Told);
         }
         if self.out.flight.frames.is_empty() {
@@ -949,7 +1076,7 @@ impl State {
         if !self.reads_first {
             self.poll_write(&mut writing);
         }
-        if self.told.is_some() {
+        if !self.told.is_empty() {
             return Poll::Ready(Woken::Told);
         }
         loop {
@@ -974,7 +1101,7 @@ impl State {
                 break;
             }
         }
-        if self.told.is_some() {
+        if !self.told.is_empty() {
             return Poll::Ready(Woken::Told);
         }
         // Node ends a stream that has nothing left to give, paused or not.

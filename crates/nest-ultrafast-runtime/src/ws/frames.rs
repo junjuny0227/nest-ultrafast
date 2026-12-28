@@ -5,6 +5,8 @@ use std::{borrow::Cow, collections::VecDeque};
 
 use bytes::{Buf, Bytes};
 
+use crate::exception::Thrown;
+
 /// ws's `maxFragments` and `maxBufferedChunks`: against a client that sends a message in
 /// tiny pieces.
 const MAX_FRAGMENTS: usize = 16 * 1024;
@@ -28,7 +30,7 @@ pub struct Message {
 pub(super) enum Event {
     Message(Message),
     Ping(Vec<u8>),
-    Pong,
+    Pong(Vec<u8>),
     /// 1005 when the frame has no code.
     Close(u16, Vec<u8>),
 }
@@ -46,6 +48,13 @@ pub struct ProtocolError {
 }
 
 impl ProtocolError {
+    /// The error as the application gets it.
+    pub fn thrown(&self) -> Thrown {
+        Thrown::exact_error(format!("{}: {}", self.name, self.message))
+            .showing("code", format!("'{}'", self.code))
+            .showing("Symbol(status-code)", self.status.to_string())
+    }
+
     fn new(message: impl Into<Cow<'static, str>>, code: &'static str, status: u16) -> Self {
         ProtocolError {
             name: "RangeError",
@@ -331,7 +340,7 @@ impl Receiver {
     fn control(&self, data: Vec<u8>) -> Result<Event, ProtocolError> {
         match self.opcode {
             PING => return Ok(Event::Ping(data)),
-            PONG => return Ok(Event::Pong),
+            PONG => return Ok(Event::Pong(data)),
             _ => {}
         }
         let Some((code, reason)) = data.split_first_chunk::<2>() else {
@@ -412,8 +421,8 @@ pub(super) fn piece(data: &[u8], binary: bool, first: bool, fin: bool) -> Vec<u8
     frame
 }
 
-pub(super) fn ping() -> Vec<u8> {
-    frame(PING, &[])
+pub(super) fn ping(data: &[u8]) -> Vec<u8> {
+    frame(PING, data)
 }
 
 pub(super) fn pong(data: &[u8]) -> Vec<u8> {

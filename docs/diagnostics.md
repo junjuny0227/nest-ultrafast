@@ -1018,8 +1018,14 @@ each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difft
   `handleDisconnect(client, reason)`, also written `(client, ...args: any[])` as in Nest's
   interfaces; a gateway injected into services and controllers,
   and `this.gateway.server.clients` there.
+- Listeners on a client: `on()`, `once()`, `addListener()`, `off()` and `removeListener()`
+  of `message`, `close`, `error`, `ping` and `pong`, in the order Node calls them with
+  Nest's own: those added in `handleConnection()` get a message before its handler, later
+  ones behind it. The listener is a function written there, a `const` of the function, or a
+  function of the module; `this` in it is refused (write the client's variable).
 - Of a client: `send(data, options?)` of whatever the value is when it runs, as ws sends
-  it, `close(code?, reason?)`, `terminate()`, `readyState` and its constants,
+  it, `close(code?, reason?)`, `terminate()`, `ping(data?)`, `pong(data?)`, a callback of
+  `send()`, `ping()` and `pong()`, `readyState` and its constants,
   `bufferedAmount`, `protocol`, `extensions`, `isPaused`, `binaryType`, `url` (`undefined`,
   as on every client of a server), comparison, keys of a `Map` or `Set`, and properties the application sets on it. Of the server: `clients`.
   Of the request: `url`, `method` and `headers`.
@@ -1035,7 +1041,7 @@ error[NU0001]: compressed messages (`perMessageDeflate`) are not supported yet
   --> src/app.module.ts:7:21
 error[NU0003]: `@Ack()` is not supported: an acknowledgement is part of Socket.IO, and with `WsAdapter` the parameter is `undefined`
   --> src/app.module.ts:10:5
-error[NU0004]: `on()` of `WebSocket` (ws) is not supported yet
+error[NU0004]: `removeAllListeners()` of `WebSocket` (ws) is not supported yet
   --> src/app.module.ts:11:12
 error[NU0006]: `OwnAdapter` extends `WsAdapter`: an adapter of the application's own is not supported yet
   --> src/main.ts:8:27

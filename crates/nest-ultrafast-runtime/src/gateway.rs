@@ -33,7 +33,7 @@ use crate::{
     exception::{self, Thrown},
     express::RequestHead,
     js::{
-        self, JsString, Object, Value,
+        self, Function, JsString, Object, Value,
         buffer::Encoding,
         json,
         node::{self, Opaque},
@@ -44,8 +44,8 @@ use crate::{
     pipeline::{self, CallHandler, ExecutionContext, Handler, Message, lock},
     request::Request,
     ws::{
-        self, Batched, Client, CloseError, Data, Endpoint, OwnPort, ReadyState, Report,
-        SendOptions, Setup,
+        self, Batched, Client, CloseError, Control, Data, Endpoint, Listener, On, OwnPort,
+        ReadyState, Report, SendOptions, Setup,
     },
 };
 
@@ -688,14 +688,13 @@ impl ws::Gateway for Host {
         }
     }
 
+    fn count(&self) -> usize {
+        self.gateways.len()
+    }
+
     fn report(&self, _client: Option<&Arc<Client>>, report: Report) {
         match report {
-            Report::Failed(error) => {
-                let thrown = Thrown::exact_error(format!("{}: {}", error.name, error.message))
-                    .showing("code", format!("'{}'", error.code))
-                    .showing("Symbol(status-code)", error.status.to_string());
-                log::nest_caught(ADAPTER, &thrown);
-            }
+            Report::Failed(error) => log::nest_caught(ADAPTER, &error.thrown()),
             Report::Overflow(message) => log::nest(Level::Warn, ADAPTER, &message),
             Report::Listen(error) => {
                 log::nest(Level::Error, ADAPTER, &format!("Error: {error}"));
@@ -1619,7 +1618,16 @@ fn member(object: &Value, name: &str, args: Vec<Value>) -> Outcome {
     };
     let first = args.first().cloned().unwrap_or(Value::Undefined);
     match name {
-        "send" => send(&client, &first, args.get(1).unwrap_or(&Value::Undefined))?,
+        "send" => {
+            let options = args.get(1).unwrap_or(&Value::Undefined);
+            send(&client, &first, options, callback_of(&args[1..]))?;
+        }
+        "ping" => control(&client, Control::Ping, &args)?,
+        "pong" => control(&client, Control::Pong, &args)?,
+        "on" | "addListener" | "once" | "off" | "removeListener" => {
+            listener(&client, name, &args)?;
+            return Ok(object.clone());
+        }
         "terminate" => client.terminate(),
         "close" => {
             let second = args.get(1).cloned().unwrap_or(Value::Undefined);
@@ -1630,10 +1638,95 @@ fn member(object: &Value, name: &str, args: Vec<Value>) -> Outcome {
     Ok(Value::Undefined)
 }
 
-/// `client.send(data, options)`
-fn send(client: &Client, data: &Value, options: &Value) -> Result<(), Thrown> {
+/// The callback among the arguments of `client.send()`, `ping()` or `pong()`.
+fn callback_of(args: &[Value]) -> Option<Function> {
+    args.iter().find_map(Value::as_function)
+}
+
+/// What `ws` calls when a frame is written, or not.
+fn when_written(client: &Client, callback: Function) -> impl FnOnce(bool) + Send + 'static {
+    let closed = match client.ready_state() {
+        ReadyState::Open => None,
+        ReadyState::Closing => Some("2 (CLOSING)"),
+        ReadyState::Closed => Some("3 (CLOSED)"),
+    };
+    move |written| {
+        let error = match closed {
+            _ if written => Value::Null,
+            Some(state) => exception::caught(Thrown::exact_error(format!(
+                "Error: WebSocket is not open: readyState {state}"
+            ))),
+            None => exception::caught(Thrown::error(
+                "Error: the client was gone before this was written".to_owned(),
+            )),
+        };
+        ws::call(&callback, vec![error]);
+    }
+}
+
+/// `client.on(event, function)` and the like. `args[2]` tells the function from others:
+/// translated code makes a new one wherever it names it.
+fn listener(client: &Client, method: &str, args: &[Value]) -> Result<(), Thrown> {
+    let (Some(Value::String(event)), Some(function)) =
+        (args.first(), args.get(1).and_then(Value::as_function))
+    else {
+        return Err(Thrown::unsupported(format!(
+            "`{method}()` of a `WebSocket` (ws) with these arguments"
+        )));
+    };
+    // The others are events of a client that connects to a server.
+    let Some(event) = On::named(&event.to_string_lossy()) else {
+        return Ok(());
+    };
+    let key = args.get(2).cloned().unwrap_or(Value::Undefined);
+    match method {
+        "off" | "removeListener" => client.unlisten(event, &key),
+        _ => client.listen(Listener::new(event, function, key, method == "once")),
+    }
+    Ok(())
+}
+
+/// `client.ping(data, mask, callback)` and `client.pong()`
+fn control(client: &Arc<Client>, control: Control, args: &[Value]) -> Result<(), Thrown> {
+    let data = args.first().filter(|data| data.as_function().is_none());
+    let bytes = match data {
+        Some(data @ Value::Number(_)) => data.to_js_string()?.to_utf8(),
+        Some(data) if data.truthy() => node::to_bytes(data, Encoding::Utf8)?,
+        _ => Vec::new(),
+    };
+    if data.is_some()
+        && args
+            .get(1)
+            .is_some_and(|mask| mask.truthy() && mask.as_function().is_none())
+    {
+        return Err(Thrown::unsupported(
+            "`ping()` or `pong()` of a `WebSocket` with `mask`: a server's frames have none"
+                .to_owned(),
+        ));
+    }
+    if bytes.len() > 125 && client.ready_state() == ReadyState::Open {
+        return Err(Thrown::exact_error(
+            "RangeError: The data size must not be greater than 125 bytes".to_owned(),
+        ));
+    }
+    match callback_of(args) {
+        Some(callback) => {
+            client.control_then(control, &bytes, when_written(client, callback));
+        }
+        None => client.control(control, &bytes),
+    }
+    Ok(())
+}
+
+/// `client.send(data, options, callback)`
+fn send(
+    client: &Arc<Client>,
+    data: &Value,
+    options: &Value,
+    callback: Option<Function>,
+) -> Result<(), Thrown> {
     let mut chosen = SendOptions::default();
-    if let Value::Object(_) = options {
+    if matches!(options, Value::Object(_)) && options.as_function().is_none() {
         if js::get(options, "mask")?.truthy() {
             return Err(Thrown::unsupported(
                 "`send()` of a `WebSocket` with `mask`: a server's frames have none".to_owned(),
@@ -1647,15 +1740,25 @@ fn send(client: &Client, data: &Value, options: &Value) -> Result<(), Thrown> {
         chosen.binary = own("binary")?.map(|binary| binary.truthy());
         chosen.fin = own("fin")?.is_none_or(|fin| fin.truthy());
     }
-    match data {
-        Value::String(text) => client.send_with(Data::Text(text), chosen),
-        Value::Number(_) => client.send_with(Data::Text(&data.to_js_string()?), chosen),
-        // `data || EMPTY_BUFFER`
-        _ if !data.truthy() => client.send_with(Data::Binary(&[]), chosen),
-        _ => {
-            let bytes = node::to_bytes(data, Encoding::Utf8)?;
-            client.send_with(Data::Binary(&bytes), chosen);
+    let (text, bytes);
+    let data = match data {
+        Value::String(text) => Data::Text(text),
+        Value::Number(_) => {
+            text = data.to_js_string()?;
+            Data::Text(&text)
         }
+        // `data || EMPTY_BUFFER`
+        _ if !data.truthy() => Data::Binary(&[]),
+        _ => {
+            bytes = node::to_bytes(data, Encoding::Utf8)?;
+            Data::Binary(&bytes)
+        }
+    };
+    match callback {
+        Some(callback) => {
+            client.send_then(data, chosen, when_written(client, callback));
+        }
+        None => client.send_with(data, chosen),
     }
     Ok(())
 }
