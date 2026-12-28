@@ -1559,6 +1559,28 @@ requires exactly the named rows to turn red. Two rows run only from Node.js 26 o
 rows with requests in front of an upgrade the answers to those requests are not compared
 ([known differences](diagnostics.md#known-differences)).
 
+## Socket.IO: `difftest/io.mjs`
+
+`io.mjs` drives gateways on Nest's default adapter (M24) with clients of three kinds
+(`difftest/io-rows.mjs`): a raw WebSocket, whose messages of one step go in one write; a
+client that only polls; and the real `socket.io-client`. It compares every packet each
+client gets, in order, with what the application prints. Ids are written as the client they
+belong to; heartbeats are answered and left out. The bytes of the protocol itself are
+compared in `crates/nest-ultrafast-runtime/tests/socketio.rs`. The apps:
+
+- `sample-02-gateways`: Nest's official sample, unchanged but for its port;
+- `io-chat`: an ordinary chat: a namespace, rooms, a name in the handshake, pushes from a
+  service, CORS from the environment, acknowledgements in both directions;
+- `io-pipeline`: every kind of reply, error, guard, pipe, interceptor, filter and hook;
+- `io-paths`: paths, a port of its own, options, the bound on messages handled at a time;
+- `io-shutdown`, `io-shutdown-force`: clients while the application starts and after a real
+  `SIGTERM`, without and with `forceCloseConnections`.
+
+The options are those of `ws.mjs`; both start servers and wait for them with
+`difftest/gateway-server.mjs`. `--controls` changes one thing in a copy of the
+application's compiled code (an acknowledgement lost, a room not left, an exception for
+another client, two emits swapped, ...) and requires exactly the named rows to turn red.
+
 ## Scheduled jobs: `difftest/schedule.mjs`
 
 Jobs of `@nestjs/schedule` write lines on their own clock, and the official sample
@@ -1685,12 +1707,15 @@ tests, in the job that caches each difftest app's generated cargo project:
     [above](#raw-connections-difftestwiremjs)).
 16. `node difftest/ws.mjs --native`: WebSocket gateways (since M24,
     [above](#websockets-difftestwsmjs)).
+17. `node difftest/io.mjs --native`: gateways on Socket.IO (since M24,
+    [above](#socketio-difftestiomjs)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an
 application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`,
 `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`,
-`node difftest/logs.mjs`, `node difftest/schedule.mjs`, `node difftest/wire.mjs` and `node difftest/ws.mjs` with no flag. Every app with
+`node difftest/logs.mjs`, `node difftest/schedule.mjs`, `node difftest/wire.mjs`, `node difftest/ws.mjs` and
+`node difftest/io.mjs` with no flag. Every app with
 a cases file runs, so a new app is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
 is, its payload trailer and what it does when started alone.
 
@@ -1802,7 +1827,7 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    than tested` or `OUT OF RANGE`; Express's own dependencies are listed for reference.
 3. `nest-ultrafast check` on every difftest app (any refusal or `NU0010` fails it), then
    per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs`, since
-   M16 `startup.mjs` and `logs.mjs`, since M17 `schedule.mjs`, since M23 `wire.mjs` and since M24 `ws.mjs`, then
+   M16 `startup.mjs` and `logs.mjs`, since M17 `schedule.mjs`, since M23 `wire.mjs` and since M24 `ws.mjs` and `io.mjs`, then
    `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config --test
    jwt --test file_type --test file_type_inflate --test cron` (since M11 also the
    jsonwebtoken and ms ports, since M16b the file-type port and its inflater against the

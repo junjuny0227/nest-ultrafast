@@ -4,8 +4,8 @@
 // it, so a release that changes an answer shows up the day it is published.
 //
 //   1. The ranges are read from this checkout's registries, never listed here: `NEST_CORE`,
-//      `VALIDATION_PIPE`, `CLASS_SERIALIZER`, `PLATFORM_FASTIFY` and `PLATFORM_WS` of frontend/lib/versions.mjs and every
-//      package of frontend/lib/packages/index.mjs (`PACKAGES`): each one's `versions` and
+//      `VALIDATION_PIPE`, `CLASS_SERIALIZER`, `PLATFORM_FASTIFY`, `PLATFORM_WS` and `PLATFORM_SOCKET_IO` of
+//      frontend/lib/versions.mjs and every package of frontend/lib/packages/index.mjs (`PACKAGES`): each one's `versions` and
 //      the `runtime` dependencies it runs. An exact spec (mime-types, mime-db) is left to
 //      npm's own resolution: today that is the pinned version, and a newer one fails the
 //      build with NU0010, which is the alarm the policy promises. So is a list of exact
@@ -24,7 +24,7 @@
 //      them), also into the GitHub job summary ($GITHUB_STEP_SUMMARY).
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
 //      NU0010 allowed; apps without a package.json of their own included), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
-//      observe.mjs, startup.mjs, logs.mjs, schedule.mjs, wire.mjs and ws.mjs, then `cargo test -p
+//      observe.mjs, startup.mjs, logs.mjs, schedule.mjs, wire.mjs, ws.mjs and io.mjs, then `cargo test -p
 //      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
 //      --test file_type_inflate --test fastify --test fastify_static --test cron --test zod --test valibot --test hbs` (the runtime's
 //      ports of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
@@ -41,9 +41,6 @@
 //   6. Below a release named in `LEFT_OUT`, that difftest app is left out by name the same
 //      way: it uses an API typed only from that release, so `nest build` itself fails there
 //      and there is no oracle to compare with (not a refusal of nest-ultrafast's).
-//   7. The apps in `NOT_YET` are left out by name: only real Nest runs them so far. They are
-//      removed from the work tree before the install: their packages are in no registry yet,
-//      so nothing pairs them with a pinned Nest (ERESOLVE at the floors).
 //
 //   node scripts/ci/drift.mjs [--mode engine|native|both] [--dir <empty dir> | --in-place]
 //                             [--pin <name>@<version>]... [--keep]
@@ -61,7 +58,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PACKAGES } from '../../frontend/lib/packages/index.mjs';
-import { CLASS_SERIALIZER, FASTIFY_STATIC, FASTIFY_VIEW, FILE_TYPE_VALIDATOR, FIXED_IN, HANDLEBARS, NEST_CORE, PLATFORM_FASTIFY, PLATFORM_WS, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
+import { CLASS_SERIALIZER, FASTIFY_STATIC, FASTIFY_VIEW, FILE_TYPE_VALIDATOR, FIXED_IN, HANDLEBARS, NEST_CORE, PLATFORM_FASTIFY, PLATFORM_SOCKET_IO, PLATFORM_WS, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
 import { generatePrisma } from '../../difftest/lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -78,7 +75,7 @@ class Usage extends Error {}
  * no `refusedBefore` of its own (packages/*.mjs carry theirs): under an older release its
  * rows are expected outside their ranges (rule 5 above).
  */
-const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection, FastifyAdapter: FIXED_IN.fastifyAdapter, WsAdapter: FIXED_IN.gateways };
+const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection, FastifyAdapter: FIXED_IN.fastifyAdapter, WsAdapter: FIXED_IN.gateways, IoAdapter: FIXED_IN.gateways };
 
 /**
  * Registries whose package no application installs itself, by the package that loads it:
@@ -101,6 +98,7 @@ function registries() {
     ['Fastify views', FASTIFY_VIEW],
     ["Fastify views' engine", HANDLEBARS],
     ['WsAdapter', PLATFORM_WS],
+    ['IoAdapter', PLATFORM_SOCKET_IO],
     ...PACKAGES.map((pkg) => [pkg.specifier, pkg]),
   ];
 }
@@ -163,18 +161,14 @@ const LEFT_OUT = [
   // with a nest-ultrafast line instead. difftest/apps/sse, which has no such values, runs
   // at the floor; this app's other requests are checked at the floor by hand.
   { app: 'sse-values', specifier: '@nestjs/core', version: '12.1.3', reason: "GET /values/of is refused at run time below @nestjs/core 12.1.3 (a number or boolean as an event's data stalls Nest's stream)" },
-  // Gateways are refused below @nestjs/websockets 12.5.0 (FIXED_IN), and these two use more that
+  // Gateways are refused below @nestjs/websockets 12.5.0 (FIXED_IN), and these use more that
   // the floor lacks: the adapter options `maxPayload` and `maxConcurrentMessages` are not in its
-  // types (TS2559), and `exceptionFactory` of ValidationPipe is refused below @nestjs/common 12.2.0.
+  // types (TS2559, and TS2554 with IoAdapter), and `exceptionFactory` of ValidationPipe is refused below @nestjs/common 12.2.0.
   { app: 'ws-forms', specifier: '@nestjs/websockets', version: '12.5.0', reason: 'gateways are refused there, and its WsAdapter options are not in the older types' },
   { app: 'ws-pipeline', specifier: '@nestjs/websockets', version: '12.5.0', reason: 'gateways are refused there, and so is its ValidationPipe `exceptionFactory` below @nestjs/common 12.2.0' },
+  { app: 'io-paths', specifier: '@nestjs/websockets', version: '12.5.0', reason: 'gateways are refused there, and its IoAdapter options are not in the older types' },
+  { app: 'io-pipeline', specifier: '@nestjs/websockets', version: '12.5.0', reason: 'gateways are refused there, and so is its ValidationPipe `exceptionFactory` below @nestjs/common 12.2.0' },
 ];
-
-/**
- * Difftest apps of a feature that is still being built (M24: gateways on Socket.IO), which
- * the check refuses.
- */
-const NOT_YET = ['sample-02-gateways'];
 
 /**
  * The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s.
@@ -434,9 +428,9 @@ function needed(work, script) {
 function appsLeft(work, script, refusedApps) {
   const apps = needed(work, script);
   if (!apps.some((app) => refusedApps.has(app))) return [];
-  // run.mjs, startup.mjs, logs.mjs, schedule.mjs, wire.mjs and ws.mjs take app names; the others run
-  // fixed apps.
-  if (!['run', 'startup', 'logs', 'schedule', 'wire', 'ws'].includes(script)) return null;
+  // run.mjs, startup.mjs, logs.mjs, schedule.mjs, wire.mjs, ws.mjs and io.mjs take app names;
+  // the others run fixed apps.
+  if (!['run', 'startup', 'logs', 'schedule', 'wire', 'ws', 'io'].includes(script)) return null;
   const left = apps.filter((app) => !refusedApps.has(app));
   return left.length > 0 ? left : null;
 }
@@ -496,7 +490,6 @@ async function main() {
   try {
     console.log(`== work tree: ${inPlace ? `${work} (in place)` : `a copy of ${root} in ${work}`}`);
     if (!inPlace) copyCheckout(work);
-    for (const app of NOT_YET) fs.rmSync(path.join(work, APPS, app), { recursive: true, force: true });
     const pairs = paired(all, overrides, readJson(path.join(work, 'package.json')));
     rewrite(work, overrides, pairs);
     fs.rmSync(path.join(work, 'package-lock.json'), { force: true });
@@ -528,7 +521,6 @@ async function main() {
     const fixes = olderThanFixes(resolved);
     for (const fix of fixes) console.log(`   ${fix.specifier} ${fix.installed} is before ${fix.version}: its refusals are expected`);
     const leftOut = leftOutBelow(resolved);
-    for (const app of NOT_YET) leftOut.set(app, 'Socket.IO is not supported yet');
     for (const [app, why] of leftOut) console.log(`   ${app} is left out by name: ${why}`);
     let refused = 0;
     let nu0010 = 0;
@@ -563,7 +555,7 @@ async function main() {
 
     for (const mode of modes) {
       const flag = mode === 'native' ? ['--native'] : [];
-      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule', 'wire', 'ws']) {
+      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule', 'wire', 'ws', 'io']) {
         console.log(`\n== ${mode} mode: difftest/${script}.mjs`);
         const label = `node difftest/${script}.mjs${flag.length ? ' --native' : ''}`;
         const only = appsLeft(work, script, without);

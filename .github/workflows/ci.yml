@@ -175,6 +175,11 @@ jobs:
       - name: native-mode WebSocket difftest
         run: node difftest/ws.mjs --native
 
+      # Gateways on Socket.IO, Nest's default: raw WebSockets, polling and socket.io-client
+      # (difftest/io.mjs).
+      - name: native-mode Socket.IO difftest
+        run: node difftest/io.mjs --native
+
   # Engine mode, the default (`nest-ultrafast build`): the prebuilt engine plus each
   # app's lowered program, no cargo per app. Every app with a cases file runs, so a new
   # app is guarded without touching this file. A job of its own so the release build
@@ -247,6 +252,9 @@ jobs:
 
       - name: engine-mode WebSocket difftest
         run: node difftest/ws.mjs
+
+      - name: engine-mode Socket.IO difftest
+        run: node difftest/io.mjs
 
       # On failure: what each engine-mode dist/app is and what it does when started alone.
       # The trailer is 32 bytes (length, FNV-1a64, LIR version, format version, "NUAPPLIR"),

@@ -38,13 +38,12 @@
 // at a time, ... Each must turn the rows it names red and leave the others it names green. A
 // proxy that changes nothing must leave all of them green.
 
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NODE, PATIENCE, freePort, isStartupLine, launch, lines, listening, printed, printedSize, runs, settle, sleep, startupLines, stop, turn, until, visible } from './gateway-server.mjs';
 import { buildOracle, run } from './lib.mjs';
 import { CONTROLS, proxy } from './ws-controls.mjs';
 import { ROWS } from './ws-rows.mjs';
@@ -62,115 +61,8 @@ const APPS = [
   // on which of several is free first.
   { app: 'ws-forms', ports: [], servers: 1 },
 ];
-const QUIET = 100;
 /** Servers of one app at a time, where its ports allow it. The rows of one server run one by one. */
 const SERVERS = 4;
-/** Longer than any row may take to get where it waits for. */
-const PATIENCE = 60_000;
-const NODE = Number(process.versions.node.split('.')[0]);
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function canConnect(port) {
-  return new Promise((resolve) => {
-    const socket = net.connect(port, '127.0.0.1');
-    socket.once('connect', () => { socket.destroy(); resolve(true); });
-    socket.once('error', () => resolve(false));
-  });
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-async function until(done, what) {
-  const deadline = Date.now() + PATIENCE;
-  while (!(await done())) {
-    if (Date.now() > deadline) throw new Error(`waited ${PATIENCE / 1000} s for ${what}`);
-    await sleep(5);
-  }
-}
-
-// ---- One server.
-
-const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'nest-ultrafast-ws-'));
-let started = 0;
-const running = new Set();
-
-/**
- * Starts `side` in `appDir` on `port`. `at` maps a port of the application to the one the
- * harness connects to, which is the control's proxy if there is one.
- */
-async function launch(side, appDir, port, ownPorts) {
-  for (const own of ownPorts) await until(async () => !(await canConnect(own)), `port ${own}, which another program has`);
-  const file = path.join(temporary, `${started++}.log`);
-  // Appending, so that both streams write behind each other.
-  const out = fs.openSync(file, 'a');
-  const child = spawn(side.command, side.args, { cwd: appDir, env: { ...process.env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', out, out] });
-  fs.closeSync(out);
-  running.add(child);
-  const server = { child, file, port, at: new Map(), proxies: [], ended: null };
-  server.exit = new Promise((resolve) => child.once('exit', (code, signal) => {
-    running.delete(child);
-    server.ended = signal ?? `exit ${code}`;
-    resolve();
-  }));
-  for (const real of [port, ...ownPorts]) {
-    if (!side.control) continue;
-    const between = await proxy(real, side.control);
-    server.proxies.push(between);
-    server.at.set(real, between.port);
-  }
-  return server;
-}
-
-async function listening(server) {
-  await until(async () => server.ended !== null || (await canConnect(server.port)), `the application on port ${server.port}`);
-  if (server.ended !== null) throw new Error(`the server ended (${server.ended}) before it listened:\n${printed(server)}`);
-}
-
-async function stop(server) {
-  if (server.ended === null) server.child.kill('SIGKILL');
-  await server.exit;
-  for (const between of server.proxies) between.close();
-  fs.rmSync(server.file, { force: true });
-}
-
-const printed = (server, from = 0) => fs.readFileSync(server.file).subarray(from).toString();
-const printedSize = (server) => fs.statSync(server.file).size;
-
-const LEVELS = 'VERBOSE|DEBUG|LOG|WARN|ERROR|FATAL';
-const NEST_LINE = new RegExp(`^\\[Nest\\] \\d+  - .*?\\s(${LEVELS}) `);
-const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (?=\\[)`);
-/** What Nest prints while it starts and the binary does not (docs/diagnostics.md#known-differences). */
-const STARTUP_LINE = /^LOG \[(NestFactory|InstanceLoader|RoutesResolver|RouterExplorer|WebSocketsController|NestApplication)\] /;
-
-/** The lines of `text` as they are compared. */
-function lines(text, side) {
-  const all = text
-    .split('\n')
-    .map((line) => line.replace(NEST_LINE, '$1 ').replace(BINARY_LINE, '$1 ').replace(/ \+\d+ms$/, ' +<n>ms'))
-    .join('\n')
-    .replace(/(?:\n {4}at [^\n]*)+/g, (frames) => (frames.endsWith(' {') ? ' {' : ''));
-  // Node 22 prints a property whose key is a symbol as `[Symbol(x)]: 1`, later ones and the
-  // binary as `Symbol(x): 1`.
-  const same = side.node && NODE < 24 ? all.replace(/^( +)\[(Symbol\([^\n]*?\))\]: /gm, '$1$2: ') : all;
-  const kept = same.split('\n').filter((line) => line !== '');
-  return side.control?.log ? side.control.log(kept) : kept;
-}
-
-/** What was printed before the first row; `binary`: the other side is one. */
-function startupLines(server, side, binary) {
-  return lines(printed(server), side).filter((line) => !binary || !(STARTUP_LINE.test(line) || line.startsWith('nest-ultrafast: ')));
-}
-
 // ---- One client.
 
 const HTTP = Buffer.from('HTTP/');
@@ -244,19 +136,6 @@ class Client {
   }
 }
 
-/** The same event more than three times in a row is written once. */
-function runs(events) {
-  const out = [];
-  for (let at = 0; at < events.length; ) {
-    let end = at;
-    while (events[end] === events[at]) end += 1;
-    if (end - at > 3) out.push(`${events[at]} (${end - at} times)`);
-    else out.push(...events.slice(at, end));
-    at = end;
-  }
-  return out;
-}
-
 function headOf(head) {
   // What a port of the gateways' own answers goes through the binary's HTTP server, too.
   if (/^HTTP\/1\.1 426 /.test(head)) head = head.replace(/\r\n(?:Connection: keep-alive|Keep-Alive: [^\r]*)/g, '');
@@ -279,33 +158,6 @@ function describe({ fin, rsv, opcode, masked, payload }) {
   else if (payload.length > 300) parts.push(`${payload.length} bytes, sha256 ${createHash('sha256').update(payload).digest('hex').slice(0, 16)}`);
   else parts.push(opcode === 1 ? JSON.stringify(payload.toString()) : JSON.stringify(payload.toString('latin1')));
   return parts.join(' ');
-}
-
-// ---- Waiting for the server.
-
-/** Once the server has answered a client that came later, or does not take one. */
-function turn(server, on = server.port) {
-  return new Promise((resolve) => {
-    const socket = net.connect(server.at.get(on) ?? on, '127.0.0.1', () => socket.write('GET /turn HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n'));
-    socket.setTimeout(PATIENCE, () => socket.destroy());
-    socket.resume();
-    socket.on('error', () => {});
-    socket.on('close', resolve);
-  });
-}
-
-/** See "Waiting" at the top. `wait`: the longest timer that runs. */
-async function settle(server, clients, wait = 0, on = server.port) {
-  const activity = () => [...clients.values()].reduce((sum, client) => sum + client.size, printedSize(server));
-  await turn(server, on);
-  await sleep(wait);
-  for (let before = -1; before !== activity(); ) {
-    before = activity();
-    await sleep(QUIET);
-    await turn(server, on);
-    // What this process has received and not yet handled.
-    for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
-  }
 }
 
 /** Node's own WebSocket: another reader of the same frames. */
@@ -454,7 +306,7 @@ async function observe(side, { app, ports }, rows, listen, binary) {
           await stop(server);
           server = null;
           const last = transcript.at(-1);
-          if (binary && last.log) last.log = last.log.filter((line) => !STARTUP_LINE.test(line) && !line.startsWith('nest-ultrafast: '));
+          if (binary && last.log) last.log = last.log.filter((line) => !isStartupLine(line));
         }
         // The machine had no port left for a client (another program's connections in
         // TIME_WAIT, 15 to 60 s): that says nothing about the server.
@@ -474,11 +326,6 @@ async function observe(side, { app, ports }, rows, listen, binary) {
   await Promise.all(listen.map(work));
   return result;
 }
-
-const visible = (transcript) => transcript.map((seen, i) => {
-  const parts = Object.entries(seen).flatMap(([who, events]) => events.map((event) => `         ${who}: ${event}`));
-  return [`       ${i === transcript.length - 1 ? 'left' : i + 1}`, ...parts].join('\n');
-}).join('\n');
 
 /** The rows of `app` that `keep` takes. */
 const rowsOf = (app, keep = () => true) => Object.values(ROWS[app]).flat().filter((row) => (row.node ?? 0) <= NODE && keep(row));
@@ -544,7 +391,7 @@ async function controls(entries) {
     const rows = rowsOf(entry.app, (row) => names.includes(row.name) || (typeof control.green === 'function' && control.green(row)));
     const missing = names.filter((name) => !rows.some((row) => row.name === name));
     if (missing.length > 0) throw new Error(`the control \`${control.name}\` names rows that are not there: ${missing.join('; ')}`);
-    const red = await compare(entry, rows, { ...oracle, name: control.name, control }, { report: false });
+    const red = await compare(entry, rows, { ...oracle, name: control.name, control, proxy: (port) => proxy(port, control) }, { report: false });
     const wrong = [...control.red.filter((name) => !red.has(name)).map((name) => `not red: ${name}`), ...[...red].filter((name) => !control.red.includes(name)).map((name) => `red: ${name}`)];
     if (wrong.length > 0) failed += 1;
     console.log(`${wrong.length === 0 ? 'ok  ' : 'FAIL'} control, ${control.name}: ${red.size} of ${rows.length} rows red${wrong.length > 0 ? ` (${wrong.join('; ')})` : ''}`);
@@ -586,12 +433,6 @@ async function main() {
   }
   process.exitCode = failed > 0 ? 1 : 0;
 }
-
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit(130));
-process.on('exit', () => {
-  for (const child of running) child.kill('SIGKILL');
-  fs.rmSync(temporary, { recursive: true, force: true });
-});
 
 main().catch((error) => {
   console.error(error.stack);
