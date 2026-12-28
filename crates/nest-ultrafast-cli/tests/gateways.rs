@@ -491,6 +491,14 @@ fn members_of_the_objects_of_ws_are_refused_by_name() {
     for (name, params, statement, message, at) in refusals {
         refused(name, &handler(params, statement), message, at);
     }
+    refused(
+        "request-untyped",
+        &gateway(
+            "  handleConnection(client: any, request: any) {\n    console.log(request.socket.remoteAddress);\n  }",
+        ),
+        "NU0004 `socket` of `IncomingMessage` (node:http) is not supported yet",
+        "10:25",
+    );
     for (name, call) in [("emit", "emit('a', 1)"), ("close", "close()")] {
         refused(
             &format!("server-{name}"),

@@ -1356,7 +1356,12 @@ class AppReader {
       kinds.push(['metadata', 'passportCaught', 'unused', 'request', 'caught'].includes(kind) ? 'value' : kind);
       params.push([symbol, parameter.name.text, kind]);
     }
-    const body = compileFunction(this.project, member, params, this.bag, owner, { hook: clients > 0, clients: params.slice(0, clients).map(([symbol]) => symbol) });
+    const body = compileFunction(this.project, member, params, this.bag, owner, {
+      hook: clients > 0,
+      clients: params.slice(0, clients).map(([symbol]) => symbol),
+      // `handleConnection(client, request)`
+      requests: clients > 0 && member.name.text === 'handleConnection' ? params.slice(1, 2).map(([symbol]) => symbol) : [],
+    });
     if (!body) return null;
     const method = { name: member.name.text, params: params.map(([, name]) => name), async: isAsync(member), body, source: this.bag.source(member.name) };
     if (kinds.some((kind) => kind !== 'value')) method.paramKinds = kinds;

@@ -395,7 +395,7 @@ export function compileEntry({ program, checker }, entryFile, statements, bag, {
   return { id };
 }
 
-export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false, message = false, hook = false, clients = [] } = {}) {
+export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false, message = false, hook = false, clients = [], requests = [] } = {}) {
   if (method.asteriskToken) {
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
@@ -414,6 +414,7 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   const returnsObservable = sse || params.some(([, , kind]) => kind === 'callHandler') || (streams && (message || Boolean(typed)));
   const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable, response, sse, streams, message });
   compiler.clients = new Set(clients);
+  compiler.requests = new Set(requests);
   compiler.assigned = assignedSymbols(checker, method.body);
   compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
   for (const [symbol, name, kind = 'value', parameter] of params) {
@@ -972,6 +973,8 @@ class Compiler {
     this.observableOk = false;
     /** Parameters and `const`s that hold a client of a gateway, typed or not (M24). */
     this.clients = new Set();
+    /** Parameters that hold the request of `handleConnection()`, typed or not (M24). */
+    this.requests = new Set();
     /** Symbols the function assigns somewhere. */
     this.assigned = new Set();
     /** The locals of enclosing functions each arrow being read uses: `{ depth, names }`. */
@@ -2647,6 +2650,7 @@ class Compiler {
     return {
       checker: this.checker,
       clients: this.clients,
+      requests: this.requests,
       gateways: usesGateways(this.program),
       symbolOf: (node) => resolveSymbol(this.checker, node),
       expression: (node) => this.expression(node),

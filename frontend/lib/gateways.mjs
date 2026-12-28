@@ -245,11 +245,13 @@ export function wsObjectOfType(checker, type, seen = new Set()) {
 
 /**
  * The object of ws behind `node`, by its type, or by its place for the untyped client of a
- * message handler or hook (`clients`: the symbols of those parameters).
+ * message handler or hook and the untyped request of `handleConnection()` (`clients`,
+ * `requests`: the symbols of those parameters).
  */
-function objectOf({ checker, clients, symbolOf }, node) {
+function objectOf({ checker, clients, requests, symbolOf }, node) {
   const inner = unwrap(node);
   if (ts.isIdentifier(inner) && clients?.has(symbolOf(inner))) return CLIENT;
+  if (ts.isIdentifier(inner) && requests?.has(symbolOf(inner))) return REQUEST;
   const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
   const found = wsObjectOfType(checker, type);
   if (found || inner === node) return found;
