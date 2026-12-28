@@ -58,7 +58,9 @@ const APPS = [
   { app: 'ws-pipeline', ports: [] },
   { app: 'ws-logger', ports: [] },
   { app: 'ws-shutdown', ports: [18083] },
-  { app: 'ws-forms', ports: [] },
+  // Its log numbers the clients of a server, so which rows a server had before must not depend
+  // on which of several is free first.
+  { app: 'ws-forms', ports: [], servers: 1 },
 ];
 const QUIET = 100;
 /** Servers of one app at a time, where its ports allow it. The rows of one server run one by one. */
@@ -501,7 +503,7 @@ function withoutOwed(transcript) {
   return [all];
 }
 
-const listenOn = ({ ports }, rows) => Promise.all(Array.from({ length: ports.length > 0 ? 1 : Math.min(SERVERS, rows.length) }, freePort));
+const listenOn = ({ ports, servers = ports.length > 0 ? 1 : SERVERS }, rows) => Promise.all(Array.from({ length: Math.min(servers, rows.length) }, freePort));
 
 const oracle = { name: 'nest', node: true, command: process.execPath, args: ['dist/main.js'] };
 
