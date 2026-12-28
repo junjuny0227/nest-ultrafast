@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 100 apps match in both modes (6504/6504 each, at
-`795de70`, M23), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 101 apps match in both modes (6555/6555 each, at
+`976d5ea`, M24), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (117/117), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -203,19 +203,20 @@ sixteen of M23 (0.18.0), `sample-10-fastify` (20/20), `sample-17-mvc-fastify` (1
 `fastify-views` (66/66), `fastify-views-production` (111/111), `fastify-packages` (59/59),
 `fastify-typeorm` (31/31), `fastify-prisma` (30/30), `fastify-top-level` (6/6),
 `bootstrap-top-level` (6/6), `uploaded-file` (63/63), `fastify-uploaded-file` (44/44),
-`sse-middleware` (66/66) and `sse-cors` (73/73).
+`sse-middleware` (66/66) and `sse-cors` (73/73), and M24's `pipe-metadata` (42/42).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
 `sample-18-context`, `context` and `context-rethrow`, which only `startup.mjs` runs, nor M23's
 `wire-express`, `wire-mounted` and `wire-fastify`, which only `wire.mjs` runs, and
-`shutdown-answers`, which only `shutdown.mjs` runs. M6 kept the list of engine-mode apps in
+`shutdown-answers`, which only `shutdown.mjs` runs, nor M24's apps with gateways, which only
+`ws.mjs` and `io.mjs` run. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
-`node difftest/startup.mjs`, `node difftest/logs.mjs`, `node difftest/schedule.mjs` and
-`node difftest/wire.mjs` (below) take the same flags and match 16/16, 5/5, 6/6, 116/116, 15/15,
-9/9 and 1,229/1,229 in both modes (at `795de70`, M23, but `shutdown.mjs` and `wire.mjs` at `01c6a6b`; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+`node difftest/startup.mjs`, `node difftest/logs.mjs`, `node difftest/schedule.mjs`,
+`node difftest/wire.mjs`, `node difftest/ws.mjs` and `node difftest/io.mjs` (below) take the same flags and match 16/16, 5/5, 6/6, 116/116, 15/15,
+9/9, 1,229/1,229, 428/428 and 178/178 in both modes (at `976d5ea`, M24; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).

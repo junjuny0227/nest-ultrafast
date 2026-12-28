@@ -45,6 +45,7 @@ difftest/startup.mjs              what main.ts does at startup against Nest (std
 difftest/logs.mjs                 the application's Logger lines at startup and per request against Nest
 difftest/schedule.mjs             the lines @nestjs/schedule's jobs write, both programs started at one instant
 difftest/wire.mjs                 the bytes of raw connections against Nest (its rows are in wire-rows.mjs)
+difftest/ws.mjs, io.mjs           WebSocket gateways on ws and on Socket.IO (rows in ws-rows.mjs and io-rows.mjs)
 difftest/cases/<app>.json         requests per app (<app>.env.json: the process's variables)
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
@@ -97,7 +98,7 @@ CI는 `main`에 대한 모든 push와 모든 pull request에서 이 명령을 �
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs: all 100 apps with cases against real Nest, engine mode (builds the release engine first)
+npm run difftest                                            # = node difftest/run.mjs: all 101 apps with cases against real Nest, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
@@ -106,6 +107,8 @@ node difftest/startup.mjs                                   # main.ts at startup
 node difftest/logs.mjs                                      # the application's Logger lines against Nest's
 node difftest/schedule.mjs                                  # the lines scheduled jobs write against Nest's (M17)
 node difftest/wire.mjs                                      # raw connections against Nest's: heads, bodies, closing (M23)
+node difftest/ws.mjs                                        # gateways on ws (M24)
+node difftest/io.mjs                                        # gateways on Socket.IO (M24)
 node difftest/run.mjs --native                              # the same eight with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
@@ -114,6 +117,8 @@ node difftest/startup.mjs --native
 node difftest/logs.mjs --native
 node difftest/schedule.mjs --native
 node difftest/wire.mjs --native
+node difftest/ws.mjs --native
+node difftest/io.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
 node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions in a scratch copy, both modes (the drift workflow; network, ~4.5 min on an M5)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
