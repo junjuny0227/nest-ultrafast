@@ -149,11 +149,16 @@ function isTimeHelper(checker, call) {
   return Boolean(symbol && ['seconds', 'minutes', 'hours', 'days', 'weeks'].includes(symbol.name) && isOurs(symbol.declarations?.[0]));
 }
 
+/** The names of the throttlers that are written as literals, by project. */
+const CONFIGURED = new WeakMap();
+
 /**
  * The refused options written in an options object or a throttler (`REFUSED`, an
  * `errorMessage` function), following `const`s; also an empty throttler list.
  */
 function checkOptions(project, report, node, where) {
+  if (!CONFIGURED.has(project)) CONFIGURED.set(project, new Set());
+  const configured = CONFIGURED.get(project);
   const throttlerList = (list) => {
     const array = followConst(project.checker, list);
     if (!ts.isArrayLiteralExpression(array)) return;
@@ -168,6 +173,11 @@ function checkOptions(project, report, node, where) {
   const checkObject = (object, top) => {
     const entries = objectEntries(project, object);
     if (entries instanceof Problem) return;
+    if (!top) {
+      const named = entries.find(({ key }) => key === 'name');
+      const name = named ? literal(project, named.node, { fold: true }) : undefined;
+      if (name === undefined || typeof name === 'string') configured.add(name ?? 'default');
+    }
     for (const { key, keyNode, node: value } of entries) {
       if (Object.hasOwn(REFUSED, key)) {
         report(keyNode, REFUSED[key]);
@@ -363,13 +373,17 @@ function readThrottle(context, args, node) {
   return entries;
 }
 
-/** Whether `ThrottlerGuard` leaves a method with this metadata, of a class with that, out. */
-function skipsThrottle(method, type) {
+/**
+ * Whether `ThrottlerGuard` leaves a method with this metadata, of a class with that, out:
+ * it asks for each of the module's throttlers.
+ */
+function skipsThrottle(project, method, type) {
   const skip = new Map();
   for (const { key, value } of [...type, ...method]) {
     if (key.value?.startsWith?.(SKIP) && value.kind === 'bool') skip.set(key.value, value.value);
   }
-  return [...skip.values()].includes(true);
+  const names = [...(CONFIGURED.get(project) ?? [])];
+  return [...skip.values()].includes(true) && names.every((name) => skip.get(SKIP + name));
 }
 
 /** `@SkipThrottle(skip = { default: true })`: `THROTTLER:SKIP` + each name. */
@@ -471,8 +485,13 @@ function readGuard(context, node) {
     requires: [],
     aroundMessages: {
       why: 'counts by `req.ip`, which a socket does not have, so all clients together get one limit in Nest, and what is over it is answered with `Internal server error`',
-      skip: '`@SkipThrottle()`',
-      skippedBy: skipsThrottle,
+      // Called when the modules are read.
+      skip() {
+        const names = [...(CONFIGURED.get(project) ?? [])];
+        const all = names.map((name) => `${/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)}: true`);
+        return names.every((name) => name === 'default') ? '`@SkipThrottle()`' : `\`@SkipThrottle({ ${all.join(', ')} })\``;
+      },
+      skippedBy: (method, type) => skipsThrottle(project, method, type),
     },
     // What the guard's code passes the methods a class may override: the
     // `ExecutionContext` is not passed on (`undefined`; a body that reads it is

@@ -954,3 +954,59 @@ import { SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
         }
     }
 }
+
+/// `ThrottlerGuard` asks for each throttler of the module whether it is skipped.
+#[test]
+fn a_named_throttler_that_is_not_skipped_is_refused_around_messages() {
+    let module = |throttlers: &str, skip: &str| {
+        format!(
+            "import {{ Module }} from '@nestjs/common';
+import {{ APP_GUARD }} from '@nestjs/core';
+import {{ SkipThrottle, ThrottlerGuard, ThrottlerModule }} from '@nestjs/throttler';
+import {{ SubscribeMessage, WebSocketGateway }} from '@nestjs/websockets';
+const LONG = 'long';
+@{skip} @WebSocketGateway()
+export class Events {{ @SubscribeMessage('a') a() {{}} }}
+@Module({{ imports: [{throttlers}], providers: [Events, {{ provide: APP_GUARD, useClass: ThrottlerGuard }}] }})
+export class AppModule {{}}
+"
+        )
+    };
+    let two = "ThrottlerModule.forRoot([{ name: 'short', ttl: 1000, limit: 1 }, { name: LONG, ttl: 9000, limit: 5 }])";
+    let later = "ThrottlerModule.forRootAsync({ useFactory: () => ({ throttlers: [{ name: 'short', ttl: 1000, limit: 1 }] }) })";
+    let mixed =
+        "ThrottlerModule.forRoot([{ ttl: 1000, limit: 1 }, { name: 'a-b', ttl: 9000, limit: 5 }])";
+    let main = main_ts("", "");
+    for (index, (throttlers, skip, wanted, column)) in [
+        (two, "SkipThrottle()", Some("short: true, long: true"), 178),
+        (
+            two,
+            "SkipThrottle({ short: true })",
+            Some("short: true, long: true"),
+            178,
+        ),
+        (two, "SkipThrottle({ short: true, long: true })", None, 0),
+        (later, "SkipThrottle()", Some("short: true"), 186),
+        (later, "SkipThrottle({ short: true })", None, 0),
+        (
+            mixed,
+            "SkipThrottle()",
+            Some("default: true, \"a-b\": true"),
+            164,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("named-throttler-{index}");
+        let (ok, stderr) = check_module(&name, &main, &module(throttlers, skip), &[]);
+        let expected = wanted.map(|names| {
+            (
+                format!("NU0001 `ThrottlerGuard` is not supported on a gateway: it counts by `req.ip`, which a socket does not have, so all clients together get one limit in Nest, and what is over it is answered with `Internal server error`; put `@SkipThrottle({{ {names} }})` on `Events` to leave its messages out"),
+                format!("app.module.ts:8:{column}"),
+            )
+        });
+        assert_eq!(ok, expected.is_none(), "{stderr}");
+        assert_eq!(located(&stderr), Vec::from_iter(expected), "{stderr}");
+    }
+}

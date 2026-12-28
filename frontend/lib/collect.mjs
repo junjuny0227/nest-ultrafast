@@ -1589,7 +1589,7 @@ class AppReader {
           const guard = this.skippable.get(enhancer.class);
           if (!guard || reported.has(node) || guard.skippedBy(handler.metadata, gateway.metadata)) continue;
           reported.add(node);
-          this.bag.at(node, Code.DECORATOR, `\`${unwrapExpression(node).getText()}\` is not supported on a gateway: it ${guard.why}; put ${guard.skip} on \`${provider.name}\` to leave its messages out`, { help: gatewayHelp() });
+          this.bag.at(node, Code.DECORATOR, `\`${unwrapExpression(node).getText()}\` is not supported on a gateway: it ${guard.why}; put ${guard.skip()} on \`${provider.name}\` to leave its messages out`, { help: gatewayHelp() });
         }
       }
     }
