@@ -86,7 +86,9 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         other if other.starts_with("throttler.") => {
             throttler::call(&other["throttler.".len()..], args)
         }
-        other if other.starts_with("ws.") => crate::gateway::call(other, args),
+        other if other.starts_with("ws.") || other.starts_with("io.") => {
+            crate::gateway::call(other, args)
+        }
         #[cfg(feature = "prisma")]
         other if other.starts_with("prisma.") => prisma::call(&other["prisma.".len()..], args),
         // `job.method(...args)` on a cron job of `SchedulerRegistry`.

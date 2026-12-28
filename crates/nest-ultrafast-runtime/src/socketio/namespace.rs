@@ -15,7 +15,8 @@ use super::{
 use crate::{
     Thrown, Value,
     js::{
-        JsString,
+        JsString, Object as JsObject,
+        collections::Table,
         promise::{next_tick, queue_microtask},
     },
 };
@@ -113,6 +114,79 @@ struct State {
     /// The adapter's `rooms` and `sids`.
     rooms: Ordered<Room, Ordered<String, ()>>,
     joined: Ordered<String, Ordered<Room, ()>>,
+    /// The two as the application sees them, from the first time it looks.
+    shown: Option<Shown>,
+}
+
+/// `adapter.rooms` and `adapter.sids`: a `Map` of `Set`s each, which change with every
+/// `join()` and `leave()` while the application holds them.
+struct Shown {
+    rooms: Value,
+    sids: Value,
+}
+
+fn collection(set: bool) -> Value {
+    Value::from_object(JsObject::new_collection(set))
+}
+
+/// Changes a `Map` or a `Set` that this module made.
+fn change<T>(collection: &Value, change: impl FnOnce(&mut Table) -> T) -> Option<T> {
+    let Value::Object(object) = collection else {
+        return None;
+    };
+    object.borrow().collection_mut().map(change)
+}
+
+/// The `Set` at `key`, if there is one.
+fn set_at(map: &Value, key: &Value) -> Option<Value> {
+    change(map, |table| table.get(key).cloned()).flatten()
+}
+
+/// Adds `item` to the `Set` at `key`, which is made if it is missing.
+fn add_at(map: &Value, key: Value, item: Option<Value>) {
+    let set = set_at(map, &key).unwrap_or_else(|| {
+        let set = collection(true);
+        change(map, |table| table.set(key, set.clone()));
+        set
+    });
+    if let Some(item) = item {
+        change(&set, |table| table.set(item.clone(), item));
+    }
+}
+
+impl Shown {
+    fn new(state: &State) -> Shown {
+        let shown = Shown {
+            rooms: collection(false),
+            sids: collection(false),
+        };
+        for (room, ids) in state.rooms.iter() {
+            for id in ids.keys() {
+                add_at(&shown.rooms, room.value(), Some(Value::str(id)));
+            }
+        }
+        for (id, rooms) in state.joined.iter() {
+            add_at(&shown.sids, Value::str(id), None);
+            for room in rooms.keys() {
+                add_at(&shown.sids, Value::str(id), Some(room.value()));
+            }
+        }
+        shown
+    }
+
+    /// `_del()`
+    fn leave(&self, id: &str, room: &Value) {
+        let Some(ids) = set_at(&self.rooms, room) else {
+            return;
+        };
+        let empty = change(&ids, |table| {
+            table.delete(&Value::str(id));
+            table.is_empty()
+        });
+        if empty == Some(true) {
+            change(&self.rooms, |table| table.delete(room));
+        }
+    }
 }
 
 impl Namespace {
@@ -198,6 +272,14 @@ impl Namespace {
             state.joined.entry(id, Ordered::default).set(room, ());
             state.rooms.entry(room, Ordered::default).set(id, ());
         }
+        if let Some(shown) = &state.shown {
+            let id = Value::str(id);
+            add_at(&shown.sids, id.clone(), None);
+            for room in rooms {
+                add_at(&shown.sids, id.clone(), Some(room.value()));
+                add_at(&shown.rooms, room.value(), Some(id.clone()));
+            }
+        }
     }
 
     /// `adapter.del()`
@@ -205,6 +287,11 @@ impl Namespace {
         let mut state = lock(&self.state);
         if state.joined.contains(id) {
             state.joined.entry(id, Ordered::default).remove(room);
+        }
+        if let Some(shown) = &state.shown
+            && let Some(rooms) = set_at(&shown.sids, &Value::str(id))
+        {
+            change(&rooms, |table| table.delete(&room.value()));
         }
         state.leave(id, room);
     }
@@ -217,9 +304,36 @@ impl Namespace {
                 state.leave(id, room);
             }
         }
+        if let Some(shown) = &state.shown {
+            change(&shown.sids, |table| table.delete(&Value::str(id)));
+        }
     }
 
-    /// `socket.rooms`
+    /// `adapter.rooms`: the ids of the sockets by room.
+    pub fn rooms_map(&self) -> Value {
+        self.shown(|shown| shown.rooms.clone())
+    }
+
+    /// `adapter.sids`: the rooms by the id of a socket.
+    pub fn sids_map(&self) -> Value {
+        self.shown(|shown| shown.sids.clone())
+    }
+
+    /// `socket.rooms`, the `Set` that follows what the socket joins and leaves.
+    pub(super) fn rooms_set(&self, id: &str) -> Value {
+        let rooms = self.shown(|shown| set_at(&shown.sids, &Value::str(id)));
+        rooms.unwrap_or_else(|| collection(true))
+    }
+
+    fn shown<T>(&self, read: impl FnOnce(&Shown) -> T) -> T {
+        let mut state = lock(&self.state);
+        if state.shown.is_none() {
+            state.shown = Some(Shown::new(&state));
+        }
+        read(state.shown.as_ref().expect("just made"))
+    }
+
+    /// `socket.rooms` as a list.
     pub(super) fn rooms_of(&self, id: &String) -> Vec<Room> {
         let state = lock(&self.state);
         let rooms = state.joined.get(id);
@@ -285,6 +399,9 @@ impl State {
             if ids.is_empty() {
                 self.rooms.remove(room);
             }
+        }
+        if let Some(shown) = &self.shown {
+            shown.leave(id, &room.value());
         }
     }
 }
@@ -354,7 +471,8 @@ impl Broadcast {
         self
     }
 
-    fn selected(&self) -> Vec<Arc<Socket>> {
+    /// The sockets it reaches (`fetchSockets()`).
+    pub fn selected(&self) -> Vec<Arc<Socket>> {
         self.namespace.select(&self.rooms, &self.except)
     }
 

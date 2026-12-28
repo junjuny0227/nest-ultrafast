@@ -65,7 +65,7 @@ pub struct JsError {
     exact: bool,
     /// Own enumerable properties `util.inspect` shows after the stack, with their
     /// inspected value (`expiredAt` of jsonwebtoken's `TokenExpiredError`).
-    shown: Vec<(&'static str, String)>,
+    shown: Vec<(&'static str, Shown)>,
     /// Why `util.inspect` of it is not reproduced although its text is (TypeORM's
     /// `QueryFailedError` lists the driver's error and its fields after its stack):
     /// printing it is refused.
@@ -132,6 +132,7 @@ pub struct Printed {
 }
 
 /// The value of a property of [`Printed`].
+#[derive(Clone, Debug)]
 pub enum Shown {
     Value(Value),
     /// Already inspected (a `Date`).
@@ -363,7 +364,18 @@ impl Thrown {
     pub fn showing(self, key: &'static str, inspected: String) -> Thrown {
         match self {
             Thrown::Error(mut error) => {
-                error.shown.push((key, inspected));
+                error.shown.push((key, Shown::Inspected(inspected)));
+                Thrown::Error(error)
+            }
+            other => other,
+        }
+    }
+
+    /// The same with a value, which is inspected where the error is printed.
+    pub fn showing_value(self, key: &'static str, value: Value) -> Thrown {
+        match self {
+            Thrown::Error(mut error) => {
+                error.shown.push((key, Shown::Value(value)));
                 Thrown::Error(error)
             }
             other => other,
@@ -539,7 +551,7 @@ impl Thrown {
             Thrown::Error(error) => error
                 .shown
                 .iter()
-                .map(|(key, inspected)| (*key, Shown::Inspected(inspected.clone())))
+                .map(|(key, shown)| (*key, shown.clone()))
                 .collect(),
             Thrown::String(_) | Thrown::Unsupported(_) | Thrown::Exit(_) => return None,
         };

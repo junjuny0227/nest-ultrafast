@@ -101,7 +101,7 @@ fn gateway_code<'a>(
     let mut handlers = Vec::new();
     for handler in &gateway.handlers {
         handlers.push(format!(
-            "gateway::MessageHandler {{ message: {}?, handler: Arc::new(Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {}, interceptors: {}, params: {}, arity: {}, call: {} }}), filters: {} }}",
+            "gateway::MessageHandler {{ message: {}?, handler: Arc::new(Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {}, interceptors: {}, params: {}, arity: {}, call: {} }}), filters: {}, acknowledges: {} }}",
             functions.thunk(handler.message)?,
             gateway.name,
             handler.handler_name,
@@ -112,7 +112,8 @@ fn gateway_code<'a>(
             params_code(&handler.params, enhancers, functions)?,
             handler.arity,
             method(handler.handler)?,
-            filters_code(&handler.filters, enhancers)?
+            filters_code(&handler.filters, enhancers)?,
+            handler.acknowledges
         ));
     }
     Ok(format!(
@@ -152,8 +153,17 @@ fn releases_code(r: &lir::GatewayReleases) -> String {
         r.probes_send_buffer,
         r.cuts_own_ports,
     );
+    let socket_io = r.socket_io.map_or_else(
+        || "None".to_owned(),
+        |r| {
+            format!(
+                "Some(gateway::SocketIo {{ strict_payloads: {}, refuses_nested_paths: {}, remembers_disconnects: {} }})",
+                r.strict_payloads, r.refuses_nested_paths, r.remembers_disconnects
+            )
+        },
+    );
     format!(
-        "gateway::Releases {{ plain_parameters: {}, direct_interceptors: {}, normalized_paths: {}, streams_drop_data: {}, skips_interceptors: {}, drops_waiting: {}, ws: {ws} }}",
+        "gateway::Releases {{ plain_parameters: {}, direct_interceptors: {}, normalized_paths: {}, streams_drop_data: {}, skips_interceptors: {}, drops_waiting: {}, ws: {ws}, socket_io: {socket_io} }}",
         r.plain_parameters,
         r.direct_interceptors,
         r.normalized_paths,

@@ -64,6 +64,10 @@ impl<K: Clone + Eq + Hash, V> Ordered<K, V> {
         self.entries.values().map(|(key, _)| key)
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.values().map(|(key, value)| (key, value))
+    }
+
     pub(super) fn values(&self) -> impl Iterator<Item = &V> {
         self.entries.values().map(|(_, value)| value)
     }

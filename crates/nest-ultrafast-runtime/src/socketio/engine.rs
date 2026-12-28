@@ -264,25 +264,20 @@ impl Engine {
         self.closed.load(Ordering::SeqCst)
     }
 
-    fn sockets(&self) -> Vec<Arc<ws::Client>> {
-        let transports = self.all().into_iter().map(|session| session.transport());
-        let clients = transports.filter_map(|transport| match transport {
-            Transport::WebSocket(socket) => socket.client(),
-            Transport::Polling(_) => None,
-        });
-        clients.collect()
-    }
-
-    /// Destroys the sockets of every WebSocket (`forceCloseConnections`).
+    /// `forceCloseConnections`: the HTTP server destroys every connection, and its `close`
+    /// event ends the sessions before the connections have theirs.
     pub(super) fn cut(&self) {
-        for client in self.sockets() {
-            client.terminate();
+        for session in self.all() {
+            match session.transport() {
+                Transport::Polling(polling) => polling.cut(),
+                Transport::WebSocket(socket) => {
+                    if let Some(client) = socket.client() {
+                        client.terminate();
+                    }
+                }
+            }
         }
-    }
-
-    /// Whether a WebSocket is left.
-    pub(super) fn has_sockets(&self) -> bool {
-        !self.sockets().is_empty()
+        self.close();
     }
 }
 
@@ -294,6 +289,8 @@ pub(super) struct Session {
     /// `request.headers` and `request._query`, once somebody wants them: the same objects
     /// for the sockets of every namespace.
     objects: OnceLock<(Value, Value)>,
+    /// The message of the error behind a "transport error".
+    error: OnceLock<String>,
     state: Mutex<State>,
 }
 
@@ -321,6 +318,7 @@ impl Session {
             engine: Arc::clone(engine),
             request: Arc::clone(request),
             objects: OnceLock::new(),
+            error: OnceLock::new(),
             state: Mutex::new(State {
                 ready: Ready::Open,
                 transport: transport.clone(),
@@ -405,7 +403,7 @@ impl Session {
         }
         match packet.kind {
             // A client of protocol 4 answers pings, it sends none.
-            Kind::Ping => self.on_close("transport error"),
+            Kind::Ping => self.on_error("invalid heartbeat direction"),
             Kind::Pong => {
                 let timer = lock(&self.state).ping_timeout.take();
                 timers::clear(timer);
@@ -479,6 +477,17 @@ impl Session {
         transport.close(After::Nothing);
         let timer = lock(&self.state).ping_timeout.take();
         timers::clear(timer);
+    }
+
+    /// `onError()`
+    fn on_error(&self, message: impl Into<String>) {
+        let _ = self.error.set(message.into());
+        self.on_close("transport error");
+    }
+
+    /// The message of the error that ended it, if one did.
+    pub(super) fn error(&self) -> Option<&str> {
+        self.error.get().map(String::as_str)
     }
 
     /// `onClose()`: the end, whoever caused it.
@@ -661,10 +670,10 @@ impl Owner {
         }
     }
 
-    pub(super) fn error(&self) {
+    pub(super) fn error(&self, message: impl Into<String>) {
         match self {
             Owner::Nobody => {}
-            Owner::Session(session) => session.on_close("transport error"),
+            Owner::Session(session) => session.on_error(message),
             Owner::Probe(probe) => probe.fail(),
         }
     }
@@ -846,14 +855,15 @@ impl ws::Gateway for Listener {
     }
 
     fn report(&self, _: Option<&Arc<ws::Client>>, report: ws::Report) {
-        if let ws::Report::Failed(_) = report {
-            self.0.owner().error();
+        if let ws::Report::Failed(error) = report {
+            let message = format!("{}: {}", error.name, error.message);
+            self.0.owner().error(message);
         }
     }
 
     fn transmitted(&self, _: &Arc<ws::Client>, written: bool) {
         if !written {
-            return self.0.owner().error();
+            return self.0.owner().error("write error");
         }
         lock(&self.0.state).writable = true;
         self.0.owner().ready();

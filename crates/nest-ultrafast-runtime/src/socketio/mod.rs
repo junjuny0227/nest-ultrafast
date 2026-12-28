@@ -185,19 +185,4 @@ impl Attached {
             server.engine.cut();
         }
     }
-
-    /// Once the clients that were cut had their `disconnect` events.
-    pub(crate) async fn is_cut(&self) {
-        let left = || {
-            self.servers()
-                .iter()
-                .any(|server| server.engine.has_sockets())
-        };
-        for _ in 0..200 {
-            if !left() {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    }
 }

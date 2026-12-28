@@ -328,7 +328,7 @@ fn serve(releases: Releases) -> [u16; 3] {
         }))
         .route(Route::new(Method::Get, "/close", 200, move |_| {
             nest_ultrafast_runtime::realm::released(|| {
-                nest_ultrafast_runtime::io::block_on(closes.close());
+                nest_ultrafast_runtime::io::block_on(closes.close(|_| {}));
             });
             reply(json!([]))
         }));

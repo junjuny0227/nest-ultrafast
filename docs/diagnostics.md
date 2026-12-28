@@ -990,9 +990,12 @@ predates M20.
 ### WebSocket gateways (M24)
 
 A class with `@WebSocketGateway()` in `providers` (with or without `@Injectable()`) runs
-on `app.useWebSocketAdapter(new WsAdapter(app))` of `@nestjs/platform-ws`, in an
-application on Express. How it runs: [architecture.md](architecture.md#websocket-gateways-m24).
-Supported, each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difftestwsmjs):
+in an application on Express, on Socket.IO (`IoAdapter` of `@nestjs/platform-socket.io`,
+Nest's default) or on `app.useWebSocketAdapter(new WsAdapter(app))` of
+`@nestjs/platform-ws`. How it runs: [architecture.md](architecture.md#websocket-gateways-m24).
+This section is about `WsAdapter`, the [next](#gateways-on-socketio-m24) about Socket.IO;
+messages, guards, pipes, interceptors, filters and hooks are the same on both. Supported,
+each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difftestwsmjs):
 
 - `@WebSocketGateway(port?, options?)` with `path`, `host` and `maxPayload`, literal or
   computed when the application starts (`Number(process.env.WS_PORT)`, a `const` of the
@@ -1021,12 +1024,9 @@ Supported, each compared with real Nest by [`difftest/ws.mjs`](difftest.md#webso
 
 Each other form is a located diagnostic. Another member of these objects is refused by
 its name (NU0004), for a client typed `any` too: it is known by its place in a message
-handler or hook. A gateway without the adapter is refused at the gateway, since Nest then
-runs it on Socket.IO. From `crates/nest-ultrafast-cli/tests/gateways.rs`:
+handler or hook. From `crates/nest-ultrafast-cli/tests/gateways.rs`:
 
 ```
-error[NU0001]: a gateway without `app.useWebSocketAdapter(new WsAdapter(app))` runs on Socket.IO (`IoAdapter`, Nest's default), which is not supported yet
-  --> src/app.module.ts:7:1
 error[NU0001]: a gateway in an application on Fastify is not supported yet
   --> src/app.module.ts:7:1
 error[NU0001]: compressed messages (`perMessageDeflate`) are not supported yet
@@ -1035,13 +1035,13 @@ error[NU0003]: `@Ack()` is not supported: an acknowledgement is part of Socket.I
   --> src/app.module.ts:10:5
 error[NU0004]: `on()` of `WebSocket` (ws) is not supported yet
   --> src/app.module.ts:11:12
-error[NU0006]: `RedisIoAdapter` extends `IoAdapter`, and Socket.IO is not supported yet
+error[NU0006]: `OwnAdapter` extends `WsAdapter`: an adapter of the application's own is not supported yet
   --> src/main.ts:8:27
 error[NU0006]: `gracefulShutdown` of `WsAdapter` is not supported yet: without it, the clients are closed when the application shuts down
   --> src/main.ts:8:48
 ```
 
-The same file has the rest: an adapter of the application's own, `messageParser`,
+The same file has the rest: `messageParser`,
 `gracePeriod`, `unclaimedUpgradeTimeout`, `verifyClient`, `handleProtocols`, `namespace`,
 two `@SubscribeMessage()` on one method (NU0001), HTTP decorators in a gateway, printing,
 returning or stringifying a client, `emit()` and `close()` of the server, other RxJS
@@ -1050,6 +1050,54 @@ operators and sources, and a filter without `@Catch()`.
 Gateways need `@nestjs/websockets` and `@nestjs/platform-ws` `>=12.5.0 <13.0.0`, both at
 the version of `@nestjs/core`, and the `ws` that the adapter loads at `>=8.22.1 <9.0.0`
 (NU0010). What Nest answers otherwise in a release of that range follows the installed one.
+
+#### Gateways on Socket.IO (M24)
+
+Without `app.useWebSocketAdapter()`, or with `new IoAdapter(app)` (and its options
+`maxConcurrentMessages` and `maxWaitingMessages`), as in Node. Compared with real Nest by
+[`difftest/io.mjs`](difftest.md#socketio-difftestiomjs):
+
+- `@WebSocketGateway(port?, options?)` with `namespace` (a string), `path`, `cors`,
+  `transports`, `cookie`, `serveClient`, `pingInterval`, `pingTimeout`, `upgradeTimeout`,
+  `connectTimeout`, `maxHttpBufferSize`, `maxBufferedChunks`, `httpRequestBodyTimeout`,
+  `allowUpgrades`, `httpCompression` and `addTrailingSlash`, literal or computed when the
+  application starts. Several gateways share a namespace, a path or a port as in Nest: the
+  options of the first one count.
+- Acknowledgements: a returned value, `@Ack()`, the third parameter without decorators,
+  `ack?.()`; the callback of `emit()`, `emitWithAck()` and `timeout()`.
+- Of a client (`Socket`, `any` or untyped): `id`, `emit`, `send`, `join`, `leave`, `rooms`,
+  `to`, `in`, `except`, `broadcast`, `volatile`, `local`, `compress`, `timeout`,
+  `disconnect`, `data`, `handshake`, `nsp`, `connected`, `disconnected`, `recovered`, and
+  properties the application sets on it.
+- Of a `Server` or `Namespace`: `emit`, `to`, `in`, `except`, `volatile`, `of(name)`,
+  `sockets`, `fetchSockets()`, `socketsJoin()`, `socketsLeave()`, `disconnectSockets()`,
+  `name`, `adapter.rooms`, `adapter.sids` and `engine.clientsCount`.
+
+Refused, from `crates/nest-ultrafast-cli/tests/gateways/io.rs`, which has each message with
+its line and column:
+
+```
+error[NU0001]: dynamic namespaces (a regular expression or a function as `namespace`) are not supported: write the name as a string
+  --> src/app.module.ts:5:32
+error[NU0001]: `perMessageDeflate` is not supported: the compressed bytes would differ from those of Node's zlib
+  --> src/app.module.ts:5:21
+error[NU0004]: `conn` of `Socket` (socket.io) is not supported: it is engine.io's own object: `emit`, `join`, `disconnect` and the like are supported on a client
+  --> src/app.module.ts:10:19
+error[NU0004]: `use()` of `Server` (socket.io) is not supported: Socket.IO middleware (`use()`) is not supported yet: check the client in `handleConnection()` or in a guard
+  --> src/app.module.ts:10:17
+error[NU0006]: `RedisIoAdapter` extends `IoAdapter`: an adapter of the application's own is not supported yet: pass `new IoAdapter(app)`, and set the options in `@WebSocketGateway()`
+  --> src/main.ts:8:27
+```
+
+Also refused: other adapters (`server.adapter(createAdapter(...))`, Redis), `allowEIO3`,
+`connectionStateRecovery`, `allowRequest`, functions as `cors` or `cors.origin`, the
+transport `webtransport`, listeners of the application's own (`on()`, `onAny()`), and
+`serverSideEmit()`. An adapter class that nothing passes to `app.useWebSocketAdapter()` does
+not matter (sample 02).
+
+They need `@nestjs/websockets` and `@nestjs/platform-socket.io` `>=12.5.0 <13.0.0` at the
+version of `@nestjs/core`, with socket.io `>=4.8.4 <4.9.0`, engine.io `>=6.6.13 <6.7.0`,
+socket.io-parser `>=4.2.7 <4.3.0` and socket.io-adapter `>=2.5.5 <2.6.0` (NU0010).
 
 ### Top-level code of files other than the entry file
 

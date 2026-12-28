@@ -110,6 +110,11 @@ fn gateway_releases(releases: &lir::GatewayReleases) -> gateway::Releases {
             probes_send_buffer: releases.probes_send_buffer,
             cuts_own_ports: releases.cuts_own_ports,
         },
+        socket_io: releases.socket_io.map(|releases| gateway::SocketIo {
+            strict_payloads: releases.strict_payloads,
+            refuses_nested_paths: releases.refuses_nested_paths,
+            remembers_disconnects: releases.remembers_disconnects,
+        }),
     }
 }
 
@@ -833,6 +838,7 @@ impl<'a> Enhancers<'a> {
             handlers.push(gateway::MessageHandler {
                 message: value(handler.message)?,
                 filters: self.filters(&handler.filters)?,
+                acknowledges: handler.acknowledges,
                 handler: Arc::new(Handler {
                     route: Arc::new(RouteInfo {
                         class_name: &gateway.name,

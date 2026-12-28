@@ -110,6 +110,12 @@ impl Polling {
         lock(&self.state).writable
     }
 
+    /// The connection of the `GET` that waits is destroyed: nobody gets an answer.
+    pub(super) fn cut(&self) {
+        let poll = lock(&self.state).poll.take();
+        drop(poll);
+    }
+
     pub(super) fn set_owner(&self, owner: Owner) -> Owner {
         std::mem::replace(&mut lock(&self.state).owner, owner)
     }
@@ -141,7 +147,7 @@ impl Polling {
         let mut state = lock(&self.state);
         if state.poll.is_some() {
             drop(state);
-            self.owner().error();
+            self.owner().error("overlap from client");
             return Step::Answer(Answer::empty(400, headers));
         }
         let (reply, answer) = oneshot::channel();
@@ -174,7 +180,7 @@ impl Polling {
         let waits = lock(&self.state).poll.as_ref().map(|poll| poll.number);
         if waits == Some(number) {
             // (engine.io keeps the request: nobody asks any more.)
-            self.owner().error();
+            self.owner().error("poll connection closed prematurely");
         }
     }
 
@@ -182,8 +188,13 @@ impl Polling {
         let mut state = lock(&self.state);
         let binary = request.header_or_empty("content-type") == "application/octet-stream";
         if state.post.is_some() || binary {
+            let why = if state.post.is_some() {
+                "data request overlap from client"
+            } else {
+                "invalid content"
+            };
             drop(state);
-            self.owner().error();
+            self.owner().error(why);
             return Step::Answer(Answer::empty(400, headers));
         }
         let post = Arc::new(Post::default());
@@ -203,21 +214,22 @@ impl Polling {
         current
     }
 
-    /// The `POST` broke off, took too long or is too large, `status` says which.
+    /// The `POST` broke off, or `refused` says with which status and why.
     pub(super) fn post_failed(
         &self,
         post: &Arc<Post>,
-        status: Option<u16>,
+        refused: Option<(u16, &'static str)>,
         headers: Headers,
     ) -> Option<Answer> {
-        if status.is_none() {
+        let Some((status, why)) = refused else {
             self.post_ends(post);
-            self.owner().error();
+            self.owner()
+                .error("data request connection closed prematurely");
             return None;
-        }
-        self.owner().error();
+        };
+        self.owner().error(why);
         self.post_ends(post);
-        status.map(|status| Answer::empty(status, headers).cut())
+        Some(Answer::empty(status, headers).cut())
     }
 
     /// All of a `POST` came.

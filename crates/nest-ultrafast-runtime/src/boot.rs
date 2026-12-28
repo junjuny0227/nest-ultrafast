@@ -144,7 +144,7 @@ struct State {
     on_fastify: bool,
     /// [`Plan::fastify`], and what the bootstrap registered on it.
     fastify: Option<crate::fastify::Setup>,
-    /// The options of the `WsAdapter` of `app.useWebSocketAdapter()`, once it was called.
+    /// The options of the adapter of `app.useWebSocketAdapter()`, once it was called.
     websockets: Option<Value>,
     /// What `app.getUrl()` resolves to, once the server listens.
     url: Option<String>,
@@ -1061,13 +1061,19 @@ fn websockets(container: &Container) -> Result<Option<crate::server::WebSockets>
     let Some(gateways) = HOOKS.with(|hooks| hooks.borrow_mut().2.take()) else {
         return Ok(None);
     };
-    let Some(adapter) = with(|state| Ok(state.websockets.take()))? else {
-        return Err(Thrown::unsupported(
-            "a gateway without `app.useWebSocketAdapter(new WsAdapter(app))` before `app.listen()` (Socket.IO)"
-                .to_owned(),
-        ));
-    };
+    let adapter = with(|state| Ok(state.websockets.take()))?;
     let (gateways, releases) = gateways(container)?;
+    let adapter = match adapter {
+        Some(options) => options,
+        // `initializeAdapter()` makes a `new IoAdapter(httpServer)`.
+        None if releases.socket_io.is_some() => Value::Undefined,
+        None => {
+            return Err(Thrown::unsupported(
+                "a gateway whose `app.useWebSocketAdapter(new WsAdapter(app))` did not run before `app.listen()` (Nest takes Socket.IO then)"
+                    .to_owned(),
+            ));
+        }
+    };
     let setup = gateway::register(gateways, &adapter, releases)?;
     js::run_microtasks();
     crate::server::open(setup)
@@ -1075,7 +1081,7 @@ fn websockets(container: &Container) -> Result<Option<crate::server::WebSockets>
         .map_err(|error| Thrown::error(error.to_string()))
 }
 
-/// `app.useWebSocketAdapter(new WsAdapter(app, options))`
+/// `app.useWebSocketAdapter(new WsAdapter(app, options))`, or `IoAdapter`
 fn web_socket_adapter(options: Value) -> Result<Value, Thrown> {
     with(|state| {
         if state.url.is_some() {

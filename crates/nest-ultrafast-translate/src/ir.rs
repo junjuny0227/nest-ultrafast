@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 39;
+pub const IR_VERSION: u32 = 40;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -905,6 +905,9 @@ pub struct MessageHandler {
     pub pipes: Vec<Enhancer>,
     pub filters: Vec<Enhancer>,
     pub metadata: Vec<MetadataEntry>,
+    /// It has a parameter with `@Ack()`.
+    #[serde(default)]
+    pub acknowledges: bool,
 }
 
 /// A dependency: a constructor parameter (`private readonly cats: CatsService`), or a

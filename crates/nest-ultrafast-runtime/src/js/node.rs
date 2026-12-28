@@ -86,6 +86,9 @@ pub struct Opaque {
     /// For an object the application may set properties of its own on (`client.userId =
     /// id`): reads those it was made with.
     pub members: Option<Members>,
+    /// Gives one of those properties another value (`client.data = {}`); whether it may
+    /// have one.
+    pub assign: Option<Assign>,
     pub state: std::sync::Arc<dyn std::any::Any + Send + Sync>,
 }
 
@@ -103,6 +106,7 @@ pub fn opaque_value(
     Value::from_object(Object::node_object(NodeObject::Opaque(Opaque {
         what,
         members: None,
+        assign: None,
         state,
     })))
 }
@@ -111,6 +115,9 @@ pub fn opaque_value(
 /// `None` when it has no such property, so that it is `undefined` until the application
 /// sets it. A property that is not reproduced is an error.
 pub type Members = fn(&Opaque, &str) -> Option<Result<Value, Thrown>>;
+
+/// See [`Opaque::assign`].
+pub type Assign = fn(&Opaque, &str, &Value) -> bool;
 
 /// The same, for an object the application may set properties on ([`Opaque::members`]).
 pub fn open_value(
@@ -121,6 +128,23 @@ pub fn open_value(
     Value::from_object(Object::node_object(NodeObject::Opaque(Opaque {
         what,
         members: Some(members),
+        assign: None,
+        state,
+    })))
+}
+
+/// The same with [`Opaque::assign`].
+#[cfg(feature = "socketio")]
+pub fn open_value_with(
+    what: &'static str,
+    state: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    members: Members,
+    assign: Assign,
+) -> Value {
+    Value::from_object(Object::node_object(NodeObject::Opaque(Opaque {
+        what,
+        members: Some(members),
+        assign: Some(assign),
         state,
     })))
 }

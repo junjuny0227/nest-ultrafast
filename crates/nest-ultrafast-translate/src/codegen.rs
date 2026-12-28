@@ -105,6 +105,10 @@ pub fn runtime_features(program: &lir::Program) -> Vec<&'static str> {
     if file_type {
         features.push("file-type");
     }
+    let releases = program.gateway_releases.as_ref();
+    if releases.is_some_and(|releases| releases.socket_io.is_some()) {
+        features.push("socketio");
+    }
     features
 }
 

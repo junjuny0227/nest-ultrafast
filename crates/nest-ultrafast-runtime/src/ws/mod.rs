@@ -444,22 +444,20 @@ impl Setup {
 
     /// `SocketModule.close()`: no client gets in any more, and those that are connected are
     /// cut off without a close frame. Ready when each had its `close` event.
-    pub async fn close(&self) {
+    ///
+    /// Socket.IO closes the HTTP server itself, in the same turn: `stops` is called then,
+    /// for the servers of the gateways' own ports (`false`) and that of the application.
+    pub async fn close(&self, stops: impl Fn(bool) + Send + 'static) {
         let own = self.own.iter().map(|own| &own.endpoint);
         let servers = self.shared.iter().chain(own).flat_map(Endpoint::servers);
         let servers = servers.map(Arc::clone).collect::<Vec<_>>();
         let cut = servers.clone();
         #[cfg(feature = "socketio")]
-        let attached = {
-            let shared = self.shared.iter().map(|endpoint| (endpoint, true));
-            let own = self.own.iter().map(|own| (&own.endpoint, false));
-            let attached = shared
-                .chain(own)
-                .filter_map(|(endpoint, shared)| Some((endpoint.socketio()?.clone(), shared)));
-            attached.collect::<Vec<_>>()
+        let (shared, own) = {
+            let own = self.own.iter().filter_map(|own| own.endpoint.socketio());
+            let shared = self.shared.as_ref().and_then(Endpoint::socketio);
+            (shared.cloned(), own.cloned().collect::<Vec<_>>())
         };
-        #[cfg(feature = "socketio")]
-        let cuts = attached.iter().find(|(_, shared)| *shared).cloned();
         let cut = tokio::task::spawn_blocking(move || {
             // One turn, so that nobody's `close` event comes before all are cut off.
             let _realm = crate::realm::enter();
@@ -470,26 +468,33 @@ impl Setup {
                 }
             }
             #[cfg(feature = "socketio")]
-            {
-                for (attached, shared) in &attached {
-                    if *shared && crate::server::forces_close() {
-                        attached.cut();
-                    } else {
-                        attached.close();
+            if shared.is_some() || !own.is_empty() {
+                let (has_shared, has_own) = (shared.is_some(), !own.is_empty());
+                // Behind an `await`, so what `process.nextTick()` defers comes later.
+                crate::js::promise::queue_microtask(move || {
+                    let forced = crate::server::forces_close();
+                    if let Some(shared) = shared.as_ref().filter(|_| !forced) {
+                        shared.close();
                     }
-                }
+                    own.iter().for_each(|own| own.close());
+                    if let Some(shared) = shared.filter(|_| forced) {
+                        shared.cut();
+                    }
+                });
                 crate::js::run_microtasks();
+                if has_own {
+                    stops(false);
+                }
+                if has_shared {
+                    stops(true);
+                }
             }
+            #[cfg(not(feature = "socketio"))]
+            drop(stops);
         });
         cut.await.expect("cutting clients off does not fail");
         for server in servers {
             server.empty().await;
-        }
-        #[cfg(feature = "socketio")]
-        if let Some((attached, _)) = cuts
-            && crate::server::forces_close()
-        {
-            attached.is_cut().await;
         }
     }
 }

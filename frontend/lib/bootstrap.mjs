@@ -14,7 +14,7 @@ import ts from 'typescript';
 import { Code, DiagnosticBag } from './diagnostics.mjs';
 import { BOOT_REPORTED, Unsupported, awaitIn, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
 import { adapterKind, checkFastifyCall, checkFastifyHost, checkFastifyOptions, choosesAdapter, isAdapterValue, isFastifyAdapter, onFastify, readFastifyAdapter } from './fastify.mjs';
-import { readAdapterCall } from './gateways.mjs';
+import { readAdapterCall, usesGateways } from './gateways.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { FASTIFY_VIEW_HELP, readFastifyStatic, readFastifyViews } from './packages/fastify-plugins.mjs';
@@ -61,10 +61,12 @@ const OPTIONS_HELP =
 
 /**
  * The bootstrap: in the statement form below when it is one (the IR the existing apps
- * are proven with), else as application code (`readBootstrapCode`).
+ * are proven with), else as application code (`readBootstrapCode`). With gateways (M24) it
+ * is always code: `app.listen()` registers them there.
  * @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null}
  */
 export function readBootstrap(project, bag) {
+  if (usesGateways(project.program)) return readBootstrapCode(project, bag);
   const probe = new DiagnosticBag(bag.appDir);
   const read = readBootstrapStatements(project, probe);
   // A form refused only for the installed release (versions.mjs `FIXED_IN`) is refused
@@ -1880,7 +1882,7 @@ function readBootstrapCode(project, bag) {
     fastify: null,
     // Its static mounts and its view engine (packages/fastify-plugins.mjs).
     fastifyMounts: [],
-    // `app.useWebSocketAdapter(new WsAdapter(app))` (M24): `{ node, dir }`.
+    // `app.useWebSocketAdapter(new WsAdapter(app))` (M24): `{ node, io, dir }`.
     webSocketAdapter: null,
     usesWebSocketAdapter: false,
     fastifyViews: null,
@@ -2924,7 +2926,7 @@ function bootRegistry(project, bag, state) {
         case 'useWebSocketAdapter': {
           state.usesWebSocketAdapter = true;
           const adapter = readAdapterCall(checker, node, refuse, (arg) => isNestApplication(checker, unwrap(arg)));
-          state.webSocketAdapter ??= { node, dir: adapter.dir };
+          state.webSocketAdapter ??= { node, io: adapter.io, dir: adapter.dir };
           return boot({ kind: 'webSocketAdapter', options: adapter.options !== null }, adapter.options ? [compiler.expression(adapter.options)] : []);
         }
         case 'enableCors': {

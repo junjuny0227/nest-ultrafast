@@ -291,26 +291,29 @@ impl Reads {
                 };
                 body.extend_from_slice(&chunk);
                 chunks += 1;
-                if body.len() as f64 > limit || chunks > options.max_buffered_chunks {
-                    return Ok(Err(413));
+                if body.len() as f64 > limit {
+                    return Ok(Err((413, "payload too large")));
+                }
+                if chunks > options.max_buffered_chunks {
+                    return Ok(Err((413, "too many chunks")));
                 }
             }
             Ok(Ok(body))
         };
         let timeout = Duration::from_secs_f64(options.http_request_body_timeout / 1000.0);
-        let read: Result<Result<BytesMut, u16>, Broken> = tokio::select! {
+        let read: Result<Result<BytesMut, (u16, &'static str)>, Broken> = tokio::select! {
             read = body => read,
             () = self.post.destroyed() => {
                 self.polling = None;
                 return Ok(None);
             }
-            () = tokio::time::sleep(timeout) => Ok(Err(408)),
+            () = tokio::time::sleep(timeout) => Ok(Err((408, "http request timeout"))),
         };
         self.polling = None;
         let post = &self.post;
         match read {
             Ok(Ok(body)) => Ok(Some(turn(|| polling.posted(post, request, headers, &body)))),
-            Ok(Err(status)) => Ok(turn(|| polling.post_failed(post, Some(status), headers))),
+            Ok(Err(why)) => Ok(turn(|| polling.post_failed(post, Some(why), headers))),
             Err(Broken) => {
                 turn(|| polling.post_failed(post, None, headers));
                 Err(Broken)

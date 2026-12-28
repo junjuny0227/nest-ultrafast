@@ -141,6 +141,12 @@ impl Socket {
         &self.handshake
     }
 
+    /// What `disconnecting` has behind its reason: the message of the error that ended the
+    /// connection, if one did.
+    pub fn error(&self) -> Option<&str> {
+        self.client.session.error()
+    }
+
     /// `socket.handshake.time`: outside UTC the runtime has no text for a local time. It
     /// refuses then, and the object of [`Socket::handshake`] has `undefined`.
     pub fn time(&self) -> Result<Value, Thrown> {
@@ -166,7 +172,12 @@ impl Socket {
         lock(&self.state).connected
     }
 
-    /// `socket.rooms`
+    /// `socket.rooms`: a `Set` that changes with what the socket joins and leaves.
+    pub fn rooms_set(&self) -> Value {
+        self.namespace.rooms_set(&self.id)
+    }
+
+    /// The same as a list.
     pub fn rooms(&self) -> Vec<Value> {
         let rooms = self.namespace.rooms_of(&self.id);
         rooms.iter().map(Room::value).collect()
@@ -243,6 +254,13 @@ impl Socket {
             let _ = self.packet(Kind::Disconnect, None, None, Flags::default());
             self.on_close("server namespace disconnect");
         }
+    }
+
+    /// `socket.conn.close()`: ends the connection without a word to its sockets, so the
+    /// client connects again by itself.
+    pub fn close_connection(&self) {
+        let _turn = super::enter();
+        self.client.session.close(false);
     }
 
     fn packet(

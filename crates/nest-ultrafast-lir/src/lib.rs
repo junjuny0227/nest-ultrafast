@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 33;
+pub const LIR_VERSION: u32 = 34;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -560,7 +560,7 @@ pub enum BootCall {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         express: bool,
     },
-    /// `app.useWebSocketAdapter(new WsAdapter(app, options))` (M24): pops the options (with
+    /// `app.useWebSocketAdapter(new WsAdapter(app, options))` (M24), or `IoAdapter`: pops the options (with
     /// `options`) and the application.
     WebSocketAdapter { options: bool },
     /// `next()` / `next(err)` of the application's middleware: pops the error (a caught
@@ -1043,6 +1043,9 @@ pub struct MessageHandler {
     pub arity: u32,
     /// Those of the class, then those of the method.
     pub filters: Vec<Filter>,
+    /// It has a parameter with `@Ack()`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acknowledges: bool,
 }
 
 /// An exception filter: its method `catch` gets the exception and the `ArgumentsHost`.
@@ -1055,7 +1058,7 @@ pub struct Filter {
     pub filter: Enhancer,
 }
 
-/// The installed `@nestjs/websockets`, `@nestjs/platform-ws`, `@nestjs/core` and `ws`, as
+/// The installed `@nestjs/websockets`, `@nestjs/core`, adapter package and `ws`, as
 /// switches (`frontend/lib/versions.mjs` `gatewayReleasesOf`): what each means is written
 /// at `nest_ultrafast_runtime::gateway::Releases` and `ws::Releases`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1075,6 +1078,18 @@ pub struct GatewayReleases {
     pub allow_on_405: bool,
     pub probes_send_buffer: bool,
     pub cuts_own_ports: bool,
+    /// With `IoAdapter`, Nest's default; `None` with `WsAdapter`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket_io: Option<SocketIoReleases>,
+}
+
+/// `nest_ultrafast_runtime::gateway::SocketIo`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SocketIoReleases {
+    pub strict_payloads: bool,
+    pub refuses_nested_paths: bool,
+    pub remembers_disconnects: bool,
 }
 
 /// How a route treats Express's response object.
@@ -1206,7 +1221,8 @@ pub enum Extract {
     Socket,
     /// `@MessageBody()`, or a property of it.
     Payload { name: Option<String> },
-    /// The third argument of a message handler without decorators: `undefined` with `ws`.
+    /// `@Ack()`, or the third argument of a message handler without decorators:
+    /// `undefined` with `ws`.
     Acknowledgement,
 }
 

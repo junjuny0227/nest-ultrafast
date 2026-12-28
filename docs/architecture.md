@@ -1256,17 +1256,38 @@ client that parses events cannot tell where a chunk ends.
 
 ### WebSocket gateways (M24)
 
-Gateways run on `WsAdapter`. Three layers, each of which knows only the one below:
+Gateways run on `IoAdapter`, Nest's default, or on `WsAdapter`. Three layers, each of which knows only the one below:
 
 - `ws/` is the transport: a port of what `ws` and the adapter do with a connection
   (handshake, frames, limits, closing). It knows nothing of Nest and calls a
-  `ws::Gateway` with the realm held.
+  `ws::Gateway` with the realm held. `socketio/` is the same for Socket.IO, on top of
+  `ws/` ([below](#socketio-in-the-runtime-m24)).
 - `gateway.rs` is `@nestjs/websockets` and the message half of the adapter: registration,
-  the guards, pipes, interceptors, filters, and what a handler returns.
-- `frontend/lib/gateways.mjs` reads the decorators and knows the objects of `ws`. The class
+  the guards, pipes, interceptors, filters, and what a handler returns. `gateway/io.rs`,
+  behind the feature `socketio`, is the half that `IoAdapter` has of its own.
+- `frontend/lib/gateways.mjs` reads the decorators and knows the objects of `ws`,
+  `socketio.mjs` the options and objects of socket.io. The class
   reader treats a gateway as the provider it is; the compiler asks this module about calls
   and properties. The LIR has `Program.gateways` beside `routes`, and parameters and
   enhancers use the routes' code in both backends.
+
+*Two adapters, one pipeline.* In Nest the adapters share everything between a message that
+arrived and a value to be sent, so `gateway.rs` has it once, from `run()` to `deliver()`.
+Each adapter has its edge: how a message finds its handler (with `ws` one handler takes
+it; with Socket.IO every handler of the event is a listener of the socket), how many are
+handled at a time, and what a returned value becomes (a message; an event or an
+acknowledgement). Rejected: a copy of the pipeline per adapter, because each change of
+Nest's promise chain would have to be made twice; a trait over both, because only these
+edges differ and a value (`Releases.socket_io`) says which applies. The frontend decides
+from the program which adapter runs, before it reads a gateway: the same `client: any` is a
+`WebSocket` or a `Socket`.
+
+*Hooks on Socket.IO.* Gateways of one namespace share its `connection` stream. All their
+`handleConnection()` run when the first hears of a client, then their messages are bound,
+and a `disconnect` in between is held back until then. `SocketModule.close()` runs behind
+an `await`, so what `process.nextTick()` defers comes after all sessions are closed; the
+HTTP server stops listening in that turn, or a polling client would be told that its
+session is unknown instead of finding nobody.
 
 *The gate recognises the upgrade.* `wire.rs`, which reads request heads in front of
 hyper, takes an upgrade request out before hyper sees it. Leaving that to the hyper service was tried:
@@ -3153,8 +3174,8 @@ towards application code; this is what stands behind them.
 - **The feature `socketio`** (default) has the module and the browser's client, 0.3 MB of raw
   deflate streams that also serve as gzip bodies; it makes a stripped binary 0.68 MB larger
   (arm64 macOS). Without it nothing of this is compiled. The
-  engine always has it; a `--native` build gets it through `runtime_features`, once gateways
-  on `IoAdapter` are translated.
+  engine always has it; a `--native` build gets it through `runtime_features`, only for an
+  application with gateways on `IoAdapter`.
 - **Known differences.** Compressed bodies hold the same bytes, compressed by other code
   (`miniz_oxide`; brotli, which only a client that prefers it to gzip gets, is stored
   uncompressed). `handshake.time` has a text only in UTC, like `Date`'s `toString()`. The

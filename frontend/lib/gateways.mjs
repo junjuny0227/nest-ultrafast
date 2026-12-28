@@ -1,10 +1,12 @@
-// Gateways on `WsAdapter` (M24): the decorators of @nestjs/websockets, and the objects of
-// `ws` that a gateway's code holds.
+// Gateways (M24): the decorators of @nestjs/websockets, and the objects of `ws` that a
+// gateway's code holds on `WsAdapter`. Those of socket.io, Nest's default, are in
+// socketio.mjs; which adapter an application runs on is known before its classes are read
+// ([`runsOnWs`]).
 //
 // The class reader (collect.mjs) reads a gateway as the provider it is and asks this module
 // about its decorators; the compiler (handler.mjs) asks it about calls and properties of a
-// `WebSocket`, a `WebSocketServer` and the `IncomingMessage` of `handleConnection()`. What
-// they do when the application runs is crates/nest-ultrafast-runtime/src/gateway.rs.
+// `WebSocket`, a `WebSocketServer` and the `IncomingMessage` of `handleConnection()`, or of
+// a `Socket`, a `Server` and the like. What they do when the application runs is crates/nest-ultrafast-runtime/src/gateway.rs.
 //
 // A member of those objects that is not reproduced is refused by name where the code uses
 // it, by its declared type. A client without a type (`client: any`, as in Nest's own
@@ -15,15 +17,54 @@ import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
 import { describeDecorator, packageExport } from './symbols.mjs';
-import { FIXED_IN, PLATFORM_WS, WEBSOCKETS, checkVersions, gatewayReleasesOf, installedBefore, loadedPackageDir, packageDirOf, readVersion } from './versions.mjs';
+import { IO, IO_ADAPTER_OPTIONS, IO_CALLS, IO_OFF, IO_OPTIONS, IO_REFUSED, SOCKET_IO_HELP, ioObjectNamed, ioOptionProblem } from './socketio.mjs';
+import { FIXED_IN, PLATFORM_SOCKET_IO, PLATFORM_WS, WEBSOCKETS, checkVersions, gatewayReleasesOf, installedBefore, loadedPackageDir, packageDirOf, readVersion } from './versions.mjs';
 
 const PACKAGE = [WEBSOCKETS.specifier];
 
-export const GATEWAY_HELP =
+const WS_HELP =
   'nest-ultrafast supports `@WebSocketGateway(port, { path, host, maxPayload })` in `providers` with `app.useWebSocketAdapter(new WsAdapter(app))` of @nestjs/platform-ws: `@SubscribeMessage()` methods with `@MessageBody()`, `@ConnectedSocket()` or `(client, data)`, guards, pipes, interceptors and `@UseFilters()`, `@WebSocketServer()` and the hooks `afterInit`, `handleConnection` and `handleDisconnect`';
 
-const SOCKET_IO =
-  'a gateway without `app.useWebSocketAdapter(new WsAdapter(app))` runs on Socket.IO (`IoAdapter`, Nest\'s default), which is not supported yet';
+let help = WS_HELP;
+/** What is supported on the adapter of the application that is read. */
+export const gatewayHelp = () => help;
+
+const adapters = new WeakMap();
+
+/**
+ * Whether the application runs its gateways on `WsAdapter`: a file of it hands one to
+ * `app.useWebSocketAdapter()`. Without one, or with an `IoAdapter`, it is Socket.IO.
+ */
+export function runsOnWs(program) {
+  if (!adapters.has(program)) {
+    let ws = false;
+    const visit = (node) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'useWebSocketAdapter' && node.arguments[0]) {
+        const type = program.getTypeChecker().getTypeAtLocation(node.arguments[0]);
+        ws ||= classesOf(program.getTypeChecker(), type).some((t) => isExport(t, 'WsAdapter', PLATFORM_WS.specifier));
+      }
+      ts.forEachChild(node, visit);
+    };
+    for (const file of program.getSourceFiles()) {
+      if (!file.isDeclarationFile && !file.fileName.includes('/node_modules/') && file.text.includes('useWebSocketAdapter')) visit(file);
+    }
+    adapters.set(program, ws);
+    help = ws ? WS_HELP : SOCKET_IO_HELP;
+  }
+  return adapters.get(program);
+}
+
+/** A class type and those it extends. */
+function classesOf(checker, type) {
+  const chain = [];
+  for (let t = type; t && !chain.includes(t); t = t.isClassOrInterface() ? checker.getBaseTypes(t)[0] : undefined) chain.push(t);
+  return chain;
+}
+
+function isExport(type, name, specifier) {
+  const symbol = type.getSymbol();
+  return symbol?.name === name && Boolean(symbol.declarations?.some((d) => d.getSourceFile().fileName.split('\\').join('/').includes(`/node_modules/${specifier}/`)));
+}
 
 /** The hooks Nest calls with the gateway's exception filters. */
 export const HOOKS = new Set(['handleConnection', 'handleDisconnect']);
@@ -60,6 +101,8 @@ const REFUSED_ADAPTER_OPTIONS = {
   unclaimedUpgradeTimeout: '`unclaimedUpgradeTimeout` of `WsAdapter` is not supported yet: no other listener takes an upgrade here',
 };
 
+const WS_OFF = new Set(['perMessageDeflate', 'gracefulShutdown']);
+
 function unwrap(node) {
   while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
   return node;
@@ -76,8 +119,11 @@ function optionsOf(checker, node) {
   return type.getProperties().map((p) => ({ name: p.name, node, value: null }));
 }
 
-/** Reports the options that are not reproduced; whether there are none. */
-function checkOptions(checker, node, supported, refused, what, report) {
+/**
+ * Reports the options that are not reproduced; whether there are none. `off`: those that
+ * may be written as `false`; `problem(name, value)`: what is wrong with a value.
+ */
+function checkOptions(checker, node, { supported, refused, off, problem = () => null }, what, report) {
   const options = optionsOf(checker, node);
   if (!options) {
     report(node, `the options of ${what} need a type that names them here (an object literal, or a \`const\` of one)`);
@@ -85,9 +131,16 @@ function checkOptions(checker, node, supported, refused, what, report) {
   }
   let ok = true;
   for (const option of options) {
-    if (supported.has(option.name)) continue;
+    if (supported.has(option.name)) {
+      const wrong = option.value && problem(option.name, option.value);
+      if (wrong) {
+        report(wrong.node, wrong.message);
+        ok = false;
+      }
+      continue;
+    }
     // `perMessageDeflate: false` is what ws does without it.
-    if (['perMessageDeflate', 'gracefulShutdown'].includes(option.name) && option.value?.kind === ts.SyntaxKind.FalseKeyword) continue;
+    if (off.has(option.name) && option.value?.kind === ts.SyntaxKind.FalseKeyword) continue;
     report(option.node, refused[option.name] ?? `the option \`${option.name}\` of ${what} is not supported yet`);
     ok = false;
   }
@@ -98,9 +151,10 @@ function checkOptions(checker, node, supported, refused, what, report) {
  * The arguments of `@WebSocketGateway(port?, options?)`, compiled with `value(node)`:
  * `{ port, options }` (IR expressions or null), or null after a diagnostic.
  */
-export function readGatewayArguments(checker, bag, decorator, value) {
+export function readGatewayArguments({ checker, program }, bag, decorator, value) {
+  const ws = runsOnWs(program);
   const report = (node, message) => {
-    bag.at(node, Code.DECORATOR, message, { help: GATEWAY_HELP });
+    bag.at(node, Code.DECORATOR, message, { help });
     return null;
   };
   if (decorator.args === null) return report(decorator.node, '`@WebSocketGateway` must be called: `@WebSocketGateway()`');
@@ -113,7 +167,10 @@ export function readGatewayArguments(checker, bag, decorator, value) {
   };
   if (second && isObject(first)) return report(second, '`@WebSocketGateway(options)` takes nothing after its options: Nest does not read it');
   const options = second ?? (first && isObject(first) ? first : null);
-  if (options && !checkOptions(checker, options, new Set([...GATEWAY_OPTIONS, ...SOCKET_IO_OPTIONS]), REFUSED_OPTIONS, '`@WebSocketGateway()`', report)) return null;
+  const known = ws
+    ? { supported: new Set([...GATEWAY_OPTIONS, ...SOCKET_IO_OPTIONS]), refused: REFUSED_OPTIONS, off: WS_OFF }
+    : { supported: IO_OPTIONS, refused: IO_REFUSED, off: IO_OFF, problem: (name, node) => ioOptionProblem(checker, name, node, unwrap) };
+  if (options && !checkOptions(checker, options, known, '`@WebSocketGateway()`', report)) return null;
   const port = first && first !== options ? value(first) : null;
   const read = options ? value(options) : null;
   if ((first && first !== options && !port) || (options && !read)) return null;
@@ -121,33 +178,35 @@ export function readGatewayArguments(checker, bag, decorator, value) {
 }
 
 /**
- * `app.useWebSocketAdapter(...)`: `{ dir, options }` of `new WsAdapter(app, options)`
- * (`dir`: the installed @nestjs/platform-ws), or throws what `refuse` makes.
+ * `app.useWebSocketAdapter(...)`: `{ io, dir, options }` of `new WsAdapter(app, options)` or
+ * `new IoAdapter(app, options)` (`dir`: the installed package it is from), or throws what
+ * `refuse` makes.
  */
 export function readAdapterCall(checker, node, refuse, isApplication) {
   const [adapter, ...more] = node.arguments;
+  let io = true;
   const fail = (at, message, code = Code.BOOTSTRAP) => {
-    throw refuse(at, message, GATEWAY_HELP, code);
+    throw refuse(at, message, io ? SOCKET_IO_HELP : WS_HELP, code);
   };
   if (!adapter || more.length > 0) fail(more[0] ?? node, '`app.useWebSocketAdapter()` takes one adapter');
   const created = unwrap(adapter);
   const callee = ts.isNewExpression(created) ? unwrap(created.expression) : null;
   const type = checker.getTypeAtLocation(created);
-  const chain = [];
-  for (let t = type; t && !chain.includes(t); t = t.isClassOrInterface() ? checker.getBaseTypes(t)[0] : undefined) chain.push(t);
-  const from = (name, pkg) => chain.findIndex((t) => t.getSymbol()?.name === name && t.getSymbol().declarations?.some((d) => d.getSourceFile().fileName.split('\\').join('/').includes(`/node_modules/${pkg}/`)));
-  const io = from('IoAdapter', '@nestjs/platform-socket.io');
-  if (io >= 0) fail(adapter, `${io > 0 ? `\`${type.getSymbol()?.name}\` extends \`IoAdapter\`, and` : '`IoAdapter`:'} Socket.IO is not supported yet`);
-  const ws = from('WsAdapter', '@nestjs/platform-ws');
-  if (ws > 0) fail(adapter, `\`${type.getSymbol()?.name}\` extends \`WsAdapter\`: an adapter of the application's own is not supported yet`);
-  if (ws < 0) fail(adapter, 'only the adapter `new WsAdapter(app)` of @nestjs/platform-ws is supported here');
-  if (!callee || packageExport(checker, callee, ['@nestjs/platform-ws'])?.name !== 'WsAdapter') fail(adapter, 'the adapter must be written here, as `app.useWebSocketAdapter(new WsAdapter(app))`');
+  const chain = classesOf(checker, type);
+  const from = (name, pkg) => chain.findIndex((t) => isExport(t, name, pkg));
+  io = from('WsAdapter', PLATFORM_WS.specifier) < 0;
+  const [name, specifier] = io ? ['IoAdapter', PLATFORM_SOCKET_IO.specifier] : ['WsAdapter', PLATFORM_WS.specifier];
+  const at = from(name, specifier);
+  if (at > 0) fail(adapter, `\`${type.getSymbol()?.name}\` extends \`${name}\`: an adapter of the application's own is not supported yet${io ? ': pass `new IoAdapter(app)`, and set the options in `@WebSocketGateway()`' : ''}`);
+  if (at < 0) fail(adapter, 'only the adapters `new IoAdapter(app)` of @nestjs/platform-socket.io and `new WsAdapter(app)` of @nestjs/platform-ws are supported here');
+  if (!callee || packageExport(checker, callee, [specifier])?.name !== name) fail(adapter, `the adapter must be written here, as \`app.useWebSocketAdapter(new ${name}(app))\``);
   const [app, options, ...rest] = created.arguments ?? [];
-  if (!app) fail(created, '`new WsAdapter()` takes the application here (`new WsAdapter(app)`): without it, a gateway has no HTTP server to share');
-  if (!isApplication(app)) fail(app, '`new WsAdapter()` takes the application itself here: `new WsAdapter(app)`');
-  if (rest.length > 0) fail(rest[0], '`new WsAdapter()` takes the application and options');
-  if (options) checkOptions(checker, options, ADAPTER_OPTIONS, REFUSED_ADAPTER_OPTIONS, '`new WsAdapter()`', fail);
-  return { dir: packageDirOf(type.getSymbol().declarations[0].getSourceFile().fileName, '@nestjs/platform-ws'), options: options ?? null };
+  if (!app) fail(created, `\`new ${name}()\` takes the application here (\`new ${name}(app)\`): without it, a gateway has no HTTP server to share`);
+  if (!isApplication(app)) fail(app, `\`new ${name}()\` takes the application itself here: \`new ${name}(app)\``);
+  if (rest.length > 0) fail(rest[0], `\`new ${name}()\` takes the application and options`);
+  const known = io ? { supported: IO_ADAPTER_OPTIONS, refused: {}, off: new Set() } : { supported: ADAPTER_OPTIONS, refused: REFUSED_ADAPTER_OPTIONS, off: WS_OFF };
+  if (options) checkOptions(checker, options, known, `\`new ${name}()\``, fail);
+  return { io, dir: packageDirOf(type.getSymbol().declarations[0].getSourceFile().fileName, specifier), options: options ?? null };
 }
 
 /**
@@ -160,28 +219,39 @@ export function checkGateways(gateways, { adapter, coreDir, fastify, usesAdapter
   if (gateways.length === 0) return null;
   const [{ node, dir }] = gateways;
   const fail = (at, message, code = Code.PACKAGE) => {
-    bag.at(at, code, message, { help: GATEWAY_HELP });
+    bag.at(at, code, message, { help });
     return null;
   };
   if (fastify) return fail(node, 'a gateway in an application on Fastify is not supported yet', Code.DECORATOR);
-  if (!adapter) {
-    // A refused `app.useWebSocketAdapter()` has its own diagnostic.
-    return usesAdapter ? null : fail(node, SOCKET_IO, Code.DECORATOR);
-  }
+  // A refused `app.useWebSocketAdapter()` has its own diagnostic.
+  if (!adapter && usesAdapter) return null;
+  // Without that call, @nestjs/websockets loads Socket.IO's adapter.
+  const io = adapter?.io ?? true;
+  const spec = io ? PLATFORM_SOCKET_IO : PLATFORM_WS;
+  const used = adapter ?? { node, dir: loadedPackageDir(dir, spec.specifier) };
+  if (!used.dir) return fail(node, `a gateway runs on ${spec.specifier} unless \`app.useWebSocketAdapter()\` sets another adapter, and that package is not installed: Nest ends the process when the application starts`);
   const { specifier: fixed, version: since } = FIXED_IN.gateways;
   const older = installedBefore(dir, since);
   if (older) return fail(node, `a gateway is not supported with this release: ${fixed} ${older}, before ${since}, answers handshakes and closes clients in other ways, which nest-ultrafast does not reproduce: update Nest's packages to ${since} or later`);
   const problem = checkVersions(WEBSOCKETS, dir);
   if (problem) return fail(node, problem);
   const core = coreDir && readVersion(coreDir);
-  for (const [specifier, at, where] of [[WEBSOCKETS.specifier, dir, node], [PLATFORM_WS.specifier, adapter.dir, adapter.node]]) {
+  for (const [specifier, at, where] of [[WEBSOCKETS.specifier, dir, node], [spec.specifier, used.dir, used.node]]) {
     const version = at && readVersion(at);
     if (version !== core) return fail(where, `${specifier} ${version ?? 'without a readable version'} with @nestjs/core ${core}: the packages of Nest must have the same version here`);
   }
-  // Nest creates its servers with the ws that @nestjs/platform-ws loads.
-  const wsProblem = checkVersions(PLATFORM_WS, adapter.dir);
-  if (wsProblem) return fail(adapter.node, wsProblem);
-  return gatewayReleasesOf({ core: coreDir, websockets: dir, platform: adapter.dir, ws: loadedPackageDir(adapter.dir, 'ws') });
+  // Nest creates its servers with the ws, or the socket.io, that the adapter's package loads.
+  const loaded = checkVersions(spec, used.dir);
+  if (loaded) return fail(used.node, loaded);
+  if (!io) return gatewayReleasesOf({ core: coreDir, websockets: dir, platform: used.dir, ws: loadedPackageDir(used.dir, 'ws') });
+  const socketIo = loadedPackageDir(used.dir, 'socket.io');
+  return gatewayReleasesOf({
+    core: coreDir,
+    websockets: dir,
+    socketIoPlatform: used.dir,
+    parser: loadedPackageDir(socketIo, 'socket.io-parser'),
+    ws: loadedPackageDir(loadedPackageDir(socketIo, 'engine.io'), 'ws'),
+  });
 }
 
 // ---- The objects of ws ----
@@ -189,6 +259,8 @@ export function checkGateways(gateways, { adapter, coreDir, fastify, usesAdapter
 const CLIENT = {
   text: 'WebSocket',
   from: 'ws',
+  free: true,
+  call: 'ws.client',
   methods: { send: 1, close: 2, terminate: 0 },
   properties: ['readyState', 'CONNECTING', 'OPEN', 'CLOSING', 'CLOSED', 'bufferedAmount', 'protocol', 'extensions', 'isPaused'],
   refused: ['ping', 'pong', 'pause', 'resume', 'binaryType', 'url', 'onopen', 'onmessage', 'onclose', 'onerror', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'setSocket', 'emitClose'],
@@ -230,6 +302,10 @@ export function wsObjectOfType(checker, type, seen = new Set()) {
     return null;
   }
   const symbol = type.getSymbol();
+  for (const declaration of symbol?.declarations ?? []) {
+    const found = ioObjectNamed(symbol.name, declaration.getSourceFile().fileName.split('\\').join('/'));
+    if (found) return found;
+  }
   const inWs = (file) => /\/node_modules\/(@types\/)?ws\//.test(file);
   if (symbol?.name === 'WebSocket' && declaredIn(symbol, (file) => inWs(file) || /\/lib\.dom\.d\.ts$/.test(file) || file.includes('/node_modules/@types/node/'))) return CLIENT;
   if (['Server', 'WebSocketServer'].includes(symbol?.name) && declaredIn(symbol, inWs)) return SERVER;
@@ -244,56 +320,92 @@ export function wsObjectOfType(checker, type, seen = new Set()) {
 }
 
 /**
- * The object of ws behind `node`, by its type, or by its place for the untyped client of a
- * message handler or hook and the untyped request of `handleConnection()` (`clients`,
- * `requests`: the symbols of those parameters).
+ * The object behind `node`, by its type, or by its place for the untyped client of a
+ * message handler or hook, the untyped request of `handleConnection()` (`clients`,
+ * `servers`, `requests`: the symbols of those parameters), an untyped `@WebSocketServer()`
+ * field, and what socket.io's objects give (`client.broadcast.to(room)`).
  */
-function objectOf({ checker, clients, requests, symbolOf }, node) {
+function objectOf(context, node) {
+  const { checker, clients, servers, requests, symbolOf, io } = context;
   const inner = unwrap(node);
-  if (ts.isIdentifier(inner) && clients?.has(symbolOf(inner))) return CLIENT;
+  if (ts.isIdentifier(inner) && clients?.has(symbolOf(inner))) return io ? IO.CLIENT : CLIENT;
+  if (ts.isIdentifier(inner) && servers?.has(symbolOf(inner))) return io ? IO.SERVER : SERVER;
   if (ts.isIdentifier(inner) && requests?.has(symbolOf(inner))) return REQUEST;
   const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
-  const found = wsObjectOfType(checker, type);
-  if (found || inner === node) return found;
+  let found = wsObjectOfType(checker, type);
   // `(client as any).userId`: what the value is, not what the code says of it.
-  return wsObjectOfType(checker, checker.getNonNullableType(checker.getTypeAtLocation(inner)));
+  if (!found && inner !== node) found = wsObjectOfType(checker, checker.getNonNullableType(checker.getTypeAtLocation(inner)));
+  if (found || !context.gateways || !(checker.getTypeAtLocation(inner).flags & ts.TypeFlags.Any)) return found;
+  const member = ts.isCallExpression(inner) ? unwrap(inner.expression) : inner;
+  if (!ts.isPropertyAccessExpression(member) || !ts.isIdentifier(member.name)) return null;
+  if (member === inner && readsServerField(checker, member)) return io ? IO.SERVER : SERVER;
+  const given = io && objectOf(context, member.expression)?.gives?.[member.name.text];
+  return given ? IO[given] : null;
 }
 
 function listed(object) {
-  const names = [...object.properties.map((p) => `\`${p}\``), ...Object.keys(object.methods).map((m) => `\`${m}()\``)];
-  return `nest-ultrafast supports ${names.join(', ')} of \`${object.text}\` (${object.from})${object === CLIENT ? ' and properties the application sets on it' : ''}`;
+  const names = [...object.properties.map((p) => `\`${p}\``), ...(object.getters ?? []).map((p) => `\`${p}\``), ...Object.keys(object.methods).map((m) => `\`${m}()\``)];
+  return `nest-ultrafast supports ${names.join(', ')} of \`${object.text}\` (${object.from})${object.free ? ' and properties the application sets on it' : ''}`;
 }
 
 /** A refusal of member `name` when the object has it and it is not reproduced. */
 function refusal(object, name, node, call) {
-  const known = object.refused.includes(name) || EMITTER.includes(name) || (!call && Object.hasOwn(object.methods, name)) || (call && object.properties.includes(name));
-  if (!known) return null;
+  const known = object.refused.includes(name) || EMITTER.includes(name) || Object.hasOwn(object.why ?? {}, name) || (!call && Object.hasOwn(object.methods, name)) || (call && object.properties.includes(name));
+  if (!known || object.plain) return null;
   const what = !call && Object.hasOwn(object.methods, name) ? `reading \`${name}\` of \`${object.text}\` (${object.from}) without calling it` : `\`${name}${call ? '()' : ''}\` of \`${object.text}\` (${object.from})`;
-  return { problem: `${what} is not supported yet`, node, help: listed(object) };
+  const why = Object.hasOwn(object.why ?? {}, name) ? object.why[name] : null;
+  return { problem: why ? `${what} is not supported: ${why}` : `${what} is not supported yet`, node, help: listed(object) };
+}
+
+/**
+ * Whether `call` is `client.join()` or `client.leave()`: typed as a promise for adapters
+ * that ask other servers, while the one in memory is done, and gives `undefined`.
+ */
+export function joinsAtOnce(context, call) {
+  const callee = unwrap(call.expression);
+  return ts.isPropertyAccessExpression(callee) && ['join', 'leave'].includes(callee.name.text) && objectOf(context, callee.expression) === IO.CLIENT;
 }
 
 /** `object.name(...)`: `{ ir }`, `{ problem, node, help }`, or undefined for another call. */
 export function gatewayCall(context, call, callee) {
+  if (ts.isIdentifier(callee) && context.acks?.has(context.symbolOf(callee))) {
+    // `ack(value)`: the function `@Ack()` gave.
+    return { ir: { kind: 'package', function: 'io.acknowledge', args: [context.expression(callee), { kind: 'string', value: callee.text }, ...call.arguments.map((arg) => context.expression(arg))] } };
+  }
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return undefined;
   const name = callee.name.text;
   const receiver = callee.expression;
   let object = objectOf(context, receiver);
+  if (object?.plain) return undefined;
   if (!object) {
     const untyped = context.checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.Any;
-    if (!context.gateways || !untyped || !CLIENT_CALLS.has(name)) return undefined;
-    object = CLIENT;
+    if (!context.gateways || !untyped || !(context.io ? IO_CALLS : CLIENT_CALLS).has(name)) return undefined;
+    object = context.io ? (name in IO.CLIENT.methods ? IO.CLIENT : IO.SERVER) : CLIENT;
   }
   if (!Object.hasOwn(object.methods, name)) {
     // Not a member of the object: a function the application set on it, or a mistake that
     // TypeScript reports when the object has a type.
     return refusal(object, name, callee.name, true) ?? { problem: `\`${name}()\` of \`${object.text}\` (${object.from}) is not supported`, node: callee.name, help: listed(object) };
   }
+  if (name === 'of' && object === IO.SERVER) {
+    const [space, listener] = call.arguments;
+    const type = space && context.checker.getTypeAtLocation(space);
+    if (listener || !type || !(type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Any)) && !(type.isUnion() && type.types.every((t) => t.flags & ts.TypeFlags.StringLike))) {
+      return { problem: `\`of()\` of \`Server\` (socket.io) with ${listener ? 'a listener is not supported yet' : 'a regular expression or a function (a dynamic namespace) is not supported: write the name as a string'}`, node: listener ?? space ?? callee.name, help: listed(object) };
+    }
+  }
   const extra = call.arguments[object.methods[name]];
   if (extra) {
-    const what = name === 'send' ? 'options or a callback' : `more than ${object.methods[name]} arguments`;
+    const what = object === CLIENT && name === 'send' ? 'options or a callback' : object.methods[name] === 0 ? 'arguments' : `more than ${object.methods[name]} argument${object.methods[name] === 1 ? '' : 's'}`;
     return { problem: `\`${name}()\` of \`${object.text}\` (${object.from}) with ${what} is not supported yet`, node: extra, help: listed(object) };
   }
-  return { ir: { kind: 'package', function: 'ws.client', args: [context.expression(receiver), { kind: 'string', value: name }, ...call.arguments.map((arg) => context.expression(arg))] } };
+  const args = call.arguments.map((arg, index) => {
+    const last = index === call.arguments.length - 1 && index > 0;
+    // `client.emit(event, data, (answer) => { ... })`
+    if (name === 'emit' && object.callbacks && last && (ts.isArrowFunction(unwrap(arg)) || ts.isFunctionExpression(unwrap(arg)))) return context.functionValue(arg, { maxParams: 8, what: 'the callback of `emit()`' });
+    return context.expression(arg);
+  });
+  return { ir: { kind: 'package', function: object.call, args: [context.expression(receiver), { kind: 'string', value: name }, ...args] } };
 }
 
 /**
@@ -309,7 +421,14 @@ export function gatewayMember(context, member) {
     if (symbol?.name === 'WebSocket' && symbol.valueDeclaration && declaredIn(symbol, (file) => /\/node_modules\/(@types\/)?ws\//.test(file))) return { ir: { kind: 'number', value: String(STATES[name]) } };
   }
   const object = objectOf(context, member.expression);
+  if (object?.plain && name === 'time') {
+    // The runtime has no text of a local time outside UTC, and says so only here.
+    const client = ts.isPropertyAccessExpression(target) && target.name.text === 'handshake' && objectOf(context, target.expression) === IO.CLIENT;
+    if (client) return { ir: { kind: 'package', function: 'io.call', args: [context.expression(target.expression), { kind: 'string', value: 'time' }] } };
+    return { problem: '`time` of a `Handshake` (socket.io) is supported as `client.handshake.time` here', node: member.name, help: 'read `issued` (milliseconds) for the same moment' };
+  }
   if (!object || object.properties.includes(name)) return undefined;
+  if (object.getters?.includes(name)) return { ir: { kind: 'package', function: object.call, args: [context.expression(member.expression), { kind: 'string', value: name }] } };
   return refusal(object, name, member.name, false) ?? undefined;
 }
 
@@ -329,7 +448,7 @@ export function gatewaySetter(context, member) {
   const name = member.name.text;
   if (!object) return null;
   const own = object.properties.includes(name) || Object.hasOwn(object.methods, name) || object.refused.includes(name) || EMITTER.includes(name);
-  if (!own && object === CLIENT) return null;
+  if (object.plain || (!own && object.free) || object.settable?.includes(name)) return null;
   return { problem: `assigning \`${name}\` of \`${object.text}\` (${object.from}) is not supported`, node: member.name, help: listed(object) };
 }
 
@@ -347,5 +466,5 @@ export function usesGateways(program) {
 /** The name of the object of ws `node` is, where its text is asked for, or null. */
 export function gatewayObjectName(context, node) {
   const object = objectOf(context, node);
-  return object && `a \`${object.text}\` (${object.from})`;
+  return object && !object.plain ? `a \`${object.text}\` (${object.from})` : null;
 }

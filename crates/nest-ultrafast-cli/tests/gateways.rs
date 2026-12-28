@@ -1,4 +1,5 @@
-//! Gateways on `WsAdapter` (M24, frontend/lib/gateways.mjs): the forms nest-ultrafast does
+//! Gateways (M24): on `WsAdapter` (frontend/lib/gateways.mjs) here, on Socket.IO in
+//! gateways/io.rs. On `WsAdapter`: the forms nest-ultrafast does
 //! not reproduce are located diagnostics, with the whole message, line and column (the
 //! negative controls of difftest/ws.mjs and its `ws-*` apps), and those it does pass.
 //!
@@ -9,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+
+#[path = "gateways/io.rs"]
+mod io;
 
 const TSCONFIG: &str = include_str!("fixtures/unsupported-create-options/tsconfig.json");
 const ADAPTER: &str = "app.useWebSocketAdapter(new WsAdapter(app));";
@@ -29,18 +33,27 @@ fn main_ts(adapter: &str, before: &str) -> String {
 }
 
 /// `nest-ultrafast check` of an app with `body` below [`IMPORTS`]: success and stderr.
-/// `versions`: packages copied from the repository's node_modules with another version.
+/// `versions`: packages copied from the repository's node_modules with another version, or
+/// as they are (`""`).
 fn check(name: &str, main: &str, body: &str, versions: &[(&str, &str)]) -> (bool, String) {
+    check_module(name, main, &format!("{IMPORTS}{body}"), versions)
+}
+
+/// The same with `module` as the whole `src/app.module.ts`.
+fn check_module(name: &str, main: &str, module: &str, versions: &[(&str, &str)]) -> (bool, String) {
     let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gateways-{name}"));
     let _ = std::fs::remove_dir_all(&app);
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(app.join("tsconfig.json"), TSCONFIG).unwrap();
     std::fs::write(app.join("src/main.ts"), main).unwrap();
-    std::fs::write(app.join("src/app.module.ts"), format!("{IMPORTS}{body}")).unwrap();
+    std::fs::write(app.join("src/app.module.ts"), module).unwrap();
     for (package, version) in versions {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules");
         let to = app.join("node_modules").join(package);
         copy_dir(&root.join(package), &to);
+        if version.is_empty() {
+            continue;
+        }
         let manifest = to.join("package.json");
         let text = std::fs::read_to_string(&manifest).unwrap();
         let start = text.find("\"version\": \"").unwrap() + "\"version\": \"".len();
@@ -100,8 +113,17 @@ fn refused_with(
 ) {
     let (ok, stderr) = check(name, main, body, versions);
     assert!(!ok, "{name} was accepted:\n{stderr}");
+    let expected: Vec<(String, String)> = all
+        .iter()
+        .map(|(message, at)| ((*message).to_owned(), (*at).to_owned()))
+        .collect();
+    assert_eq!(located(&stderr), expected, "{name}:\n{stderr}");
+}
+
+/// The diagnostics in `stderr`: `code message`, and where in `src/`.
+fn located(stderr: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = stderr.lines().collect();
-    let found: Vec<(String, String)> = lines
+    lines
         .iter()
         .zip(lines.iter().skip(1))
         .filter_map(|(line, next)| {
@@ -109,12 +131,7 @@ fn refused_with(
             let at = next.trim_start().strip_prefix("--> src/")?;
             Some((format!("{code} {message}"), at.to_owned()))
         })
-        .collect();
-    let expected: Vec<(String, String)> = all
-        .iter()
-        .map(|(message, at)| ((*message).to_owned(), (*at).to_owned()))
-        .collect();
-    assert_eq!(found, expected, "{name}:\n{stderr}");
+        .collect()
 }
 
 #[track_caller]
@@ -214,35 +231,6 @@ export class AppModule {}
 }
 
 #[test]
-fn socket_io_is_refused_where_it_is_chosen() {
-    let body = handler("", "return 1;");
-    refused_with(
-        "no-adapter",
-        &main_ts("", ""),
-        &body,
-        &[],
-        &[(
-            "NU0001 a gateway without `app.useWebSocketAdapter(new WsAdapter(app))` runs on Socket.IO (`IoAdapter`, Nest's default), which is not supported yet",
-            "app.module.ts:7:1",
-        )],
-    );
-    refused_adapter(
-        "io-adapter",
-        "app.useWebSocketAdapter(new IoAdapter(app));",
-        "",
-        "NU0006 `IoAdapter`: Socket.IO is not supported yet",
-        "8:27",
-    );
-    refused_adapter(
-        "redis-adapter",
-        "app.useWebSocketAdapter(new RedisIoAdapter(app));",
-        "class RedisIoAdapter extends IoAdapter {}",
-        "NU0006 `RedisIoAdapter` extends `IoAdapter`, and Socket.IO is not supported yet",
-        "8:27",
-    );
-}
-
-#[test]
 fn other_adapters_and_their_options_are_refused() {
     refused_adapter(
         "own-adapter",
@@ -269,7 +257,7 @@ fn other_adapters_and_their_options_are_refused() {
         "unknown-adapter",
         "app.useWebSocketAdapter({} as any);",
         "",
-        "NU0006 only the adapter `new WsAdapter(app)` of @nestjs/platform-ws is supported here",
+        "NU0006 only the adapters `new IoAdapter(app)` of @nestjs/platform-socket.io and `new WsAdapter(app)` of @nestjs/platform-ws are supported here",
         "8:27",
     );
     let options = [

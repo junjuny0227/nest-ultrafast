@@ -365,6 +365,12 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
             if let Some(error) = getter_only(&target, &key) {
                 return Err(error.into());
             }
+            if let Some(node::NodeObject::Opaque(opaque)) = target.node()
+                && let Some(assign) = opaque.assign
+                && assign(opaque, &key.to_string_lossy(), &value)
+            {
+                return Ok(());
+            }
             // `client.userId = id`: free, unless the object has a property of that name.
             let free = matches!(
                 target.node(),

@@ -344,6 +344,22 @@ export const PLATFORM_WS = {
   runtime: [['ws', '>=8.22.1 <9.0.0', '@nestjs/platform-ws']],
 };
 
+/**
+ * Nest's default adapter (M24). It pins socket.io exactly, whose own dependencies float.
+ * engine.io before 6.6.13 and socket.io-parser before 4.2.7 were not compared.
+ */
+export const PLATFORM_SOCKET_IO = {
+  specifier: '@nestjs/platform-socket.io',
+  versions: [NEST],
+  runtime: [
+    ['socket.io', '>=4.8.4 <4.9.0', '@nestjs/platform-socket.io'],
+    ['engine.io', '>=6.6.13 <6.7.0', 'socket.io'],
+    ['socket.io-parser', '>=4.2.7 <4.3.0', 'socket.io'],
+    ['socket.io-adapter', '>=2.5.5 <2.6.0', 'socket.io'],
+    ['ws', '>=8.22.1 <9.0.0', 'engine.io'],
+  ],
+};
+
 /** The switches of the gateways' packages: `[package, the release that changed it]`. */
 const GATEWAY_RELEASES = {
   // context/ws-context-creator.js: a parameter without a pipe has no promise.
@@ -351,7 +367,7 @@ const GATEWAY_RELEASES = {
   // interceptors/interceptors-consumer.js: the levels subscribe each other directly.
   directInterceptors: ['core', '12.6.0'],
   // socket-server-provider.js compares paths as the adapter normalizes them.
-  normalizedPaths: ['websockets', '12.6.2'],
+  normalizedPaths: ['websockets', '12.6.3'],
   // context/ws-proxy.js: the filters of a failing Observable get no message data.
   streamsDropData: ['websockets', '12.7.0'],
   // context/ws-context-creator.js: no `intercept()` without interceptors.
@@ -368,12 +384,24 @@ const GATEWAY_RELEASES = {
   cutsOwnPorts: ['platform', '12.7.0'],
 };
 
+/** Those of Socket.IO's adapter alone (runtime `gateway::SocketIo`). */
+const SOCKET_IO_RELEASES = {
+  // build/cjs/index.js: packets without their payload, and how many elements one may have.
+  strictPayloads: ['parser', '4.2.8'],
+  // adapters/io-adapter.js `ensurePathDoesNotNest()`.
+  refusesNestedPaths: ['socketIoPlatform', '12.7.0'],
+  // web-sockets-controller.js `handledClients`.
+  remembersDisconnects: ['websockets', '12.6.3'],
+};
+
 /**
- * The IR's `gatewayReleases` for the installed packages (`dirs`: `core`, `websockets`,
- * `platform` and `ws`): each switch is true at the release that made the change, or later.
+ * The IR's `gatewayReleases` for the installed packages (`dirs`: `core`, `websockets`, `ws`,
+ * and `platform`, or `socketIoPlatform` and `parser`): each switch is true at the release
+ * that made the change, or later, and for a package that is not there.
  */
 export function gatewayReleasesOf(dirs) {
-  return Object.fromEntries(Object.entries(GATEWAY_RELEASES).map(([name, [pkg, version]]) => [name, !installedBefore(dirs[pkg], version)]));
+  const read = (switches) => Object.fromEntries(Object.entries(switches).map(([name, [pkg, version]]) => [name, !dirs[pkg] || !installedBefore(dirs[pkg], version)]));
+  return { ...read(GATEWAY_RELEASES), ...(dirs.socketIoPlatform ? { socketIo: read(SOCKET_IO_RELEASES) } : {}) };
 }
 
 /**

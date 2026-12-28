@@ -346,8 +346,8 @@ async fn accept_loop(
     };
     // Then `dispose()` (the gateways' clients are cut off, the HTTP server stops listening
     // and waits for its connections) and `onApplicationShutdown`.
-    websockets.close().await;
-    drop(listeners);
+    let closing = Arc::new(closing);
+    websockets.close(Arc::clone(&closing), listeners).await;
     if FORCE_CLOSE.load(Ordering::Relaxed) {
         connections.abort_all();
     } else {
@@ -493,10 +493,33 @@ impl WebSockets {
         })
     }
 
-    /// Cuts the clients off, then closes the ports.
-    async fn close(self) {
-        self.setup.close().await;
-        if let Some(closing) = self.closing {
+    /// Cuts the clients off, then closes the ports. `listeners` of the application's own
+    /// port close with it, before that where Socket.IO shares it; `shared` tells its
+    /// connections.
+    async fn close(self, shared: Arc<watch::Sender<bool>>, listeners: Vec<TcpListener>) {
+        #[cfg(feature = "socketio")]
+        let listeners = match &self.setup.shared {
+            Some(ws::Endpoint::SocketIo(_)) => {
+                drop(listeners);
+                Vec::new()
+            }
+            _ => listeners,
+        };
+        let own = self.closing.map(Arc::new);
+        let stops = own.clone();
+        let stops = move |application| {
+            let closing = if application {
+                Some(&shared)
+            } else {
+                stops.as_ref()
+            };
+            if let Some(closing) = closing {
+                let _ = closing.send(true);
+            }
+        };
+        self.setup.close(stops).await;
+        drop(listeners);
+        if let Some(closing) = own {
             let _ = closing.send(true);
         }
         for port in self.ports {

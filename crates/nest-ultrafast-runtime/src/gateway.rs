@@ -1,5 +1,8 @@
-//! Nest's gateways: `@nestjs/websockets` and the message half of `WsAdapter`
-//! (`@nestjs/platform-ws`), on the connections of [`crate::ws`] (M24).
+//! Nest's gateways (M24): `@nestjs/websockets`, and the message half of its adapters.
+//! `WsAdapter` (`@nestjs/platform-ws`) is in this file, on the connections of
+//! [`crate::ws`]; `IoAdapter` (`@nestjs/platform-socket.io`), Nest's default, in `io`, on
+//! [`crate::socketio`]. What a message passes between the two ends of an adapter, from
+//! [`run`] to [`deliver`], is the same code for both.
 //!
 //! [`register`] is `SocketModule.register()`: it makes a server for each port and path,
 //! gives it to the gateways, and runs `afterInit()`. A message then goes through the same
@@ -13,6 +16,9 @@
 //! not written down anywhere. It follows from the chain, whatever the handler, its guards
 //! and pipes do in it. Where the chain of an older release differs, a switch of [`Releases`]
 //! takes the older way.
+
+#[cfg(feature = "socketio")]
+mod io;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -48,7 +54,7 @@ pub struct Releases {
     /// `@nestjs/core` 12.6.0: an interceptor's `next.handle()` subscribes the next level
     /// directly; before, through a promise of its own.
     pub direct_interceptors: bool,
-    /// `@nestjs/websockets` 12.6.2: gateways share a server when their paths are the same
+    /// `@nestjs/websockets` 12.6.3: gateways share a server when their paths are the same
     /// to the adapter (`events`, `/events/`); before, when they are written alike.
     pub normalized_paths: bool,
     /// `@nestjs/websockets` 12.7.0: the filters of an Observable that fails get no message
@@ -62,6 +68,21 @@ pub struct Releases {
     /// client is not open any more.
     pub drops_waiting: bool,
     pub ws: ws::Releases,
+    /// The application runs on `IoAdapter`; `None`: on `WsAdapter`.
+    pub socket_io: Option<SocketIo>,
+}
+
+/// The same for what only Socket.IO's adapter runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SocketIo {
+    /// socket.io-parser 4.2.8, see `strict_payloads` of [`crate::socketio::Releases`].
+    pub strict_payloads: bool,
+    /// `@nestjs/platform-socket.io` 12.7.0: gateways whose paths lie under each other on the
+    /// application's port are an error at startup.
+    pub refuses_nested_paths: bool,
+    /// `@nestjs/websockets` 12.6.3: `handleDisconnect()` hears of a client once, also when a
+    /// hook disconnects others in the meantime.
+    pub remembers_disconnects: bool,
 }
 
 impl Releases {
@@ -73,6 +94,7 @@ impl Releases {
         skips_interceptors: true,
         drops_waiting: true,
         ws: ws::Releases::LATEST,
+        socket_io: None,
     };
 }
 
@@ -104,6 +126,8 @@ pub struct MessageHandler {
     pub handler: Arc<Handler>,
     /// Those of the class, then those of the method.
     pub filters: Vec<Filter>,
+    /// It has a parameter with `@Ack()`: what it returns acknowledges nothing.
+    pub acknowledges: bool,
 }
 
 /// A class with `@WebSocketGateway(port, options)`.
@@ -132,14 +156,22 @@ pub fn accept_clients() {
 const ADAPTER: &str = "WsAdapter";
 const CONTROLLER: &str = "WebSocketsController";
 
-/// `SocketModule.register()` with a `WsAdapter`: the servers of `gateways` (in Nest's
-/// order), `afterInit()`, and the lines about the messages. `adapter`: the options of
-/// `new WsAdapter(app, options)`. The realm is held.
+/// `SocketModule.register()`: the servers of `gateways` (in Nest's order), `afterInit()`,
+/// and the lines about the messages. `adapter`: the options of `new WsAdapter(app, options)`
+/// or `new IoAdapter(app, options)`. The realm is held.
 pub fn register(
     gateways: Vec<Gateway>,
     adapter: &Value,
     releases: Releases,
 ) -> Result<Setup, Thrown> {
+    if let Some(switches) = releases.socket_io {
+        #[cfg(feature = "socketio")]
+        return io::register(gateways, adapter, releases, switches);
+        #[cfg(not(feature = "socketio"))]
+        return Err(Thrown::unsupported(format!(
+            "Socket.IO in a binary built without it ({switches:?})"
+        )));
+    }
     let limits = Limits::read(adapter)?;
     let mut servers: Vec<Building> = Vec::new();
     for gateway in gateways {
@@ -172,25 +204,32 @@ pub fn register(
             }
         };
         let server = &mut servers[at];
-        (gateway.set_server)(&server.value)?;
-        if let Some(hook) = &gateway.after_init {
-            (hook.call)(vec![server.value.clone()])?;
-        }
-        let lines = gateway.handlers.iter().map(|handler| {
-            let message = js::template(&["", ""], std::slice::from_ref(&handler.message));
-            let message = message.map(|text| match text {
-                Value::String(text) => text.to_string_lossy(),
-                _ => String::new(),
-            });
-            message.unwrap_or_default()
-        });
-        for message in lines.collect::<Vec<_>>() {
-            let line = format!("{} subscribed to the \"{message}\" message", gateway.name);
-            log::nest_own(CONTROLLER, line)?;
-        }
+        connect(&gateway, &server.value)?;
         server.gateways.push(Arc::new(gateway));
     }
     setup(servers, releases)
+}
+
+/// `subscribeToServerEvents()`: gives the gateway its server, and prints its messages.
+fn connect(gateway: &Gateway, server: &Value) -> Result<(), Thrown> {
+    (gateway.set_server)(server)?;
+    if let Some(hook) = &gateway.after_init {
+        (hook.call)(vec![server.clone()])?;
+    }
+    for handler in &gateway.handlers {
+        let message = name_of(&handler.message);
+        let line = format!("{} subscribed to the \"{message}\" message", gateway.name);
+        log::nest_own(CONTROLLER, line)?;
+    }
+    Ok(())
+}
+
+/// The message of a handler, as `${message}` writes it.
+fn name_of(message: &Value) -> JsString {
+    match js::template(&["", ""], std::slice::from_ref(message)) {
+        Ok(Value::String(text)) => text,
+        _ => JsString::from(""),
+    }
 }
 
 /// What `WebSocketGateway()` makes of its arguments: `[port, options]`.
@@ -489,17 +528,16 @@ struct Connection {
     client: Arc<Client>,
     value: Value,
     /// One for each gateway.
-    queues: Vec<Mutex<Queue>>,
+    queues: Vec<Mutex<Queue<Vec<u8>>>>,
     next: AtomicU64,
     concurrent: f64,
     releases: Releases,
 }
 
 /// `mergeMapBounded()`: so many messages of a client are handled at the same time, the rest
-/// wait.
-#[derive(Default)]
-struct Queue {
-    waiting: VecDeque<Vec<u8>>,
+/// wait. `T`: a message.
+struct Queue<T> {
+    waiting: VecDeque<T>,
     active: usize,
     draining: bool,
     backlogged: bool,
@@ -507,6 +545,54 @@ struct Queue {
     closed: bool,
     /// What the Observables of the handlers still emit.
     streams: HashMap<u64, Arc<Subscription>>,
+}
+
+impl<T> Default for Queue<T> {
+    fn default() -> Self {
+        Queue {
+            waiting: VecDeque::new(),
+            active: 0,
+            draining: false,
+            backlogged: false,
+            closed: false,
+            streams: HashMap::new(),
+        }
+    }
+}
+
+/// The next message of a queue that may start, with `concurrent` at a time.
+fn next_of<T>(queue: &Mutex<Queue<T>>, concurrent: f64) -> Option<T> {
+    let mut queue = lock(queue);
+    if queue.closed || queue.active as f64 >= concurrent {
+        return None;
+    }
+    let message = queue.waiting.pop_front();
+    queue.active += usize::from(message.is_some());
+    message
+}
+
+/// The client is gone: nothing starts any more, and the Observables end.
+fn close_queue<T>(queue: &Mutex<Queue<T>>) {
+    let streams = {
+        let mut queue = lock(queue);
+        queue.closed = true;
+        queue.waiting.clear();
+        std::mem::take(&mut queue.streams)
+    };
+    for stream in streams.into_values() {
+        stream.unsubscribe();
+    }
+}
+
+/// Keeps the subscription of an Observable that a handler returned, until it ends.
+fn keep_stream<T>(queue: &Mutex<Queue<T>>, id: u64, stream: Arc<Subscription>) {
+    let mut queue = lock(queue);
+    if queue.closed {
+        drop(queue);
+        stream.unsubscribe();
+    } else {
+        queue.streams.insert(id, stream);
+    }
 }
 
 fn address(client: &Arc<Client>) -> usize {
@@ -593,15 +679,7 @@ impl ws::Gateway for Host {
             run_hook(gateway, hook, "handleDisconnect", args);
         }
         for queue in &connection.queues {
-            let streams = {
-                let mut queue = lock(queue);
-                queue.closed = true;
-                queue.waiting.clear();
-                std::mem::take(&mut queue.streams)
-            };
-            for stream in streams.into_values() {
-                stream.unsubscribe();
-            }
+            close_queue(queue);
         }
     }
 
@@ -630,6 +708,7 @@ fn run_hook(gateway: &Arc<Gateway>, hook: Option<&Hook>, name: &'static str, arg
             "handleDisconnect" => args[1].clone(),
             _ => Value::Undefined,
         },
+        extra: Value::Undefined,
         pattern: Value::str(name),
     };
     match (hook.call)(args) {
@@ -693,18 +772,7 @@ impl Connection {
             }
             queue.draining = true;
         }
-        loop {
-            let message = {
-                let mut queue = lock(&self.queues[at]);
-                if queue.closed || queue.active as f64 >= self.concurrent {
-                    None
-                } else {
-                    let message = queue.waiting.pop_front();
-                    queue.active += usize::from(message.is_some());
-                    message
-                }
-            };
-            let Some(message) = message else { break };
+        while let Some(message) = next_of(&self.queues[at], self.concurrent) {
             self.start(gateway, at, &message);
         }
         let changed = {
@@ -728,58 +796,28 @@ impl Connection {
         let Some((index, data)) = find(gateway, data) else {
             return self.done(gateway, at, true);
         };
-        let result = run(gateway, index, self.value.clone(), data, self.releases);
-        // `from(this.pickResult(result)).pipe(mergeAll())`
-        let picked = js::async_fn(async move { js::await_value(result).await });
-        let (connection, gateway) = (Arc::clone(self), Arc::clone(gateway));
-        promise::to_promise(picked).then(move |settled| {
-            if lock(&connection.queues[at]).closed {
-                return;
-            }
-            match settled {
-                Ok(Value::Observable(observable)) => connection.follow(&gateway, at, &observable),
-                Ok(value) => {
-                    connection.reply(&value);
-                    connection.done(&gateway, at, true);
-                }
-                Err(thrown) => {
-                    log::nest_caught(ADAPTER, &thrown);
-                    connection.done(&gateway, at, true);
-                }
-            }
-        });
-    }
-
-    /// A handler returned an Observable: each of its values is a reply.
-    fn follow(self: &Arc<Self>, gateway: &Arc<Gateway>, at: usize, observable: &Arc<Observable>) {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let sink = Arc::new(Replies {
+        // (The adapter passes the event behind the data.)
+        let event = gateway.handlers[index].message.clone();
+        let result = run(
+            gateway,
+            index,
+            self.value.clone(),
+            data,
+            event,
+            self.releases,
+        );
+        let answers = Answered {
             connection: Arc::downgrade(self),
             gateway: Arc::clone(gateway),
             at,
-            id,
-        });
-        let Some(stream) = observable.stream() else {
-            // Every Observable around a message handler is a stream (`next.handle()`, too).
-            let what = "an Observable of an HTTP route in a gateway".to_owned();
-            return sink.error(Thrown::unsupported(what));
+            id: self.next.fetch_add(1, Ordering::Relaxed),
         };
-        let subscription = stream.subscribe(sink);
-        if subscription.closed() {
-            return;
-        }
-        let mut queue = lock(&self.queues[at]);
-        if queue.closed {
-            drop(queue);
-            subscription.unsubscribe();
-        } else {
-            queue.streams.insert(id, subscription);
-        }
+        deliver(result, Arc::new(answers));
     }
 
-    /// The adapter's `onMessage()`. `undefined` and `null` are no reply.
+    /// The adapter's `onMessage()`.
     fn reply(&self, value: &Value) {
-        if value.is_nullish() || self.client.ready_state() != ReadyState::Open {
+        if self.client.ready_state() != ReadyState::Open {
             return;
         }
         match json::stringify(value) {
@@ -800,16 +838,38 @@ impl Connection {
     }
 }
 
-/// The subscriber of an Observable that a handler returned.
-struct Replies {
+/// A message of a client on its way back.
+struct Answered {
     connection: Weak<Connection>,
     gateway: Arc<Gateway>,
     at: usize,
     id: u64,
 }
 
-impl Replies {
-    fn ended(&self) {
+impl Answers for Answered {
+    fn adapter(&self) -> &'static str {
+        ADAPTER
+    }
+
+    fn over(&self) -> bool {
+        let connection = self.connection.upgrade();
+        connection.is_none_or(|connection| lock(&connection.queues[self.at]).closed)
+    }
+
+    fn answer(&self, value: Value) {
+        if let Some(connection) = self.connection.upgrade() {
+            connection.reply(&value);
+        }
+    }
+
+    fn keep(&self, stream: Arc<Subscription>) {
+        match self.connection.upgrade() {
+            Some(connection) => keep_stream(&connection.queues[self.at], self.id, stream),
+            None => stream.unsubscribe(),
+        }
+    }
+
+    fn done(&self) {
         if let Some(connection) = self.connection.upgrade() {
             lock(&connection.queues[self.at]).streams.remove(&self.id);
             connection.done(&self.gateway, self.at, true);
@@ -817,20 +877,69 @@ impl Replies {
     }
 }
 
+/// The adapter's end of a message that a handler got: what becomes of its answers.
+trait Answers: Send + Sync {
+    /// The context of the adapter's `Logger`.
+    fn adapter(&self) -> &'static str;
+    /// The client is gone, and nothing is answered any more.
+    fn over(&self) -> bool;
+    /// An answer; `undefined` and `null` are none.
+    fn answer(&self, value: Value);
+    /// Keeps the subscription of the Observable that the handler returned.
+    fn keep(&self, stream: Arc<Subscription>);
+    /// The message is handled.
+    fn done(&self);
+}
+
+/// `defer(() => transform(callback(...))).pipe(filter(notNil), catchError(log))` of both
+/// adapters, subscribed: answers with what the handler returned (`result`), or with each
+/// value of its Observable.
+fn deliver(result: Value, answers: Arc<dyn Answers>) {
+    // `from(this.pickResult(result)).pipe(mergeAll())`
+    let picked = js::async_fn(async move { js::await_value(result).await });
+    promise::to_promise(picked).then(move |settled| {
+        if answers.over() {
+            return;
+        }
+        let replies = Replies(Arc::clone(&answers));
+        match settled {
+            Ok(Value::Observable(observable)) => {
+                let Some(stream) = observable.stream() else {
+                    // Every Observable around a message handler is a stream (`next.handle()`,
+                    // too).
+                    let what = "an Observable of an HTTP route in a gateway".to_owned();
+                    return replies.error(Thrown::unsupported(what));
+                };
+                let subscription = stream.subscribe(Arc::new(replies));
+                if !subscription.closed() {
+                    answers.keep(subscription);
+                }
+            }
+            Ok(value) => {
+                replies.next(value);
+                replies.complete();
+            }
+            Err(thrown) => replies.error(thrown),
+        }
+    });
+}
+
+struct Replies(Arc<dyn Answers>);
+
 impl Sink for Replies {
     fn next(&self, value: Value) {
-        if let Some(connection) = self.connection.upgrade() {
-            connection.reply(&value);
+        if !value.is_nullish() {
+            self.0.answer(value);
         }
     }
 
     fn error(&self, thrown: Thrown) {
-        log::nest_caught(ADAPTER, &thrown);
-        self.ended();
+        log::nest_caught(self.0.adapter(), &thrown);
+        self.0.done();
     }
 
     fn complete(&self) {
-        self.ended();
+        self.0.done();
     }
 }
 
@@ -873,17 +982,20 @@ impl Call {
 }
 
 /// `WsProxy.create()`: the promise of what the handler returned, its errors handled.
+/// `extra`: what the adapter passes behind the client and the data.
 fn run(
     gateway: &Arc<Gateway>,
     index: usize,
     client: Value,
     data: Value,
+    extra: Value,
     releases: Releases,
 ) -> Value {
     let entry = &gateway.handlers[index];
     let message = Message {
         client,
         data,
+        extra,
         pattern: entry.message.clone(),
     };
     let route = Arc::clone(&entry.handler.route);
@@ -1227,10 +1339,15 @@ pub fn base_filter(exception: &Value, host: &Arc<ExecutionContext>) -> Outcome {
 /// `BaseWsExceptionFilter.handleError()`: tells the client.
 fn answer(thrown: &Thrown, host: &Arc<ExecutionContext>) -> Result<(), Thrown> {
     let message = host.message()?;
-    let Some(client) = node::opaque_of::<Client>(&message.client) else {
-        return Ok(());
-    };
+    #[cfg(feature = "socketio")]
+    let socket = io::client_of(&message.client);
+    let client = node::opaque_of::<Client>(&message.client);
     let send = |payload: Value| -> Result<(), Thrown> {
+        #[cfg(feature = "socketio")]
+        if let Some(socket) = &socket {
+            return socket.emit(&Value::str("exception"), vec![payload]);
+        }
+        let Some(client) = &client else { return Ok(()) };
         let message = Value::object(vec![("event", Value::str("exception")), ("data", payload)]);
         if let Some(text) = json::stringify(&message)? {
             client.send(Data::Text(&text));
@@ -1258,9 +1375,37 @@ fn answer(thrown: &Thrown, host: &Arc<ExecutionContext>) -> Result<(), Thrown> {
         fields.extend(cause.map(|cause| ("cause", cause)));
         Value::object(fields)
     };
-    let cause = Value::object(vec![("pattern", message.pattern), ("data", message.data)]);
+    let mut cause = vec![("pattern", message.pattern)];
+    // The client's binary data is not sent back to it.
+    if !holds_binary(&message.data) {
+        cause.push(("data", message.data));
+    }
+    let cause = Value::object(cause);
     // The data may nest too deep to be written.
     send(payload(Some(cause))).or_else(|_| send(payload(None)))
+}
+
+/// `holdsBinary()`: a `Buffer` or the like anywhere in the value. A message in JSON has none.
+fn holds_binary(value: &Value) -> bool {
+    let mut waiting = vec![value.clone()];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(value) = waiting.pop() {
+        let Some(address) = value.address() else {
+            continue;
+        };
+        if !seen.insert(address) {
+            continue;
+        }
+        match &value {
+            Value::Array(items) => waiting.extend(items.borrow().iter().cloned()),
+            _ if node::bytes_of(&value).is_some() => return true,
+            Value::Object(object) => {
+                waiting.extend(object.borrow().entries().map(|(_, item)| item.clone()));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The `IncomingMessage` that `handleConnection()` gets.
@@ -1427,9 +1572,14 @@ fn client_property(object: &Opaque, name: &str) -> Option<Outcome> {
     }
 }
 
-/// What translated code calls of `ws` and `@nestjs/websockets` ([`crate::packages::call`]).
+/// What translated code calls of `ws`, socket.io and `@nestjs/websockets`
+/// ([`crate::packages::call`]).
 pub fn call(function: &str, args: Vec<Value>) -> Outcome {
     match function {
+        #[cfg(feature = "socketio")]
+        "io.call" => io::call(args),
+        #[cfg(feature = "socketio")]
+        "io.acknowledge" => io::acknowledge(args),
         "ws.exception" => {
             let error = args.into_iter().next().unwrap_or(Value::Undefined);
             Ok(exception::caught(Thrown::ws_exception(error)))

@@ -1238,6 +1238,7 @@ impl<'a> Lowering<'a> {
                 params,
                 arity,
                 filters: self.filters(filters, module)?,
+                acknowledges: handler.acknowledges,
             });
         }
         Ok(lir::Gateway {

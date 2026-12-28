@@ -96,6 +96,9 @@ enum Host {
 pub struct Message {
     pub client: Value,
     pub data: Value,
+    /// What the adapter passes behind them: Socket.IO's acknowledgement (a function, or
+    /// `undefined`), or with `ws` the event.
+    pub extra: Value,
     /// What `@SubscribeMessage()` was given, or the hook's name.
     pub pattern: Value,
 }
@@ -367,8 +370,8 @@ pub enum Extract {
     Socket,
     /// `@MessageBody()`, or a property of it.
     Payload(Option<&'static str>),
-    /// The third argument of a message handler without parameter decorators: Socket.IO's
-    /// acknowledgement, which `ws` does not have.
+    /// `@Ack()` (Socket.IO), or the third argument of a message handler without parameter
+    /// decorators ([`Message::extra`]).
     Acknowledgement,
 }
 
@@ -384,7 +387,11 @@ impl Extract {
             Extract::Socket => context.message()?.client,
             Extract::Payload(None) => context.message()?.data,
             Extract::Payload(Some(key)) => payload_property(&context.message()?.data, key),
-            Extract::Acknowledgement => Value::Undefined,
+            // `args.find((arg) => isFunction(arg))`
+            Extract::Acknowledgement => match context.message()?.extra {
+                extra if extra.as_function().is_some() => extra,
+                _ => Value::Undefined,
+            },
         })
     }
 }

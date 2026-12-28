@@ -421,13 +421,15 @@ pub fn method(name: &str, timeout: &Arc<Timeout>, this: &Value) -> Option<Result
 /// process with status 1, whatever else is waiting. A refusal of nest-ultrafast is said
 /// so on a line of its own, and the process goes on, as for a job of @nestjs/schedule.
 pub fn uncaught(thrown: Thrown, from_promise: bool) {
+    uncaught_in("a timer callback", thrown, from_promise);
+}
+
+/// The same for `what` else the runtime calls.
+pub fn uncaught_in(what: &str, thrown: Thrown, from_promise: bool) {
     let text = match &thrown {
         Thrown::Exit(_) => return,
         Thrown::Unsupported(_) => {
-            eprintln!(
-                "nest-ultrafast: a timer callback stopped: {}",
-                thrown.report()
-            );
+            eprintln!("nest-ultrafast: {what} stopped: {}", thrown.report());
             return;
         }
         Thrown::String(text) if from_promise => format!(
@@ -443,7 +445,7 @@ pub fn uncaught(thrown: Thrown, from_promise: bool) {
         ))
         .to_string_lossy(),
         _ => format!(
-            "nest-ultrafast: a timer callback threw {}: an uncaught exception, which ends the process with status 1",
+            "nest-ultrafast: {what} threw {}: an uncaught exception, which ends the process with status 1",
             thrown.report()
         ),
     };

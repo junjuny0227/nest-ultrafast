@@ -32,7 +32,7 @@ import {
   isExpressRequestParameter,
   parameterName,
 } from './handler.mjs';
-import { GATEWAY_HELP, HOOKS, gatewayDecorator, readGatewayArguments, serverReader, websocketsDecorator } from './gateways.mjs';
+import { HOOKS, gatewayHelp, gatewayDecorator, readGatewayArguments, runsOnWs, serverReader, websocketsDecorator } from './gateways.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { SCHEMA_HELP, readSchema } from './standard-schema.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
@@ -818,7 +818,7 @@ class AppReader {
       if (other === decorator || other.nest?.name === 'Injectable') continue;
       if (!this.enhancerDecorator(other, enhanced, 'class')) bag.at(other.node, Code.DECORATOR, `\`@${other.text}\` is not supported yet`);
     }
-    const args = readGatewayArguments(checker, bag, decorator, (node) => compileInitializer(project, node, bag, decorator.node));
+    const args = readGatewayArguments(project, bag, decorator, (node) => compileInitializer(project, node, bag, decorator.node));
     return args && { ir: { ...args, ...enhanced, handlers: [], hookFilters: [] }, servers: [], pipes: enhanced.pipes, declaration };
   }
 
@@ -853,7 +853,7 @@ class AppReader {
       if (subscribe.includes(decorator)) continue;
       if (!this.enhancerDecorator(decorator, enhanced)) {
         const known = websocketsDecorator(checker, decorator);
-        bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported ${known ? `on a method${known === 'WebSocketServer' ? ': Nest sets a property' : ' yet'}` : 'on a method of a gateway yet'}`, { help: GATEWAY_HELP });
+        bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported ${known ? `on a method${known === 'WebSocketServer' ? ': Nest sets a property' : ' yet'}` : 'on a method of a gateway yet'}`, { help: gatewayHelp() });
         return null;
       }
     }
@@ -864,7 +864,7 @@ class AppReader {
     }
     const [decorator, ...more] = subscribe;
     const fail = (node, message) => {
-      bag.at(node, Code.DECORATOR, message, { help: GATEWAY_HELP });
+      bag.at(node, Code.DECORATOR, message, { help: gatewayHelp() });
       return null;
     };
     // (The decorators run bottom up, so the top one's message stays.)
@@ -874,9 +874,9 @@ class AppReader {
     const params = readMessageParams(this, member, owner.declaration, [...gateway.pipes, ...enhanced.pipes]);
     if (!message || !params) return null;
     const locals = params.locals;
-    const body = compileFunction(project, member, locals, bag, owner, { message: true, clients: params.clients });
+    const body = compileFunction(project, member, locals, bag, owner, { message: true, clients: params.clients, acks: params.acks });
     if (!body) return null;
-    gateway.ir.handlers.push({ method: name, message, params: params.ir, ...enhanced });
+    gateway.ir.handlers.push({ method: name, message, params: params.ir, ...enhanced, ...(params.acknowledges ? { acknowledges: true } : {}) });
     return { name, params: locals.map(([, local]) => local), async: isAsync(member), body, source: bag.source(member.name) };
   }
 
@@ -885,7 +885,7 @@ class AppReader {
     const decorators = gateway ? this.decorators(member) : [];
     const server = decorators.find((d) => websocketsDecorator(this.checker, d) === 'WebSocketServer');
     if (!server) return false;
-    const fail = (node, message) => this.bag.at(node, Code.DECORATOR, message, { help: GATEWAY_HELP });
+    const fail = (node, message) => this.bag.at(node, Code.DECORATOR, message, { help: gatewayHelp() });
     if (server.args?.length !== 0) fail(server.node, '`@WebSocketServer` must be called without arguments: `@WebSocketServer()`');
     else if (decorators.length > 1) fail(decorators.find((d) => d !== server).node, 'a property with `@WebSocketServer()` may have no other decorator here');
     else if (!ts.isIdentifier(member.name) || !parameterName(member.name)) fail(member.name, 'fields need a plain ASCII identifier name here');
@@ -1087,7 +1087,7 @@ class AppReader {
           packageDecorators.push(read.method);
         }
       }
-      const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0 });
+      const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0, servers: gateway && member.name.text === 'afterInit' ? 1 : 0 });
       // Decorators apply bottom up, and each appends its entry to the method's metadata.
       if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
       if (method) methods.push(method);
@@ -1240,7 +1240,7 @@ class AppReader {
         else if (read?.metadata) bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` is supported on controllers and route handlers only`);
         else if (read) packageDecorators.push(read.method);
       }
-      const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0 });
+      const method = this.method(member, owner, { clients: gateway && HOOKS.has(member.name.text) ? 1 : 0, servers: gateway && member.name.text === 'afterInit' ? 1 : 0 });
       if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
       if (method) methods.push(method);
     }
@@ -1322,7 +1322,7 @@ class AppReader {
   }
 
   /** A method without a route decorator: a helper, a service method or a lifecycle hook. */
-  method(member, owner, { clients = 0 } = {}) {
+  method(member, owner, { clients = 0, servers = 0 } = {}) {
     const params = [];
     const kinds = [];
     for (const parameter of member.parameters) {
@@ -1330,6 +1330,8 @@ class AppReader {
         this.bag.at(ts.getDecorators(parameter)[0], Code.DECORATOR, 'parameter decorators are supported on route handlers only');
         return null;
       }
+      // `handleConnection(client, ...args)` as Nest declares it, with `args` left alone.
+      if (clients > 0 && parameter.dotDotDotToken && ts.isIdentifier(parameter.name) && !(member.body && this.references(member.body, resolveSymbol(this.checker, parameter.name), member.name.text))) continue;
       // A default value or a pattern: a hidden parameter that the body's prologue binds.
       const hidden = hiddenParameter(parameter, params.length);
       if (hidden) {
@@ -1359,6 +1361,8 @@ class AppReader {
     const body = compileFunction(this.project, member, params, this.bag, owner, {
       hook: clients > 0,
       clients: params.slice(0, clients).map(([symbol]) => symbol),
+      // `afterInit(server)`
+      servers: params.slice(0, servers).map(([symbol]) => symbol),
       // `handleConnection(client, request)`
       requests: clients > 0 && member.name.text === 'handleConnection' ? params.slice(1, 2).map(([symbol]) => symbol) : [],
     });
@@ -1481,7 +1485,7 @@ class AppReader {
       ? { package: 'it is part of a package that reads an HTTP request', parseFilePipe: 'a message has no uploaded files', standardSchemaSerializer: 'it is reproduced for HTTP routes only' }[enhancer.kind] ?? this.httpOnly.get(enhancer.class)
       : this.gatewayOnly.get(enhancer.class);
     if (!why) return true;
-    this.bag.at(node, Code.DECORATOR, `\`${unwrapExpression(node).getText()}\` is not supported ${gateway ? 'on a gateway' : 'on an HTTP route'}: ${why}`, { help: gateway ? GATEWAY_HELP : ENHANCER_HELP });
+    this.bag.at(node, Code.DECORATOR, `\`${unwrapExpression(node).getText()}\` is not supported ${gateway ? 'on a gateway' : 'on an HTTP route'}: ${why}`, { help: gateway ? gatewayHelp() : ENHANCER_HELP });
     return false;
   }
 
@@ -2496,20 +2500,23 @@ function readHeader(decorator, bag) {
 
 /** The handler's parameters: one `@Param`/`@Query`/`@Body`/`@Headers` decorator each. */
 /**
- * The parameters of a `@SubscribeMessage()` method (M24): `{ ir, locals, clients }`, by
- * position. Without a decorator on any of them, Nest passes the client, the data and an
+ * The parameters of a `@SubscribeMessage()` method (M24): `{ ir, locals, clients, acks,
+ * acknowledges }`, by position. Without a decorator on any of them, Nest passes the client, the data and an
  * acknowledgement (`undefined` with `ws`); beside a decorated one, the others get nothing.
  */
 function readMessageParams(reader, method, host, pipes) {
   const { checker, bag } = reader;
   const fail = (node, message) => {
-    bag.at(node, Code.HANDLER_PARAMETERS, message, { help: GATEWAY_HELP });
+    bag.at(node, Code.HANDLER_PARAMETERS, message, { help: gatewayHelp() });
     return null;
   };
   const decorated = method.parameters.some((p) => ts.getDecorators(p)?.length);
   const ir = [];
   const locals = [];
   const clients = [];
+  const acks = [];
+  const ws = runsOnWs(reader.project.program);
+  let acknowledges = false;
   let ok = true;
   for (const [index, parameter] of method.parameters.entries()) {
     const decorators = (ts.getDecorators(parameter) ?? []).map((d) => describeDecorator(checker, d));
@@ -2525,9 +2532,20 @@ function readMessageParams(reader, method, host, pipes) {
       const [decorator] = decorators;
       const custom = decorator.nest ? null : paramDecoratorOf(checker, decorator.callee);
       const kind = custom ? 'Custom' : websocketsDecorator(checker, decorator);
-      if (kind === 'Ack') return fail(decorator.node, '`@Ack()` is not supported: an acknowledgement is part of Socket.IO, and with `WsAdapter` the parameter is `undefined`');
+      if (kind === 'Ack' && ws) return fail(decorator.node, '`@Ack()` is not supported: an acknowledgement is part of Socket.IO, and with `WsAdapter` the parameter is `undefined`');
+      if (kind === 'Ack') {
+        if (decorator.args === null || decorator.args.length > 0) return fail(decorator.node, '`@Ack()` is called without arguments: `@Ack()`');
+        const { declaration, ...metatype } = reader.metatype(host, parameter);
+        // Nest hands it to the pipes of the method as a `custom` parameter.
+        if (declaration) reader.typedParams.push({ node: parameter, declaration, pipes, custom: true });
+        acknowledges = true;
+        if (symbol) acks.push(symbol);
+        ir.push({ name, decorator: 'Acknowledgement', key: null, pipes: [], metatype });
+        locals.push([symbol, name, 'value', hidden ? parameter : undefined]);
+        continue;
+      }
       if (!custom && !['MessageBody', 'ConnectedSocket'].includes(kind)) {
-        return fail(decorator.node, `\`@${decorator.text}()\` reads an HTTP request: the parameters of a message handler take \`@MessageBody()\` and \`@ConnectedSocket()\``);
+        return fail(decorator.node, `\`@${decorator.text}()\` reads an HTTP request: the parameters of a message handler take \`@MessageBody()\`${ws ? '' : ', `@Ack()`'} and \`@ConnectedSocket()\``);
       }
       if (decorator.args === null) return fail(decorator.node, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``);
       if (kind === 'ConnectedSocket' && decorator.args.length > 0) return fail(decorator.args[0], 'pipes of `@ConnectedSocket()` are not supported yet');
@@ -2544,6 +2562,7 @@ function readMessageParams(reader, method, host, pipes) {
       param = { name, decorator: place, key: null, pipes: [], metatype };
     }
     if (param?.decorator === 'ConnectedSocket' && symbol) clients.push(symbol);
+    if (param?.decorator === 'Acknowledgement' && symbol && !ws) acks.push(symbol);
     ir.push(param);
     locals.push([symbol, name, 'value', hidden ? parameter : undefined]);
   }
@@ -2554,7 +2573,7 @@ function readMessageParams(reader, method, host, pipes) {
   }
   // A class of a package as a type (`client: WebSocket` of a value import) is what a
   // `ValidationPipe` would validate the client as.
-  return ok ? { ir, locals, clients } : null;
+  return ok ? { ir, locals, clients, acks, acknowledges } : null;
 }
 
 function readParams(reader, method, host, routePipes) {

@@ -45,7 +45,7 @@ import { Code } from './diagnostics.mjs';
 import { FASTIFY_REQUEST_HELP, fastifyRequestProblem, onFastify } from './fastify.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { gatewayCall, gatewayMember, gatewayObjectName, gatewaySetter, readsServerField, serverReader, usesGateways } from './gateways.mjs';
+import { gatewayCall, gatewayMember, gatewayObjectName, gatewaySetter, joinsAtOnce, readsServerField, runsOnWs, serverReader, usesGateways } from './gateways.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
 import { compiledFile, isImportMetaUrl } from './packages/values.mjs';
 import { isEsmFile } from './loadorder.mjs';
@@ -395,7 +395,7 @@ export function compileEntry({ program, checker }, entryFile, statements, bag, {
   return { id };
 }
 
-export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false, message = false, hook = false, clients = [], requests = [] } = {}) {
+export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false, message = false, hook = false, clients = [], servers = [], acks = [], requests = [] } = {}) {
   if (method.asteriskToken) {
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
@@ -414,6 +414,8 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   const returnsObservable = sse || params.some(([, , kind]) => kind === 'callHandler') || (streams && (message || Boolean(typed)));
   const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable, response, sse, streams, message });
   compiler.clients = new Set(clients);
+  compiler.servers = new Set(servers);
+  compiler.acks = new Set(acks);
   compiler.requests = new Set(requests);
   compiler.assigned = assignedSymbols(checker, method.body);
   compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
@@ -975,6 +977,9 @@ class Compiler {
     this.clients = new Set();
     /** Parameters that hold the request of `handleConnection()`, typed or not (M24). */
     this.requests = new Set();
+    /** `afterInit(server)`, and the acknowledgements of a message handler (Socket.IO). */
+    this.servers = new Set();
+    this.acks = new Set();
     /** Symbols the function assigns somewhere. */
     this.assigned = new Set();
     /** The locals of enclosing functions each arrow being read uses: `{ depth, names }`. */
@@ -1491,7 +1496,9 @@ class Compiler {
       if (link.questionDotToken) break;
       link = unwrap(link.expression);
     }
-    if (ts.isCallExpression(link)) throw new Unsupported(link, 'optional calls (`f?.()`) are not supported yet', SUBSET_HELP);
+    // `ack?.(value)`: only a client that wants an answer has one.
+    const ack = ts.isCallExpression(link) && ts.isIdentifier(unwrap(link.expression)) && this.acks.has(resolveSymbol(this.checker, unwrap(link.expression)));
+    if (ts.isCallExpression(link) && !ack) throw new Unsupported(link, 'optional calls (`f?.()`) are not supported yet', SUBSET_HELP);
     const receiver = unwrap(link.expression);
     // `e?.message` of a `catch (e)` binding: a caught error is never `null` or `undefined`
     // (only errors are thrown in the supported subset).
@@ -1891,7 +1898,7 @@ class Compiler {
       if (source) return source;
     }
     if (this.appSymbol && ts.isAwaitExpression(node) && this.isAppGetUrl(node.expression)) return { kind: 'appUrl' };
-    if (!promiseOk && !ts.isAwaitExpression(node) && isPromiseType(this.checker.getTypeAtLocation(node))) {
+    if (!promiseOk && !ts.isAwaitExpression(node) && isPromiseType(this.checker.getTypeAtLocation(node)) && !(ts.isCallExpression(node) && joinsAtOnce(this.gatewayContext(), node))) {
       const method = this.calledAsyncMethod(node);
       throw new Unsupported(
         node,
@@ -2650,14 +2657,18 @@ class Compiler {
     return {
       checker: this.checker,
       clients: this.clients,
+      servers: this.servers,
+      acks: this.acks,
       requests: this.requests,
       gateways: usesGateways(this.program),
+      io: usesGateways(this.program) && !runsOnWs(this.program),
+      functionValue: (node, options) => this.functionValue(node, options),
       symbolOf: (node) => resolveSymbol(this.checker, node),
       expression: (node) => this.expression(node),
     };
   }
 
-  /** Refuses `node` where its text would be an object of `ws` (`what`: the use). */
+  /** Refuses `node` where its text would be an object of `ws` or socket.io (`what`: the use). */
   notGatewayObject(node, what) {
     const object = gatewayObjectName(this.gatewayContext(), node);
     if (object) throw new Unsupported(node, `${what} ${object} is not supported: its internal fields are not reproduced`, SUBSET_HELP);
@@ -2872,7 +2883,7 @@ class Compiler {
   }
 
   call(node) {
-    if (node.questionDotToken) throw new Unsupported(node, 'optional calls are not supported');
+    if (node.questionDotToken && !this.chainLinks.has(node)) throw new Unsupported(node, 'optional calls are not supported');
     for (const arg of node.arguments) {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
