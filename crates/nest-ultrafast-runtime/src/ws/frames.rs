@@ -402,6 +402,7 @@ fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
+#[cfg(feature = "socketio")]
 pub(crate) fn message(data: &[u8], binary: bool) -> Vec<u8> {
     frame(if binary { BINARY } else { TEXT }, data)
 }
