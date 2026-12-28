@@ -753,6 +753,28 @@ fn entities_are_objects_of_their_class() {
     ));
 }
 
+/// The names of a request's properties agree: the frontend's, which refuses them where it
+/// sees the request, and the runtime's, which does it for one passed on as `any`.
+#[test]
+fn request_names_agree() {
+    use nest_ultrafast_runtime::request::{EXPRESS_NAMES, FASTIFY_NAMES};
+    for (file, list, names) in [
+        (
+            "handler.mjs",
+            "const EXPRESS_REQUEST_NAMES = ",
+            EXPRESS_NAMES,
+        ),
+        ("fastify.mjs", "const REQUEST_NAMES = ", FASTIFY_NAMES),
+    ] {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/lib/");
+        let source = std::fs::read_to_string(format!("{path}{file}")).unwrap();
+        let start = source.find(list).unwrap();
+        let end = start + source[start..].find("]);").unwrap();
+        let frontend: Vec<&str> = source[start..end].split('\'').skip(1).step_by(2).collect();
+        assert_eq!(frontend, names, "{file}");
+    }
+}
+
 /// The three lists of built-ins agree: the frontend's registry (`SUPPORTED` in
 /// frontend/lib/builtins.mjs), the LIR's `BUILTINS` (what `verify` accepts) and the
 /// runtime's `IDS` (what `builtins::call` runs).

@@ -454,6 +454,7 @@ impl Request {
                     return self.fastify_object(query);
                 }
                 let mut object = Object::new();
+                object.make_request(false);
                 let url = Value::String(JsString::from(self.head.original_url.as_str()));
                 object.set(JsString::from("method"), Value::str(&self.head.method));
                 object.set(JsString::from("url"), url.clone());
@@ -509,7 +510,7 @@ impl Request {
             host.split(':').next().unwrap_or_default()
         };
         let url = Value::str(&self.head.original_url);
-        Value::object(vec![
+        let request = Value::object(vec![
             ("params", self.params()),
             ("query", query.clone()),
             ("body", self.body.clone()),
@@ -521,7 +522,11 @@ impl Request {
             ("host", Value::str(&host)),
             ("hostname", Value::str(hostname)),
             ("protocol", Value::str("http")),
-        ])
+        ]);
+        if let Value::Object(object) = &request {
+            object.borrow().make_request(true);
+        }
+        request
     }
 
     /// `request.ip` on Fastify: the socket's address.
@@ -643,26 +648,240 @@ impl Request {
     }
 }
 
+/// Every property name of an Express 5 `req` on Node 22 to 26, own and inherited (the
+/// frontend's `EXPRESS_REQUEST_NAMES`).
+pub const EXPRESS_NAMES: &[&str] = &[
+    "_addHeaderLine",
+    "_addHeaderLineDistinct",
+    "_addHeaderLines",
+    "_consuming",
+    "_destroy",
+    "_dump",
+    "_dumpAndCloseReadable",
+    "_dumped",
+    "_events",
+    "_eventsCount",
+    "_maxListeners",
+    "_parsedUrl",
+    "_parsedOriginalUrl",
+    "_read",
+    "_readableState",
+    "_undestroy",
+    "aborted",
+    "accepts",
+    "acceptsCharsets",
+    "acceptsEncodings",
+    "acceptsLanguages",
+    "addListener",
+    "app",
+    "baseUrl",
+    "body",
+    "client",
+    "closed",
+    "complete",
+    "compose",
+    "connection",
+    "destroy",
+    "destroyed",
+    "drop",
+    "emit",
+    "errored",
+    "eventNames",
+    "every",
+    "filter",
+    "find",
+    "flatMap",
+    "forEach",
+    "fresh",
+    "get",
+    "getMaxListeners",
+    "header",
+    "headers",
+    "headersDistinct",
+    "host",
+    "hostname",
+    "httpVersion",
+    "httpVersionMajor",
+    "httpVersionMinor",
+    "ip",
+    "ips",
+    "is",
+    "isPaused",
+    "iterator",
+    "joinDuplicateHeaders",
+    "listenerCount",
+    "listeners",
+    "map",
+    "method",
+    "next",
+    "off",
+    "on",
+    "once",
+    "originalUrl",
+    "params",
+    "path",
+    "pause",
+    "pipe",
+    "prependListener",
+    "prependOnceListener",
+    "protocol",
+    "push",
+    "query",
+    "range",
+    "rawHeaders",
+    "rawListeners",
+    "rawTrailers",
+    "read",
+    "readable",
+    "readableAborted",
+    "readableBuffer",
+    "readableDidRead",
+    "readableEncoding",
+    "readableEnded",
+    "readableFlowing",
+    "readableHighWaterMark",
+    "readableLength",
+    "readableObjectMode",
+    "reduce",
+    "removeAllListeners",
+    "removeListener",
+    "res",
+    "resume",
+    "route",
+    "secure",
+    "setEncoding",
+    "setMaxListeners",
+    "setTimeout",
+    "signal",
+    "socket",
+    "some",
+    "stale",
+    "statusCode",
+    "statusMessage",
+    "subdomains",
+    "take",
+    "toArray",
+    "trailers",
+    "trailersDistinct",
+    "unpipe",
+    "unshift",
+    "upgrade",
+    "url",
+    "wrap",
+    "xhr",
+];
+
+/// Every property name of a `FastifyRequest` without plugins (`REQUEST_NAMES` of the
+/// frontend's fastify.mjs).
+pub const FASTIFY_NAMES: &[&str] = &[
+    "additionalHeaders",
+    "body",
+    "compileValidationSchema",
+    "getDecorator",
+    "getValidationFunction",
+    "headers",
+    "host",
+    "hostname",
+    "id",
+    "ip",
+    "is404",
+    "log",
+    "mediaType",
+    "method",
+    "originalUrl",
+    "params",
+    "port",
+    "protocol",
+    "query",
+    "raw",
+    "routeOptions",
+    "server",
+    "setDecorator",
+    "signal",
+    "socket",
+    "url",
+    "validateInput",
+    "validationError",
+];
+
+/// Whether the framework's request has a property `key`.
+pub(crate) fn has(fastify: bool, key: &JsString) -> bool {
+    let names = if fastify {
+        FASTIFY_NAMES
+    } else {
+        EXPRESS_NAMES
+    };
+    key.eq_str(QUERY_STRING_KEY) || names.iter().any(|name| key.eq_str(name))
+}
+
+/// `request[key]` of a request object ([`Object::request`]) without such a property. The
+/// frontend refuses the framework's properties that are not reproduced where it knows the
+/// request; this is for one passed on as `any`.
+pub(crate) fn missing(request: &Object, key: &JsString) -> crate::Outcome {
+    let express = request.request() == Some(false);
+    if express && key.eq_str("query") && request.get(&JsString::from(QUERY_STRING_KEY)).is_some() {
+        return Ok(query_of(request));
+    }
+    if express && key.eq_str("path") && request.get(&JsString::from("url")).is_some() {
+        return path_of(request);
+    }
+    if has(!express, key) {
+        return Err(crate::Thrown::unsupported(format!(
+            "reading `{key}` of the request"
+        )));
+    }
+    Ok(Value::Undefined)
+}
+
+/// Refuses `object[key] = ...` for a request object and a property of the framework's.
+pub(crate) fn writable(object: &Object, key: &JsString) -> Result<(), crate::Thrown> {
+    match object.request() {
+        Some(fastify) if has(fastify, key) => Err(crate::Thrown::unsupported(format!(
+            "assigning `{key}` of the request"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// `req.url` while Express runs what is mounted at a path.
+pub(crate) fn set_url(request: &Value, url: &str) {
+    if let Value::Object(object) = request {
+        object.borrow().set(JsString::from("url"), Value::str(url));
+    }
+}
+
 /// `request.query` on the object of [`Request::js_object`]: Express parses the query
 /// string again on every read, so each read is a new object.
 pub fn request_query(request: &Value) -> Result<Value, crate::js::TypeError> {
-    if !crate::settings::query_parser() {
-        return Ok(Value::from_object(Object::new()));
+    match request {
+        Value::Object(object) => Ok(query_of(&object.borrow())),
+        _ => request.get(&JsString::from("query")),
     }
-    let qs = request.get(&JsString::from(QUERY_STRING_KEY))?;
-    let qs = match qs {
-        Value::String(qs) => qs,
-        _ => JsString::default(),
-    };
-    Ok(Value::from_object(querystring::parse(&qs)))
+}
+
+fn query_of(request: &Object) -> Value {
+    if !crate::settings::query_parser() {
+        return Value::from_object(Object::new());
+    }
+    Value::from_object(match request.get(&JsString::from(QUERY_STRING_KEY)) {
+        Some(Value::String(qs)) => querystring::parse(qs),
+        _ => querystring::parse(&JsString::default()),
+    })
 }
 
 /// `request.path` on the object of [`Request::js_object`]: Express's getter,
 /// `parseurl(req).pathname`. A target `parseurl` hands to Node's legacy `url.parse()`
 /// (one with `#`, spaces or not starting with `/`) is not reproduced.
 pub fn request_path(request: &Value) -> Result<Value, crate::Thrown> {
-    let url = match crate::js::get(request, "url")? {
-        Value::String(url) => url.to_string_lossy(),
+    match request {
+        Value::Object(object) => path_of(&object.borrow()),
+        _ => crate::js::get(request, "path"),
+    }
+}
+
+fn path_of(request: &Object) -> crate::Outcome {
+    let url = match request.get(&JsString::from("url")) {
+        Some(Value::String(url)) => url.to_string_lossy(),
         _ => String::new(),
     };
     let legacy = ['\t', '\n', '\u{c}', '\r', ' ', '#', '\u{a0}', '\u{feff}'];
@@ -674,4 +893,51 @@ pub fn request_path(request: &Value) -> Result<Value, crate::Thrown> {
     Ok(Value::str(
         url.split_once('?').map_or(url.as_str(), |(path, _)| path),
     ))
+}
+
+#[cfg(test)]
+mod passed_on {
+    use super::*;
+    use crate::js;
+
+    fn request(fastify: bool) -> Value {
+        let mut object = Object::new();
+        object.make_request(fastify);
+        object.set(JsString::from("url"), Value::str("/a/b?c=1"));
+        if !fastify {
+            object.set(JsString::from(QUERY_STRING_KEY), Value::str("c=1"));
+        }
+        Value::from_object(object)
+    }
+
+    fn unsupported<T>(result: Result<T, crate::Thrown>) -> bool {
+        matches!(result, Err(crate::Thrown::Unsupported(_)))
+    }
+
+    #[test]
+    fn a_property_that_is_not_reproduced_never_reads_as_undefined() {
+        for (fastify, names) in [(false, EXPRESS_NAMES), (true, FASTIFY_NAMES)] {
+            let request = &request(fastify);
+            for name in names {
+                let read = js::get(request, name);
+                let known = *name == "url" || (!fastify && ["query", "path"].contains(name));
+                assert_eq!(unsupported(read), !known, "{name}");
+                assert!(unsupported(js::set(request, name, Value::Null)), "{name}");
+            }
+            assert!(matches!(js::get(request, "user"), Ok(Value::Undefined)));
+            js::set(request, "user", Value::Null).unwrap();
+            assert!(matches!(js::get(request, "user"), Ok(Value::Null)));
+        }
+    }
+
+    #[test]
+    fn a_copy_has_the_applications_own_properties_and_refuses_the_rest() {
+        let request = request(false);
+        js::set(&request, "user", Value::Bool(true)).unwrap();
+        let copy = js::syntax::object_rest(&request, &[]);
+        assert!(matches!(js::get(&copy, "user"), Ok(Value::Bool(true))));
+        assert!(unsupported(js::get(&copy, "url")));
+        assert!(unsupported(js::get(&copy, "query")));
+        assert!(js::json_stringify(&request).is_err());
+    }
 }

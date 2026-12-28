@@ -202,7 +202,8 @@ pub fn get_checked(object: &Value, key: &str, prototypes: &[Prototype]) -> Resul
                 let target = target.borrow();
                 let own = target.get(&JsString::from(key)).is_some();
                 let getter = target.class().and_then(|class| class.getter(key)).is_some()
-                    || target.node().is_some();
+                    || target.node().is_some()
+                    || target.request().is_some();
                 (own, target.is_plain(), getter)
             };
             if own || plain || getter {
@@ -267,7 +268,11 @@ pub fn object_assign(target: &Value, sources: &[Value]) -> Result<Value, Thrown>
         let mut copied = Object::new();
         spread_into(&mut copied, source);
         let mut object = object.borrow();
+        if let Some(fastify) = copied.request() {
+            object.make_request(fastify);
+        }
         for (key, value) in copied.entries() {
+            crate::request::writable(&object, key)?;
             if let Some(error) = getter_only(&object, key) {
                 return Err(error.into());
             }
@@ -368,6 +373,7 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
             if let Some(error) = getter_only(&target, &key) {
                 return Err(error.into());
             }
+            crate::request::writable(&target, &key)?;
             if let Some(node::NodeObject::Opaque(opaque)) = target.node()
                 && let Some(assign) = opaque.assign
                 && assign(opaque, &key.to_string_lossy(), &value)
@@ -440,11 +446,18 @@ pub fn spread_into(target: &mut Object, source: &Value) {
     }
     match source {
         Value::Object(object) => {
+            let object = object.borrow();
+            let request = object.request();
             let entries: Vec<(JsString, Value)> = object
-                .borrow()
                 .entries()
+                // Of a request only the application's own: the rest is refused when read.
+                .filter(|(key, _)| request.is_none_or(|f| !crate::request::has(f, key)))
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
+            drop(object);
+            if let Some(fastify) = request {
+                target.make_request(fastify);
+            }
             for (key, value) in entries {
                 target.set(key, value);
             }

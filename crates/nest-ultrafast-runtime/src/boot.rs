@@ -764,19 +764,15 @@ pub(crate) fn run_middleware(
     args.push(Value::Undefined);
     let original = express.head().original_url.clone();
     let stripped = mounts.and_then(|mounts| strip_mount(mounts, &original));
-    if let Some(url) = &stripped
-        && let Err(thrown) = js::set(&req, "url", Value::str(url))
-    {
-        return Flow::Error(Error::Thrown(thrown));
+    if let Some(url) = &stripped {
+        crate::request::set_url(&req, url);
     }
     let previous = NEXT.with(|slot| slot.borrow_mut().replace(Next::Waiting));
     let outcome = function.call(args);
     js::run_microtasks();
     let called = NEXT.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), previous));
-    if stripped.is_some()
-        && let Err(thrown) = js::set(&req, "url", Value::str(&original))
-    {
-        return Flow::Error(Error::Thrown(thrown));
+    if stripped.is_some() {
+        crate::request::set_url(&req, &original);
     }
     let ended = express.ended();
     // A throw, or a rejection, is `next(err)`.

@@ -539,7 +539,11 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   (`req.headers[name]`, `referer` and `referrer` both ways, as Express), Express's
   getters `ip`, `ips`, `protocol`, `secure` and `hostname` (M15 B2, under the
   application's `trust proxy`; `@Ip()` is `req.ip`) and the
-  properties the application sets (`req.user`). The response object of `@Res()` may
+  properties the application sets (`req.user`). The build refuses any other property of
+  Express's or Fastify's request where it knows the request; where the code passed it on
+  as `any` (`log(request)`, a value in an array), reading one (`reading `socket` of the
+  request`), setting one, printing the request or making JSON of it answers a 500 and logs
+  why, and `query` and `path` are Express's getters there too. The response object of `@Res()` may
   only be the receiver of its methods, called as a statement (also chained:
   `res.status(201).json(value);`): `status(code)` (Express's `TypeError`/`RangeError`
   for a code that is not an integer from 100 to 999), `setHeader(name, value)`,

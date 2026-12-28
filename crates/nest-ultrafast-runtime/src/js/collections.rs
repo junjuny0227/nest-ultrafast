@@ -347,6 +347,8 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
         }
     } else if object.cursor().is_some() {
         (ITERATOR_NAMES, "an iterator")
+    } else if object.request().is_some() {
+        return Some(crate::request::missing(object, key));
     } else {
         return super::node::property(object, key);
     };

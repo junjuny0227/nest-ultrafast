@@ -1023,6 +1023,11 @@ pub fn to_string(object: &Object) -> Option<JsString> {
 /// `Buffer` is `{ type: 'Buffer', data: [...] }`, a `URL` its href, `URLSearchParams`
 /// `{}`; a `Hash` (a stream with many own properties) is refused.
 pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
+    if object.request().is_some() {
+        return Some(Err(Thrown::unsupported(
+            "the request object in JSON (a circular structure in Node)".to_owned(),
+        )));
+    }
     Some(match object.node()? {
         NodeObject::Buffer(bytes) => Ok(buffer_json(bytes)),
         NodeObject::Hash(_) | NodeObject::Opaque(_) | NodeObject::Timeout(_) => {
@@ -1112,6 +1117,9 @@ pub fn unprintable(value: &Value) -> Option<String> {
                 let object = object.borrow();
                 if object.thrown().is_some() && !top {
                     return Some("printing a caught error inside another value".to_owned());
+                }
+                if object.request().is_some() {
+                    return Some("printing the request object".to_owned());
                 }
                 if object.injected_instance().is_some() {
                     return Some("printing an object nest-ultrafast holds by reference (an injected instance, a TypeORM query builder): its fields are not reproduced".to_owned());

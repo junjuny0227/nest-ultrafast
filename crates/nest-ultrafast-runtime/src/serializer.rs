@@ -112,6 +112,10 @@ fn transform_value(value: &Value, ancestors: &mut Ancestors) -> Result<Value, Th
         Value::Object(_) if value.date_value().is_some() => {
             Ok(Value::date(value.date_value().unwrap_or(f64::NAN)))
         }
+        Value::Object(object) if object.borrow().request().is_some() => Err(Thrown::unsupported(
+            "the request object in a response that `ClassSerializerInterceptor` transforms"
+                .to_owned(),
+        )),
         // `value instanceof Buffer`: `Buffer.from(value)`.
         Value::Object(object) if object.borrow().node().is_some() => {
             match js::node::bytes_of(value) {

@@ -74,5 +74,7 @@
   {"name": "optional ParseBoolPipe parses false", "method": "GET", "path": "/items/flag?on=false"},
   {"name": "ParseFloatPipe errorHttpStatusCode 502", "method": "GET", "path": "/items/ratio?r=abc"},
   {"name": "ParseFloatPipe optional: false rejects a missing value", "method": "GET", "path": "/items/ratio"},
-  {"name": "ParseFloatPipe parses a float", "method": "GET", "path": "/items/ratio?r=2.5e1"}
+  {"name": "ParseFloatPipe parses a float", "method": "GET", "path": "/items/ratio?r=2.5e1"},
+  {"name": "the request passed to helpers as any", "method": "GET", "path": "/passed/7?a=1&b=2"},
+  {"name": "the request passed to helpers as any, no query", "method": "GET", "path": "/passed/7"}
 ]

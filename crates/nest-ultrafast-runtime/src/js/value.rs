@@ -260,6 +260,10 @@ pub enum ClassRef {
     /// `selected`: a standalone application context `app.select()` returned, which Nest
     /// does not wrap in its exception proxy (no `ExceptionsZone` around its methods).
     App { selected: bool },
+    /// The request object of Express or Fastify, or a copy of one (`{ ...request }`): it
+    /// has the properties that are reproduced and the application's own, and reading any
+    /// other of the framework's is refused ([`crate::request::missing`]).
+    Request { fastify: bool },
 }
 
 impl Object {
@@ -337,7 +341,8 @@ impl Object {
                 | ClassRef::Iterator(_)
                 | ClassRef::Node(_)
                 | ClassRef::Function(_)
-                | ClassRef::App { .. },
+                | ClassRef::App { .. }
+                | ClassRef::Request { .. },
             )
             | None => None,
         }
@@ -517,6 +522,7 @@ impl Object {
                     | ClassRef::Stack(_)
                     | ClassRef::Response(_)
                     | ClassRef::Injected(_)
+                    | ClassRef::Request { .. }
                     // A `Buffer` has its indices, a `Hash` the properties of a stream.
                     | ClassRef::Node(
                         super::node::NodeObject::Buffer(_)
@@ -537,6 +543,19 @@ impl Object {
     /// of a class, whose prototype could have methods of any name.
     pub fn is_plain(&self) -> bool {
         self.class.is_none()
+    }
+
+    /// Makes the object a request object ([`ClassRef::Request`]).
+    pub(crate) fn make_request(&mut self, fastify: bool) {
+        self.class = Some(ClassRef::Request { fastify });
+    }
+
+    /// Whether the object is a request object, and then whether it is Fastify's.
+    pub fn request(&self) -> Option<bool> {
+        match self.class {
+            Some(ClassRef::Request { fastify }) => Some(fastify),
+            _ => None,
+        }
     }
 
     /// The application object `NestFactory.create()` resolves to.
