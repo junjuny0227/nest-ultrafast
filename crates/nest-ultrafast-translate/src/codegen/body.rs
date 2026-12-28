@@ -1078,7 +1078,7 @@ impl<'p> Printer<'p> {
                 b.stack.push(Operand::expr(format!("s{param}.request()")))
             }
             Op::ContextStatus { param } => {
-                b.stack.push(Operand::expr(format!("s{param}.status_code()")))
+                b.stack.push(Operand::expr(format!("s{param}.status_code()?")))
             }
             Op::ContextMessage { param, part } => {
                 let read = match part {

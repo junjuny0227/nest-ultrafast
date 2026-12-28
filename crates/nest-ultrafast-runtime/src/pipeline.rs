@@ -156,10 +156,10 @@ impl ExecutionContext {
     }
 
     /// `context.switchToHttp().getResponse().statusCode`
-    pub fn status_code(&self) -> Value {
+    pub fn status_code(&self) -> Outcome {
         match &self.host {
-            Host::Http(request) => Value::Number(f64::from(request.status_code())),
-            Host::Ws(message) => js::get(&message.data, "statusCode").unwrap_or(Value::Undefined),
+            Host::Http(request) => Ok(Value::Number(f64::from(request.status_code()))),
+            Host::Ws(message) => js::get(&message.data, "statusCode"),
         }
     }
 

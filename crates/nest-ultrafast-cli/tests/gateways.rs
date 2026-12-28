@@ -395,7 +395,7 @@ fn decorators_of_a_gateway() {
     refused(
         "filter-without-catch",
         "class Plain { catch(exception: any, host: ArgumentsHost) {} }\n@UseFilters(Plain)\n@WebSocketGateway()\nclass Events {}\n@Module({ providers: [Events] })\nexport class AppModule {}\n",
-        "NU0001 `Plain` has no `@Catch()` decorator: Nest would never call it",
+        "NU0001 `Plain` has no `@Catch()` decorator: Nest calls it for every exception, which must be written as `@Catch()` here",
         "8:13",
     );
 }
@@ -829,4 +829,116 @@ fn versions_outside_the_range_are_refused() {
             "main.ts:8:3",
         )],
     );
+}
+
+/// `ThrottlerGuard` counts by `req.ip`, `AuthGuard()` reads a request's headers: around a
+/// message Nest runs them too, on what is no request. On both adapters.
+#[test]
+fn guards_that_read_a_request_are_refused_around_messages() {
+    const IMPORTS: &str = "import { Injectable, Module, UseGuards } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthGuard } from '@nestjs/passport';
+import { SkipThrottle, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
+@Injectable() class OwnGuard extends ThrottlerGuard {}
+";
+    const COUNTS: &str = "counts by `req.ip`, which a socket does not have, so all clients together get one limit in Nest, and what is over it is answered with `Internal server error`; put `@SkipThrottle()` on `Events` to leave its messages out";
+    // Lines 7 to 13; `guards` is on line 7, the message handlers are on 9 and 10.
+    let app = |guards: &str, global: &str, first: &str, second: &str| {
+        let global = if global.is_empty() {
+            String::new()
+        } else {
+            format!(", {{ provide: APP_GUARD, useClass: {global} }}")
+        };
+        format!(
+            "{IMPORTS}{guards} @WebSocketGateway()\nexport class Events {{\n  {first} @SubscribeMessage('a') a() {{}}\n  {second} @SubscribeMessage('b') b() {{}}\n}}\n@Module({{ imports: [ThrottlerModule.forRoot([{{ ttl: 1000, limit: 1 }}])], providers: [Events{global}] }})\nexport class AppModule {{}}\n"
+        )
+    };
+    let skip = "@SkipThrottle()";
+    let own = format!("it extends `ThrottlerGuard`, which {COUNTS}");
+    let counts = format!("it {COUNTS}");
+    let http = "it reads an HTTP request".to_owned();
+    let refused = [
+        (
+            "",
+            "ThrottlerGuard",
+            "",
+            "",
+            "ThrottlerGuard",
+            &counts,
+            "12:126",
+        ),
+        (
+            "",
+            "ThrottlerGuard",
+            skip,
+            "",
+            "ThrottlerGuard",
+            &counts,
+            "12:126",
+        ),
+        (
+            "@SkipThrottle({ default: false })",
+            "ThrottlerGuard",
+            "",
+            "",
+            "ThrottlerGuard",
+            &counts,
+            "12:126",
+        ),
+        ("", "OwnGuard", "", "", "OwnGuard", &own, "12:126"),
+        (
+            "@UseGuards(ThrottlerGuard)",
+            "",
+            "",
+            "",
+            "ThrottlerGuard",
+            &counts,
+            "7:12",
+        ),
+        (
+            "",
+            "",
+            "",
+            "@UseGuards(ThrottlerGuard)",
+            "ThrottlerGuard",
+            &counts,
+            "10:14",
+        ),
+        (
+            "@UseGuards(AuthGuard('jwt'))",
+            "",
+            "",
+            "",
+            "AuthGuard('jwt')",
+            &http,
+            "7:12",
+        ),
+    ];
+    let accepted = [
+        (skip, "ThrottlerGuard", "", ""),
+        (skip, "OwnGuard", "", ""),
+        ("", "ThrottlerGuard", skip, skip),
+        ("@UseGuards(ThrottlerGuard) @SkipThrottle()", "", "", ""),
+    ];
+    for (adapter, main) in [("ws", main_ts(ADAPTER, "")), ("io", main_ts("", ""))] {
+        for (index, (guards, global, first, second, name, why, at)) in refused.iter().enumerate() {
+            let module = app(guards, global, first, second);
+            let (ok, stderr) =
+                check_module(&format!("guard-{adapter}-{index}"), &main, &module, &[]);
+            let message = format!("NU0001 `{name}` is not supported on a gateway: {why}");
+            assert!(!ok);
+            assert_eq!(
+                located(&stderr),
+                [(message, format!("app.module.ts:{at}"))],
+                "{stderr}"
+            );
+        }
+        for (index, (guards, global, first, second)) in accepted.iter().enumerate() {
+            let module = app(guards, global, first, second);
+            let (ok, stderr) =
+                check_module(&format!("guard-{adapter}-ok-{index}"), &main, &module, &[]);
+            assert!(ok, "{stderr}");
+        }
+    }
 }

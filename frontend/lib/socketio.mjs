@@ -101,6 +101,8 @@ export const IO = {
     refused: ['adapter', 'use', 'close', 'listen', 'attach', 'attachApp', 'bind', 'onconnection', 'serveClient', 'path', 'connectTimeout', 'httpServer', 'encoder', 'serverSideEmit', 'serverSideEmitWithAck', 'allSockets', 'opts', 'eio', 'parentNsps'],
     gives: { ...NARROWS, of: 'NAMESPACE', sockets: 'NAMESPACE', engine: 'ENGINE', send: 'SERVER', write: 'SERVER' },
     why: { ...listeners, use: MIDDLEWARE, adapter: `an adapter of its own (\`createAdapter()\` of Redis and others) is not supported: ${MEMORY}`, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER, allSockets: 'it is deprecated: use `fetchSockets()`' },
+    // The type is `Server` in a gateway with a `namespace` too, where Nest gives the namespace.
+    whyRead: { adapter: 'it is a method of the server; the adapter of a namespace is read as `server.sockets.adapter`, or as `server.adapter` of a property typed `Namespace` in a gateway with a `namespace`' },
   },
   NAMESPACE: {
     text: 'Namespace',

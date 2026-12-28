@@ -131,6 +131,7 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
   // They run around the messages of every gateway, too.
   if (reader.gateways.length > 0) {
     for (const { enhancer, node } of reader.globalEnhancers) reader.enhancerFits(enhancer, node, true);
+    reader.checkSkippedGuards();
   }
   // Global interceptors wrap an `@Sse()` handler too (M20, not supported yet).
   const globalInterceptor = globals.some((g) => g.kind === 'interceptor') || modules.some((m) => m.enhancers.some((e) => e.kind === 'interceptor'));
@@ -195,6 +196,10 @@ class AppReader {
     /** Classes whose code only works around an HTTP route, or only in a gateway: id -> why. */
     this.httpOnly = new Map();
     this.gatewayOnly = new Map();
+    /** Guards that decorators of a gateway can leave out: class id -> its package's `skippedBy`. */
+    this.skippable = new Map();
+    /** Where a gateway's own decorators name such a guard: enhancer -> node. */
+    this.skippableNodes = new Map();
     /** The `@Render()` decorators read (M22): `{ node, name }` (packages/hbs.mjs `checkViews`). */
     this.renders = [];
     /** declaration -> IR (null while being read or when it failed) */
@@ -794,7 +799,8 @@ class AppReader {
     const members = this.classMembers(declaration, { routes: false, gateway, catches });
     if (members) {
       const { id, name, source, deps, fields, methods, constructorBody, base, streams } = members;
-      if (base && base.kind !== 'filter') this.httpOnly.set(id, `it extends \`${base.text}\`, which reads an HTTP request`);
+      if (base?.aroundMessages) this.skippable.set(id, { ...base.aroundMessages, why: `extends \`${base.text}\`, which ${base.aroundMessages.why}` });
+      else if (base && base.kind !== 'filter') this.httpOnly.set(id, `it extends \`${base.text}\`, which reads an HTTP request`);
       if (streams) this.gatewayOnly.set(id, 'it makes an Observable of its own (`of()`, `from()`, ...) or uses `filter()` or `take()`, which is supported around the message handlers of a gateway only');
       this.providers.set(declaration, {
         id,
@@ -816,6 +822,10 @@ class AppReader {
    */
   gateway(declaration, decorator, decorators) {
     const { bag, checker, project } = this;
+    for (const type of checker.getBaseTypes(checker.getTypeAtLocation(declaration)).flatMap((base) => base.symbol?.declarations ?? []).concat(declaration)) {
+      const held = type.members?.find((m) => ts.isPropertyDeclaration(m) && isStaticMember(m) && this.decorators(m).some((d) => websocketsDecorator(checker, d) === 'WebSocketServer'));
+      if (held) bag.at(held, Code.DECORATOR, '`@WebSocketServer()` on a static property is not supported: Nest gives the server to a property of the instance and leaves `null` in this one', { help: gatewayHelp() });
+    }
     this.gateways.push({ node: decorator.node, dir: packageDirOf(resolveSymbol(checker, decorator.callee).declarations[0].getSourceFile().fileName, WEBSOCKETS.specifier) });
     const enhanced = { guards: [], interceptors: [], pipes: [], filters: [], metadata: [] };
     for (const other of decorators) {
@@ -1075,7 +1085,11 @@ class AppReader {
 
     for (const member of propertyDeps) {
       const dep = this.dependency(declaration, member);
-      if (!dep) continue;
+      if (!dep) {
+        // It has its diagnostic: reading it needs no other.
+        if (ts.isIdentifier(member.name)) owner.fields.add(member.name.text);
+        continue;
+      }
       deps.push(dep.ir);
       this.ownDependency(owner, dep);
     }
@@ -1451,6 +1465,7 @@ class AppReader {
       for (const arg of decorator.args) {
         const enhancer = this.enhancer(kind, arg, Code.DECORATOR);
         if (enhancer && this.enhancerFits(enhancer, arg, Boolean(target.filters))) target[`${kind}s`].push(enhancer);
+        if (this.skippable.has(enhancer?.class)) this.skippableNodes.set(enhancer, arg);
       }
       return true;
     }
@@ -1553,6 +1568,26 @@ class AppReader {
   }
 
   /**
+   * Refuses a guard of a package that reads HTTP requests (`ThrottlerGuard`) around a
+   * message, unless decorators of the gateway leave it out there (`@SkipThrottle()`).
+   */
+  checkSkippedGuards() {
+    const reported = new Set();
+    for (const provider of this.providers.values()) {
+      const gateway = provider?.gateway;
+      for (const handler of gateway?.handlers ?? []) {
+        const own = [...gateway.guards, ...handler.guards].map((enhancer) => ({ enhancer, node: this.skippableNodes.get(enhancer) }));
+        for (const { enhancer, node } of [...this.globalEnhancers, ...own]) {
+          const guard = this.skippable.get(enhancer.class);
+          if (!guard || reported.has(node) || guard.skippedBy(handler.metadata, gateway.metadata)) continue;
+          reported.add(node);
+          this.bag.at(node, Code.DECORATOR, `\`${unwrapExpression(node).getText()}\` is not supported on a gateway: it ${guard.why}; put ${guard.skip} on \`${provider.name}\` to leave its messages out`, { help: gatewayHelp() });
+        }
+      }
+    }
+  }
+
+  /**
    * A guard, interceptor or pipe as the application names it (`kind` is `guard`,
    * `interceptor` or `pipe`): IR `{ kind: 'class' | 'instance' | 'validationPipe' |
    * 'parsePipe', ... }`, or null after a diagnostic.
@@ -1599,6 +1634,7 @@ class AppReader {
         if (!this.providers.has(key)) {
           const id = this.ids.idFor(key, base.className);
           const source = bag.source(node);
+          this.httpOnly.set(id, 'it reads an HTTP request');
           this.providers.set(key, { id, name: base.className, source, deps: [], fields: [], methods: base.methods(id, new Set()).map((method) => ({ ...method, source })) });
         }
         return { kind: 'class', class: this.providers.get(key).id };
@@ -1610,16 +1646,18 @@ class AppReader {
     const classBase = readPackageBase(this.project, bag, reference);
     if (classBase === null) return null;
     if (classBase) {
-      if (classBase.kind !== 'guard' || kind !== 'guard') return fail(node, `\`${classBase.text}\` is not ${kind === 'interceptor' ? 'an' : 'a'} ${kind}`);
-      if (isNew || instanceOnly) return fail(node, `\`${classBase.text}\` is supported by class only (\`@UseGuards(${classBase.text})\` or \`{ provide: APP_GUARD, useClass: ${classBase.text} }\`): Nest creates it with its dependencies`);
+      if (!['guard', 'filter'].includes(classBase.kind) || classBase.kind !== kind) return fail(node, `\`${classBase.text}\` is not ${kind === 'interceptor' ? 'an' : 'a'} ${kind}`);
+      if (kind === 'filter' && args.length > 0) return fail(args[0], `constructor arguments of \`${classBase.text}\` are not supported yet`);
+      if (kind === 'guard' && (isNew || instanceOnly)) return fail(node, `\`${classBase.text}\` is supported by class only (\`@UseGuards(${classBase.text})\` or \`{ provide: APP_GUARD, useClass: ${classBase.text} }\`): Nest creates it with its dependencies`);
       const key = `${classBase.specifier}:${classBase.key}`;
       if (!this.providers.has(key)) {
         const id = this.ids.idFor(key, classBase.className);
         const source = bag.source(node);
         const methods = classBase.methods(id, new Set()).map((method) => ({ ...method, source }));
-        this.providers.set(key, { id, name: classBase.className, source, deps: classBase.deps?.(source) ?? [], fields: [], methods });
+        if (classBase.aroundMessages) this.skippable.set(id, classBase.aroundMessages);
+        this.providers.set(key, { id, name: classBase.className, source, deps: classBase.deps?.(source) ?? [], fields: [], methods, ...(kind === 'filter' ? { catches: [] } : {}) });
       }
-      return { kind: 'class', class: this.providers.get(key).id };
+      return { kind: isNew ? 'instance' : 'class', class: this.providers.get(key).id };
     }
     if (instanceOnly && !isNew) return fail(node, `a global ${kind} must be an instance (\`new ${reference.text}()\`)`);
     const nest = packageExport(checker, reference, ['@nestjs/common']);
@@ -1677,7 +1715,7 @@ class AppReader {
       return fail(node, `${article} ${kind} must be a class of this application${kind === 'pipe' ? " or one of Nest's pipes" : ''}`);
     }
     if (args.length > 0) return fail(args[0], `constructor arguments of a ${kind} are not supported yet`);
-    if (kind === 'filter' && !(ts.getDecorators(declaration) ?? []).some((d) => describeDecorator(checker, d).nest?.name === 'Catch')) return fail(node, `\`${declaration.name?.text ?? 'the class'}\` has no \`@Catch()\` decorator: Nest would never call it`);
+    if (kind === 'filter' && !(ts.getDecorators(declaration) ?? []).some((d) => describeDecorator(checker, d).nest?.name === 'Catch')) return fail(node, `\`${declaration.name?.text ?? 'the class'}\` has no \`@Catch()\` decorator: Nest calls it for every exception, which must be written as \`@Catch()\` here`);
     this.provider(declaration, reference);
     const ir = this.providers.get(declaration);
     if (!ir) return null;
@@ -2022,6 +2060,7 @@ class AppReader {
         continue;
       }
       if (name !== 'Inject' && name !== 'Optional') {
+        if (websocketsDecorator(this.checker, decorator) === 'WebSocketServer') return fail(decorator.node, '`@WebSocketServer()` in a class without `@WebSocketGateway()` is not supported: Nest leaves the property `null` or `undefined` there; inject the gateway and read its server');
         return fail(decorator.node, `\`@${decorator.text}\` on ${property ? 'properties' : 'constructor parameters'} is not supported yet`);
       }
       if (decorator.args === null) return fail(decorator.node, `\`@${name}\` must be called: \`@${name}()\``);

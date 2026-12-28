@@ -363,6 +363,15 @@ function readThrottle(context, args, node) {
   return entries;
 }
 
+/** Whether `ThrottlerGuard` leaves a method with this metadata, of a class with that, out. */
+function skipsThrottle(method, type) {
+  const skip = new Map();
+  for (const { key, value } of [...type, ...method]) {
+    if (key.value?.startsWith?.(SKIP) && value.kind === 'bool') skip.set(key.value, value.value);
+  }
+  return [...skip.values()].includes(true);
+}
+
 /** `@SkipThrottle(skip = { default: true })`: `THROTTLER:SKIP` + each name. */
 function readSkipThrottle(context, args) {
   const [arg, ...rest] = args;
@@ -460,6 +469,11 @@ function readGuard(context, node) {
     members: new Set(Object.keys(GUARD_MEMBERS)),
     memberReasons: GUARD_MEMBERS,
     requires: [],
+    aroundMessages: {
+      why: 'counts by `req.ip`, which a socket does not have, so all clients together get one limit in Nest, and what is over it is answered with `Internal server error`',
+      skip: '`@SkipThrottle()`',
+      skippedBy: skipsThrottle,
+    },
     // What the guard's code passes the methods a class may override: the
     // `ExecutionContext` is not passed on (`undefined`; a body that reads it is
     // refused), `req` is the request object.

@@ -1129,6 +1129,14 @@ error[NU0006]: `RedisIoAdapter` extends `IoAdapter`: an adapter of the applicati
   --> src/main.ts:8:27
 ```
 
+On both adapters, guards that read an HTTP request are refused around messages (NU0001):
+`AuthGuard()`, and `ThrottlerGuard` (also as `APP_GUARD`, and a class that extends it), which
+counts by `req.ip`. In Nest all clients of a gateway then share one limit, and the client that
+passes it reads `Internal server error`. `@SkipThrottle()` on the gateway, or on each of its
+message handlers, leaves its messages out, as in Nest; a throttler with a name needs it there
+(`@SkipThrottle({ short: true })`), or each message is answered with `Internal server error`
+and a line in the log says why.
+
 Also refused: other adapters (`server.adapter(createAdapter(...))`, Redis), `allowEIO3`,
 `connectionStateRecovery`, `allowRequest`, functions as `cors` or `cors.origin`, the
 transport `webtransport`, listeners of the application's own (`on()`, `onAny()`), and
@@ -4549,3 +4557,13 @@ the source code does not show it:
   elsewhere reading it is an error (`issued` is the same moment as a number). Where the build
   cannot see that a value is a `Socket` or a `Server`, printing it or putting it in JSON is an
   error when it runs, with a line that names it.
+- **Socket.IO: clients that only poll (M24).**
+  - Node closes a keep-alive connection that is idle for 6 seconds, the binary never does.
+    It counts here: a polling client that goes away without closing its connection (a
+    machine that sleeps, a network that is gone) ends its session after `pingTimeout` as in
+    Node, but its connection keeps a file handle until the operating system drops it.
+  - The request that polls and the one that sends are two connections. A client that joins a
+    namespace can read the answer to that (`40`) before the `ok` of the request that asked
+    for it, in 1 to 2 of 100 joins on one machine; Node writes the `ok` first. A client that
+    sends events on both connections at once can see their answers in another order then. The
+    handlers run in the order in which the messages came.

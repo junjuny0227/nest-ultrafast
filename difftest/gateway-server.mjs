@@ -93,6 +93,8 @@ export const printedSize = (server) => fs.statSync(server.file).size;
 const LEVELS = 'VERBOSE|DEBUG|LOG|WARN|ERROR|FATAL';
 const NEST_LINE = new RegExp(`^\\[Nest\\] \\d+  - .*?\\s(${LEVELS}) `);
 const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (?=\\[)`);
+/** After V8's own texts, which are compared as they are. */
+const WORDING = / \(nest-ultrafast's wording: Node's text may differ\)$/;
 /** What Nest prints while it starts and the binary does not (docs/diagnostics.md#known-differences). */
 const STARTUP_LINE = /^LOG \[(NestFactory|InstanceLoader|RoutesResolver|RouterExplorer|WebSocketsController|NestApplication)\] /;
 /** A line of the start that the two sides write apart: Nest's own, or the binary's. */
@@ -102,7 +104,7 @@ export const isStartupLine = (line) => STARTUP_LINE.test(line) || line.startsWit
 export function lines(text, side) {
   const all = text
     .split('\n')
-    .map((line) => line.replace(NEST_LINE, '$1 ').replace(BINARY_LINE, '$1 ').replace(/ \+\d+ms$/, ' +<n>ms'))
+    .map((line) => line.replace(NEST_LINE, '$1 ').replace(BINARY_LINE, '$1 ').replace(WORDING, '').replace(/ \+\d+ms$/, ' +<n>ms'))
     .join('\n')
     .replace(/^\(node:\d+\) /gm, '(node:<pid>) ')
     // Where V8 says an error was thrown that ends the process, and what Node adds.

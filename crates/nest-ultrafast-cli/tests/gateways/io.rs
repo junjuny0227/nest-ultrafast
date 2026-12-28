@@ -249,6 +249,58 @@ fn options_are_refused_by_name() {
     }
 }
 
+/// What `const options: GatewayMetadata` may have is not what it has.
+#[test]
+fn a_const_with_the_type_of_the_options_is_read_by_its_value() {
+    let options = |value: &str| {
+        BODY.replace(
+            "@WebSocketGateway()",
+            &format!("import type {{ GatewayMetadata }} from '@nestjs/websockets';\nconst options: GatewayMetadata = {value};\n@WebSocketGateway(options)"),
+        )
+    };
+    accepted(
+        "io-options-typed",
+        &main_ts("", ""),
+        &options("{ namespace: 'x', cors: { origin: '*' } }"),
+    );
+    refused(
+        "io-options-typed-refused",
+        &options("{ namespace: 'x', allowEIO3: true }"),
+        "NU0001 the Socket.IO option `allowEIO3` is not supported: clients of Socket.IO 2 speak another protocol",
+        "6:52",
+    );
+    refused(
+        "io-options-returned",
+        &options("{}").replace("(options)", "((() => options)())"),
+        "NU0001 the options of `@WebSocketGateway()` need a type that names them here (an object literal, or a `const` of one)",
+        "7:19",
+    );
+}
+
+#[test]
+fn the_server_goes_to_a_property_of_a_gateway() {
+    let gateway = BODY.replace(
+        "{}\n@Module",
+        "{ @WebSocketServer() static io: Server; }\n@Module",
+    );
+    refused(
+        "io-static-server",
+        &gateway,
+        "NU0001 `@WebSocketServer()` on a static property is not supported: Nest gives the server to a property of the instance and leaves `null` in this one",
+        "6:23",
+    );
+    let service = format!(
+        "@Injectable()\nexport class Service {{ @WebSocketServer() io!: Server; send() {{ this.io.emit('x'); }} }}\n{}",
+        BODY.replace("[Events] })", "[Events, Service] })"),
+    );
+    refused(
+        "io-server-in-a-service",
+        &service,
+        "NU0007 `@WebSocketServer()` in a class without `@WebSocketGateway()` is not supported: Nest leaves the property `null` or `undefined` there; inject the gateway and read its server",
+        "6:24",
+    );
+}
+
 #[test]
 fn members_of_the_objects_of_socket_io_are_refused_by_name() {
     const MIDDLEWARE: &str = "not supported: Socket.IO middleware (`use()`) is not supported yet: check the client in `handleConnection()` or in a guard";
@@ -299,6 +351,7 @@ fn members_of_the_objects_of_socket_io_are_refused_by_name() {
         (typed, "this.server.use((socket, next) => next());", format!("NU0004 `use()` of `Server` (socket.io) is {MIDDLEWARE}"), 17),
         (typed, "this.server.on('connection', () => {});", format!("NU0004 `on()` of `Server` (socket.io) is {LISTENER}"), 17),
         (typed, "this.server.adapter(data);", format!("NU0004 `adapter()` of `Server` (socket.io) is not supported: an adapter of its own (`createAdapter()` of Redis and others) is not supported: {MEMORY}"), 17),
+        (typed, "return (this.server.adapter as any).rooms;", "NU0004 `adapter` of `Server` (socket.io) is not supported: it is a method of the server; the adapter of a namespace is read as `server.sockets.adapter`, or as `server.adapter` of a property typed `Namespace` in a gateway with a `namespace`".to_owned(), 25),
         (typed, "this.server.serverSideEmit('x');", format!("NU0004 `serverSideEmit()` of `Server` (socket.io) is not supported: messages between the servers of a cluster need an adapter that connects them, and {MEMORY}"), 17),
         (typed, "return this.server.close();", "NU0004 `close()` of `Server` (socket.io) is not supported yet".to_owned(), 24),
         (typed, "this.server.of(/x/).emit('x');", "NU0004 `of()` of `Server` (socket.io) with a regular expression or a function (a dynamic namespace) is not supported: write the name as a string".to_owned(), 20),

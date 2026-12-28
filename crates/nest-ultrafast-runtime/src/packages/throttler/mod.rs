@@ -415,7 +415,7 @@ fn suffix(name: &Value) -> Result<String, Thrown> {
 fn set_header(req: &Value, name: &str, value: &Value) -> Result<(), Thrown> {
     let request = request::of_object(req).ok_or_else(|| {
         Thrown::unsupported(
-            "the throttler's response headers for a request object that is not the route's"
+            "`ThrottlerGuard` around a gateway's message (`@SkipThrottle()` there does not name this throttler), or for a request object that is not the route's"
                 .to_owned(),
         )
     })?;

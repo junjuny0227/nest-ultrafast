@@ -117,13 +117,23 @@ function unwrap(node) {
 }
 
 /** `{ name, node, value }` of each option `node` may have: of the literal, or of its type. */
-function optionsOf(checker, node) {
-  const value = unwrap(node);
+function optionsOf(checker, node, supported) {
+  let value = unwrap(node);
+  // `const options: GatewayMetadata = { ... }`: what it is, not all that its type allows.
+  if (ts.isIdentifier(value)) {
+    const declaration = resolveSymbol(checker, value)?.valueDeclaration;
+    if (declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer) {
+      const held = unwrap(declaration.initializer);
+      if (ts.isObjectLiteralExpression(held)) value = held;
+    }
+  }
   if (ts.isObjectLiteralExpression(value) && value.properties.every((p) => p.name && !ts.isComputedPropertyName(p.name))) {
     return value.properties.map((p) => ({ name: p.name.text, node: p.name, value: ts.isPropertyAssignment(p) ? unwrap(p.initializer) : null }));
   }
   const type = checker.getTypeAtLocation(value);
   if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return null;
+  // An option that may be there: whether it is, only the value says.
+  if (type.getProperties().some((p) => p.flags & ts.SymbolFlags.Optional && !supported.has(p.name))) return null;
   return type.getProperties().map((p) => ({ name: p.name, node, value: null }));
 }
 
@@ -132,7 +142,7 @@ function optionsOf(checker, node) {
  * may be written as `false`; `problem(name, value)`: what is wrong with a value.
  */
 function checkOptions(checker, node, { supported, refused, off, problem = () => null }, what, report) {
-  const options = optionsOf(checker, node);
+  const options = optionsOf(checker, node, supported);
   if (!options) {
     report(node, `the options of ${what} need a type that names them here (an object literal, or a \`const\` of one)`);
     return false;
@@ -410,7 +420,7 @@ function refusal(object, name, node, call) {
   const known = object.refused.includes(name) || EMITTER.includes(name) || Object.hasOwn(object.why ?? {}, name) || (!call && Object.hasOwn(object.methods, name)) || (call && object.properties.includes(name));
   if (!known || object.plain) return null;
   const what = !call && Object.hasOwn(object.methods, name) ? `reading \`${name}\` of \`${object.text}\` (${object.from}) without calling it` : `\`${name}${call ? '()' : ''}\` of \`${object.text}\` (${object.from})`;
-  const why = Object.hasOwn(object.why ?? {}, name) ? object.why[name] : null;
+  const why = Object.hasOwn(object.why ?? {}, name) ? ((!call && object.whyRead?.[name]) || object.why[name]) : null;
   return { problem: why ? `${what} is not supported: ${why}` : `${what} is not supported yet`, node, help: listed(object) };
 }
 

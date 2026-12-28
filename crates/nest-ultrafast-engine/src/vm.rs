@@ -935,7 +935,7 @@ impl Vm {
                     js::define_field(&object, key, value);
                 }
                 Op::ContextRequest { .. } => stack.push(context(frame)?.request()),
-                Op::ContextStatus { .. } => stack.push(context(frame)?.status_code()),
+                Op::ContextStatus { .. } => stack.push(context(frame)?.status_code()?),
                 Op::ContextMessage { part, .. } => {
                     let context = context(frame)?;
                     stack.push(match part {

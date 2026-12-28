@@ -128,6 +128,12 @@ export const ROWS = {
     row('CORS', [http(...cors('https://a.example')[1]), http('GET', '/', { Origin: 'https://a.example' })]),
   ],
 
+  'io-more': [
+    row('a guard that skips the gateway', [{ listening: true }, http('GET', '/limited'), http('GET', '/limited'), http('GET', '/limited'), joined('a', '/limited'), ...[1, 2, 3, 4].map((n) => ({ from: 'a', emit: ['free', n, 'ACK'] })), { signal: 'SIGTERM' }, { exit: true }], { fresh: true }),
+    row('the response of a message', talk('/limited', [['status', { statusCode: 5 }, 'ACK'], ['status', 'text', 'ACK'], ['status', 'ACK'], ['status', null, 'ACK'], ['status', 1, 'ACK']])),
+    row('the filter of Nest by itself', talk('/limited', [['refused', 'why', 'ACK'], ['refused', 'ACK'], ['own-first', 'ACK'], ['base-first', 'ACK']])),
+  ],
+
   'io-paths': [
     row('a path', talk('/', [['path', 'ACK']], { path: '/events' })),
     row('a namespace on the same path', talk('/more', [['path', 'ACK'], ['path', 'long enough for ten bytes', 'ACK']], { path: '/events' })),

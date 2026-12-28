@@ -52,6 +52,7 @@ const APPS = [
   { app: 'io-chat', ports: [], servers: 1 },
   { app: 'io-pipeline', ports: [] },
   { app: 'io-forms', ports: [] },
+  { app: 'io-more', ports: [] },
   { app: 'io-paths', ports: [18084] },
   { app: 'io-shutdown', ports: [18085] },
   { app: 'io-shutdown-force', ports: [18086] },
