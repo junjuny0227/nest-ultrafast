@@ -275,8 +275,7 @@ async function transcribe(server, row, side) {
 async function observe(side, { app, ports }, rows, listen, binary, shake) {
   const appDir = path.join(root, 'difftest', 'apps', app);
   let noPort = 0;
-  const order = new Map(rows.map((row) => [row, shake ? Math.random() : 0]));
-  const queue = [...rows].sort((a, b) => order.get(a) - order.get(b) || Number(b.slow ?? false) - Number(a.slow ?? false));
+  const queue = shake ? [...rows] : [...rows].sort((a, b) => Number(b.slow ?? false) - Number(a.slow ?? false));
   const result = { startup: null, rows: new Map() };
   const work = async (port) => {
     let server = null;
@@ -361,6 +360,11 @@ const oracle = { name: 'nest', node: true, command: process.execPath, args: ['di
 /** Runs both sides; the names of the rows that differ. */
 async function compare(entry, rows, other, { report = true, show = false, save, repeat = 1, shake = false } = {}) {
   const ports = await listenOn(entry, rows);
+  // Both sides in the same order: the log of an app may count the clients of its server.
+  if (shake) {
+    const order = new Map(rows.map((row) => [row, Math.random()]));
+    rows.sort((a, b) => order.get(a) - order.get(b));
+  }
   const binary = !other.node;
   const nest = await observe(oracle, entry, rows, ports, binary, shake);
   if (save) fs.appendFileSync(save, `## ${entry.app}\n### startup\n${nest.startup.join('\n')}\n${rows.map((row) => `### ${row.name}\n${visible(nest.rows.get(row.name))}`).join('\n')}\n`);
