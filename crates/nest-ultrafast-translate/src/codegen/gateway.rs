@@ -100,8 +100,9 @@ fn gateway_code<'a>(
     };
     let mut handlers = Vec::new();
     for handler in &gateway.handlers {
+        // One by one: LLVM's time for a list literal grows with the square of its length.
         handlers.push(format!(
-            "gateway::MessageHandler {{ message: {}?, handler: Arc::new(Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {}, interceptors: {}, params: {}, arity: {}, call: {} }}), filters: {}, acknowledges: {} }}",
+            "handlers.push(gateway::MessageHandler {{ message: {}?, handler: Arc::new(Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {}, interceptors: {}, params: {}, arity: {}, call: {} }}), filters: {}, acknowledges: {} }});",
             functions.thunk(handler.message)?,
             gateway.name,
             handler.handler_name,
@@ -116,15 +117,22 @@ fn gateway_code<'a>(
             handler.acknowledges
         ));
     }
+    let handlers = match handlers.as_slice() {
+        [] => "Vec::new()".to_owned(),
+        list => format!(
+            "{{ let mut handlers = Vec::new(); {} handlers }}",
+            list.join(" ")
+        ),
+    };
     Ok(format!(
-        "gateway::Gateway {{ name: {:?}, port: {}, options: {}, set_server: {set_server}, after_init: {}, handle_connection: {}, handle_disconnect: {}, handlers: vec![{}] }}",
+        "gateway::Gateway {{ name: {:?}, port: {}, options: {}, set_server: {set_server}, after_init: {}, handle_connection: {}, handle_disconnect: {}, handlers: {} }}",
         gateway.name,
         argument(gateway.port)?,
         argument(gateway.options)?,
         optional(&after_init, enhancers)?,
         optional(&gateway.handle_connection, enhancers)?,
         optional(&gateway.handle_disconnect, enhancers)?,
-        handlers.join(", ")
+        handlers
     ))
 }
 
