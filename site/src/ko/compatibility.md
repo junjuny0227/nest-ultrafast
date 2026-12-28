@@ -193,7 +193,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 0.1.0부터 0.18.0까지의 릴리스는 애플리케이션이 직접 만든 일부 파이프에 잘못된 `metatype`을 주며, 진단도 내지 않습니다. `main`에서는 고쳤고 다음 릴리스에 들어갑니다. 고친 뒤의 `metadata`는 Nest의 키 네 개를 가진 평범한 객체이고, `metatype`은 Nest가 주는 값과 같습니다. 런타임이 바이너리 안에 있으니 업그레이드한 뒤 다시 빌드해 배포하세요.
 
-영향을 받는 것은 파라미터에서 `metatype`을 구조 분해로 꺼내거나(`{ metatype }: ArgumentMetadata`, 0.4.0부터) `any`이거나 타입이 없는 파라미터에서 읽는(0.1.0부터) 파이프입니다. Nest의 `ValidationPipe`는 이 문제의 영향을 받지 않습니다. 같은 릴리스에서 `number | null` 타입의 파라미터는 `Number`로 취급되어(Nest에서는 `Object`) `transform: true`를 준 `ValidationPipe`가 값을 변환하고, `import type`으로 가져온 DTO는 `Object`로 취급됩니다(Nest에서는 `Function`). 둘 다 고쳤습니다.
+영향을 받는 것은 파라미터에서 `metatype`을 구조 분해로 꺼내거나(`{ metatype }: ArgumentMetadata`, 0.4.0부터) `any`이거나 타입이 없는 파라미터에서 읽는(0.1.0부터) 파이프입니다. Nest의 `ValidationPipe`는 이 문제의 영향을 받지 않습니다. 같은 릴리스에서 `number | null` 타입의 파라미터는 `Number`로 취급되어(Nest에서는 `Object`) `transform: true`를 준 `ValidationPipe`가 값을 변환합니다. 이것도 고쳤습니다. `import type`으로 가져온 DTO는 이 릴리스들에서 `Object`, `main`에서는 Nest처럼 `Function`입니다. `main`에서 `transform: true`나 `whitelist` 같은 검증 옵션을 준 `ValidationPipe`는 이런 파라미터에 객체가 오면 로그를 남기는 500으로 응답하고, Nest는 계속 처리합니다. 클래스를 `type` 없이 import하세요. 그래야 클래스의 규칙도 적용됩니다.
 
 업그레이드하지 않고 할 수 있는 일(npm의 0.4.0과 0.18.0으로 확인):
 

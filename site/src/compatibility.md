@@ -193,7 +193,7 @@ On `main` (M24), for WebSocket gateways:
 
 Releases 0.1.0 to 0.18.0 give some of the application's own pipes a wrong `metatype`, without a diagnostic. This is fixed on `main` and will be in the next release: `metadata` is then an ordinary object with Nest's four keys, and `metatype` is what Nest gives. After upgrading, rebuild and redeploy, since the runtime is in the binary.
 
-Affected are pipes that take `metatype` out of the parameter by destructuring (`{ metatype }: ArgumentMetadata`, since 0.4.0) or read it from a parameter that is `any` or has no type (since 0.1.0). Nest's own `ValidationPipe` is not affected by this. In the same releases, a parameter typed `number | null` counts as `Number` (in Nest `Object`), so `ValidationPipe` with `transform: true` converts it, and a DTO imported with `import type` counts as `Object` (in Nest `Function`); both are fixed too.
+Affected are pipes that take `metatype` out of the parameter by destructuring (`{ metatype }: ArgumentMetadata`, since 0.4.0) or read it from a parameter that is `any` or has no type (since 0.1.0). Nest's own `ValidationPipe` is not affected by this. In the same releases, a parameter typed `number | null` counts as `Number` (in Nest `Object`), so `ValidationPipe` with `transform: true` converts it; this is fixed too. A DTO imported with `import type` counts as `Object` there and as `Function` on `main`, as in Nest. On `main`, `ValidationPipe` with `transform: true` or a validator option such as `whitelist` answers an object for such a parameter with a logged 500, where Nest goes on: import the class without `type`, which also makes its rules count.
 
 Without upgrading (checked with 0.4.0 and 0.18.0 from npm):
 
