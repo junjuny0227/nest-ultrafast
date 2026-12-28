@@ -163,6 +163,11 @@ const LEFT_OUT = [
   // with a nest-ultrafast line instead. difftest/apps/sse, which has no such values, runs
   // at the floor; this app's other requests are checked at the floor by hand.
   { app: 'sse-values', specifier: '@nestjs/core', version: '12.1.3', reason: "GET /values/of is refused at run time below @nestjs/core 12.1.3 (a number or boolean as an event's data stalls Nest's stream)" },
+  // Gateways are refused below @nestjs/websockets 12.5.0 (FIXED_IN), and these two use more that
+  // the floor lacks: the adapter options `maxPayload` and `maxConcurrentMessages` are not in its
+  // types (TS2559), and `exceptionFactory` of ValidationPipe is refused below @nestjs/common 12.2.0.
+  { app: 'ws-forms', specifier: '@nestjs/websockets', version: '12.5.0', reason: 'gateways are refused there, and its WsAdapter options are not in the older types' },
+  { app: 'ws-pipeline', specifier: '@nestjs/websockets', version: '12.5.0', reason: 'gateways are refused there, and so is its ValidationPipe `exceptionFactory` below @nestjs/common 12.2.0' },
 ];
 
 /**
