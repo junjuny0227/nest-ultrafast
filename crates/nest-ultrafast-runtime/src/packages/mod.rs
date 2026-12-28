@@ -72,7 +72,41 @@ pub mod typeorm;
 pub mod valibot;
 pub mod zod;
 
-use crate::{Outcome, Thrown, Value, js::path};
+use crate::{
+    Outcome, Thrown, Value,
+    js::{self, path},
+};
+
+/// Refuses a function in the data that `method` of a package gets (a DTO imported with
+/// `import type` is one after `ValidationPipe`): what the package makes of it is not
+/// reproduced. A callback the package takes is none of them.
+fn refuse_functions(method: &str, args: &[Value]) -> Result<(), Thrown> {
+    fn holds(value: &Value, depth: usize) -> bool {
+        match value {
+            Value::Array(items) => {
+                depth > 0 && items.borrow().iter().any(|item| holds(item, depth - 1))
+            }
+            Value::Object(object) => {
+                let object = object.borrow();
+                match object.function() {
+                    Some(function) => function.text().is_some(),
+                    None => {
+                        depth > 0
+                            && object.is_plain()
+                            && object.entries().any(|(_, item)| holds(item, depth - 1))
+                    }
+                }
+            }
+            _ => false,
+        }
+    }
+    if js::Function::any_shown() && args.iter().any(|arg| holds(arg, 8)) {
+        return Err(Thrown::unsupported(format!(
+            "`{method}()` with a function (what `ValidationPipe` makes of a DTO imported with `import type`)"
+        )));
+    }
+    Ok(())
+}
 
 /// A function of a package that the application's translated code calls
 /// (`Op::Package`): code the frontend wrote where a package's base class runs
@@ -82,7 +116,10 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         "passport.strategy" => passport::strategy(args),
         "passport.authenticate" => passport::authenticate(args),
         other if other.starts_with("config.") => config::call(&other["config.".len()..], args),
-        other if other.starts_with("typeorm.") => typeorm::call(&other["typeorm.".len()..], args),
+        other if other.starts_with("typeorm.") => {
+            refuse_functions(other, &args)?;
+            typeorm::call(&other["typeorm.".len()..], args)
+        }
         other if other.starts_with("throttler.") => {
             throttler::call(&other["throttler.".len()..], args)
         }
@@ -94,7 +131,10 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
             crate::gateway::call(other, args)
         }
         #[cfg(feature = "prisma")]
-        other if other.starts_with("prisma.") => prisma::call(&other["prisma.".len()..], args),
+        other if other.starts_with("prisma.") => {
+            refuse_functions(other, &args)?;
+            prisma::call(&other["prisma.".len()..], args)
+        }
         // `job.method(...args)` on a cron job of `SchedulerRegistry`.
         #[cfg(feature = "schedule")]
         "schedule.job" => {

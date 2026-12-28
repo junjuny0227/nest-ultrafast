@@ -27,14 +27,18 @@ export class AppModule {}
 
 /// The errors of `nest-ultrafast check` for a pipe with `body`, beside `src/other.ts`.
 fn errors(name: &str, body: &str, other: &str) -> Vec<String> {
+    errors_in(name, &APP.replace("BODY", body), other)
+}
+
+/// The same for a whole `src/app.module.ts`.
+fn errors_in(name: &str, module: &str, other: &str) -> Vec<String> {
     let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pipe-metadata-{name}"));
     let _ = std::fs::remove_dir_all(&app);
     std::fs::create_dir_all(app.join("src")).unwrap();
-    let module = APP.replace("BODY", body);
     for (path, text) in [
         ("tsconfig.json", TSCONFIG),
         ("src/main.ts", MAIN),
-        ("src/app.module.ts", &module),
+        ("src/app.module.ts", module),
         ("src/other.ts", other),
     ] {
         std::fs::write(app.join(path), text).unwrap();
@@ -82,4 +86,49 @@ fn a_metatype_is_not_constructed_or_called() {
             "error[NU0004]: `new` is supported for classes of this application only --> src/app.module.ts:7:23"
         ]
     );
+}
+
+/// `new ValidationPipe(OPTIONS)` over a body of the type `TYPE`, which is on line 3.
+fn validated(name: &str, options: &str, of_type: &str) -> Vec<String> {
+    let module = "import { Body, Controller, Get, Headers, Module, Post, Query, ValidationPipe } from '@nestjs/common';
+@Controller()
+export class AppController { @Post() show(@Body(new ValidationPipe(OPTIONS)) body: TYPE) { return body; }
+  @Get() read(@Query('q', new ValidationPipe(OPTIONS)) q: TYPE, @Headers() headers: TYPE) { return [q, headers]; } }
+@Module({ controllers: [AppController] })
+export class AppModule {}
+";
+    let module = module.replace("OPTIONS", options).replace("TYPE", of_type);
+    errors_in(name, &module, NOTHING)
+}
+
+#[test]
+fn a_validation_pipe_over_a_global_class_is_refused_where_its_instance_comes_out() {
+    // It gives back the value as it came.
+    for (name, of_type) in [
+        ("map", "Map<string, number>"),
+        ("set", "Set<string>"),
+        ("error", "Error"),
+    ] {
+        assert_eq!(validated(name, "", of_type), Vec::<String>::new());
+    }
+    let refused = |name: &str, column: usize| {
+        format!(
+            "error[NU0003]: `ValidationPipe` cannot validate `{name}` yet: it makes a `new {name}()` for the value, which is not reproduced --> src/app.module.ts:3:{column}"
+        )
+    };
+    assert_eq!(
+        validated(
+            "map-transform",
+            "{ transform: true }",
+            "Map<string, number>"
+        ),
+        [refused("Map", 96)]
+    );
+    assert_eq!(
+        validated("set-whitelist", "{ whitelist: true }", "Set<string>"),
+        [refused("Set", 96)]
+    );
+    // `new URL()` and `new Symbol()` throw.
+    assert_eq!(validated("url", "", "URL"), [refused("URL", 77)]);
+    assert_eq!(validated("symbol", "", "symbol"), [refused("Symbol", 77)]);
 }

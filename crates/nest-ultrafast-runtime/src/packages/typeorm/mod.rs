@@ -514,6 +514,9 @@ impl DataSource {
     /// Calls by name from translated code.
     pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
         let this = di::cast::<DataSource>(instance);
+        if let Err(refused) = super::refuse_functions(method, &args) {
+            return Some(Err(refused));
+        }
         Some(match method {
             "query" => this.query(di::arg(&args, 0), di::arg(&args, 1)),
             _ => return None,
@@ -618,6 +621,11 @@ impl Repository {
     /// Calls by name from translated code.
     pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
         let this = di::cast::<Repository>(instance);
+        if !["create", "merge"].contains(&method)
+            && let Err(refused) = super::refuse_functions(method, &args)
+        {
+            return Some(Err(refused));
+        }
         let first = di::arg(&args, 0);
         let by = |where_: Value| Value::object(vec![("where", where_)]);
         let (pool, entity) = (&this.pool, &this.entity);

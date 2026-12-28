@@ -111,7 +111,7 @@ fn from_entries(source: &Value) -> Result<Value, Thrown> {
     while super::syntax::has_next(&items, &Value::Number(f64::from(index)))? {
         let item = super::syntax::element(&items, &Value::Number(f64::from(index)))?;
         index += 1;
-        if !item.is_object() {
+        if item.address().is_none() {
             return Err(Thrown::exact_error(format!(
                 "TypeError: Iterator value {} is not an entry object",
                 item.to_js_string()?

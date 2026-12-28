@@ -53,10 +53,10 @@ fn printable(args: &[Value]) -> Result<(), Thrown> {
     }
     if let Some(Value::String(format)) = args.first()
         && format.units().contains(&u16::from(b'%'))
-        && args.iter().any(super::node::is_class)
+        && args.iter().any(super::function::is_function)
     {
         return Err(Thrown::unsupported(
-            "printing a class with a `%` format string".to_owned(),
+            "printing a function or a class with a `%` format string".to_owned(),
         ));
     }
     let mut errors = args.iter().filter_map(caught);
@@ -472,6 +472,8 @@ impl Ctx {
         let constructor_name: String;
         let mut keys: Vec<(JsString, Value, bool)> = Vec::new();
         let mut slot = Slot::None;
+        // `getFunctionBase()`
+        let mut function = None;
         match value {
             Value::Array(items) => {
                 if self.show_hidden {
@@ -518,6 +520,12 @@ impl Ctx {
                         pairs: cursor.yields_entries(),
                         items: cursor.remaining(),
                     };
+                } else if let Some(text) = object.function().and_then(|f| f.text()) {
+                    if keys.is_empty() {
+                        return JsString::from(text);
+                    }
+                    constructor_name = "Function".to_owned();
+                    function = Some(text);
                 } else if let Some(name) = object.null_prototype_name() {
                     braces.0 = format!("{name} {{");
                     constructor_name = name.to_owned();
@@ -590,9 +598,17 @@ impl Ctx {
             entry.push_js(&self.property_value(item, recurse_times));
             output.push(entry);
         }
-        let mut base = JsString::new();
+        let mut base = JsString::from(function.unwrap_or_default());
         if let Some(index) = self.circular.iter().position(|&a| a == address) {
-            base = JsString::from(format!("<ref *{}>", index + 1).as_str());
+            let separator = if function.is_some() { " " } else { "" };
+            base = JsString::from(
+                format!(
+                    "<ref *{}>{separator}{}",
+                    index + 1,
+                    function.unwrap_or_default()
+                )
+                .as_str(),
+            );
         }
         self.seen.pop();
         let items = match value {

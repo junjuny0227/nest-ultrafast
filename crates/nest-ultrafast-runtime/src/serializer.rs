@@ -112,6 +112,7 @@ fn transform_value(value: &Value, ancestors: &mut Ancestors) -> Result<Value, Th
         Value::Object(_) if value.date_value().is_some() => {
             Ok(Value::date(value.date_value().unwrap_or(f64::NAN)))
         }
+        Value::Object(_) if js::function::is_function(value) => Ok(value.clone()),
         Value::Object(object) if object.borrow().request().is_some() => Err(Thrown::unsupported(
             "the request object in a response that `ClassSerializerInterceptor` transforms"
                 .to_owned(),
@@ -174,9 +175,19 @@ fn transform_value(value: &Value, ancestors: &mut Ancestors) -> Result<Value, Th
                 if key == "__proto__" || key == "constructor" {
                     continue;
                 }
-                // `value[valueKey] instanceof Function`, then `subValue = value[valueKey]`.
+                // `value[valueKey] instanceof Function`, then `subValue = value[valueKey]`
+                // (of a function what it returns).
                 js::get(value, &key)?;
-                let sub_value = js::get(value, &key)?;
+                let mut sub_value = js::get(value, &key)?;
+                if js::function::is_function(&sub_value) {
+                    if !sub_value.as_function().is_some_and(|f| f.is_constructed()) {
+                        return Err(Thrown::unsupported(
+                            "a function in a response that `ClassSerializerInterceptor` transforms"
+                                .to_owned(),
+                        ));
+                    }
+                    sub_value = Value::Undefined;
+                }
                 // `Array.isArray(value[valueKey])`
                 js::get(value, &key)?;
                 // `finalValue = value[transformKey]`, then the custom transformations.

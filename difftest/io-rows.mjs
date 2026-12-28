@@ -144,6 +144,7 @@ export const ROWS = {
     row('what join gives', talk('/forms', [['join', 'r', 'ACK']])),
     row('exceptions of its own', talk('/forms', [0, 1, 2, 3, 4].flatMap((which) => [['own', which], ['own-caught', which, 'ACK']]))),
     row('a filter that acknowledges', talk('/forms', [['answered', { a: 1 }, 'ACK'], ['answered', 'ACK'], ['answered', 'x'], ['answered'], ['answered-by-hand', 1, 'ACK'], ['answered-by-hand', 1]])),
+    row('an acknowledgement as a value', talk('/forms', [['ack-itself', 1, 'ACK'], ['ack-itself', 1]])),
     ...['x', 'none', 'bad', 'data', 'out'].map((token) => row(`middleware, ${token}`, [joined('a', '/watched', { auth: { token } })])),
     row('middleware, the real client', [joined('a', '/watched', { kind: 'real', auth: { token: 'none' } }), joined('b', '/watched', { kind: 'real', auth: { token: 'x' } }), { from: 'b', emit: ['sum', 1, 2, 'ACK'] }]),
     row('listeners', talk('/watched', [['say', 1], ['say', 'x', 2], ['say'], ['never', 1], ['sum', 1, 2, 'ACK'], ['perhaps', 1, 'ACK'], ['perhaps', 1], ['once', 1], ['once', 2], ['both', 1], ['both', 2], ['both', 3]], { auth: { token: 'x' } })),

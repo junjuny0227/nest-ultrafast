@@ -173,6 +173,9 @@ impl Cache {
     /// The cache's methods by name, for `this.cache.get(...)` in translated code.
     pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
         let this = di::cast::<Cache>(instance);
+        if let Err(refused) = super::refuse_functions(method, &args) {
+            return Some(Err(refused));
+        }
         let arg = |i| di::arg(&args, i);
         Some(match method {
             "get" => Ok(this.get(arg(0))),

@@ -601,7 +601,7 @@ fn ending(socket: &Socket, reason: &'static str) -> Vec<Value> {
 
 /// The function a client's event ends with.
 fn acknowledgement(ack: Ack) -> Value {
-    Value::function(Function::new(move |args| {
+    Value::function(Function::anonymous(move |args| {
         ack.call(args)?;
         Ok(Value::Undefined)
     }))

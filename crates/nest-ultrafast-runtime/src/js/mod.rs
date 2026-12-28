@@ -203,6 +203,7 @@ pub fn get_checked(object: &Value, key: &str, prototypes: &[Prototype]) -> Resul
                 let own = target.get(&JsString::from(key)).is_some();
                 let getter = target.class().and_then(|class| class.getter(key)).is_some()
                     || target.node().is_some()
+                    || target.function().is_some()
                     || target.request().is_some();
                 (own, target.is_plain(), getter)
             };
@@ -273,6 +274,9 @@ pub fn object_assign(target: &Value, sources: &[Value]) -> Result<Value, Thrown>
         }
         for (key, value) in copied.entries() {
             crate::request::writable(&object, key)?;
+            if let Some(function) = object.function() {
+                function.writable(key)?;
+            }
             if let Some(error) = getter_only(&object, key) {
                 return Err(error.into());
             }
@@ -285,7 +289,7 @@ pub fn object_assign(target: &Value, sources: &[Value]) -> Result<Value, Thrown>
 /// `JSON.stringify(value)`: a string, or `undefined` for values JSON cannot represent.
 /// A value that contains itself throws.
 pub fn json_stringify(value: &Value) -> Result<Value, TypeError> {
-    if node::is_class(value) {
+    if function::is_function(value) {
         return Ok(Value::Undefined);
     }
     Ok(json::stringify(value)?.map_or(Value::Undefined, Value::String))
@@ -374,6 +378,9 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
                 return Err(error.into());
             }
             crate::request::writable(&target, &key)?;
+            if let Some(function) = target.function() {
+                function.writable(&key)?;
+            }
             if let Some(node::NodeObject::Opaque(opaque)) = target.node()
                 && let Some(assign) = opaque.assign
                 && assign(opaque, &key.to_string_lossy(), &value)

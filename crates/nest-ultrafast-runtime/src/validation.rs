@@ -7,7 +7,10 @@
 //! class-transformer 0.5 and class-validator 0.15): the same checks, the same
 //! messages and the same order of messages, so a 400 body is byte for byte Nest's.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{Arc, LazyLock},
+};
 
 use crate::{
     Outcome,
@@ -148,6 +151,20 @@ pub struct Dto {
 }
 
 impl Dto {
+    /// `new Dto()`, without its fields.
+    fn instance(&self) -> Object {
+        if self.is_function() {
+            Object::of_function(js::Function::constructed())
+        } else {
+            Object::instance_of(self.name)
+        }
+    }
+
+    /// Whether it is [`FUNCTION`].
+    fn is_function(&self) -> bool {
+        std::ptr::eq(self, &raw const **FUNCTION)
+    }
+
     fn has_rules(&self) -> bool {
         self.properties.iter().any(|(_, rules)| !rules.is_empty())
     }
@@ -157,6 +174,21 @@ impl Dto {
             .iter()
             .any(|(name, rules)| !rules.is_empty() && property.eq_str(name))
     }
+}
+
+/// The metatype `Function`, which TypeScript writes for a class imported with `import type`:
+/// the pipe makes a `new Function()`, copies the value's properties to it and finds no
+/// rules.
+static FUNCTION: LazyLock<Arc<Dto>> = LazyLock::new(|| without_rules("Function"));
+
+/// A class that is none of the application's: it has no rules.
+fn without_rules(name: &'static str) -> Arc<Dto> {
+    Arc::new(Dto {
+        name,
+        printed: None,
+        define_fields: false,
+        properties: Vec::new(),
+    })
 }
 
 /// `new ValidationPipe(options)`. `None` is an option that was not given.
@@ -280,13 +312,23 @@ async fn transform(
     }
     let dto = match &metadata.metatype {
         Metatype::Class(dto) => Arc::clone(dto),
+        Metatype::Global("Function") => Arc::clone(&FUNCTION),
         Metatype::Global(name)
             if !matches!(
                 *name,
                 "String" | "Boolean" | "Number" | "Array" | "Object" | "Buffer" | "Date"
             ) =>
         {
-            return without_rules(&options, value, name);
+            let made = value.is_nullish() || value.is_object();
+            let kept = options.transform || options.transform_to_plain();
+            // class-transformer copies an object into a `new Map()`, which the pipe gives
+            // back when it transforms, or its `new X()` throws.
+            if made && (kept || !CONSTRUCTIBLE.contains(name)) {
+                return Err(Thrown::unsupported(format!(
+                    "`ValidationPipe` with the metatype `{name}`"
+                )));
+            }
+            without_rules(name)
         }
         _ => {
             return Ok(if options.transform {
@@ -376,26 +418,21 @@ async fn transform(
     })
 }
 
-/// What `ValidationPipe` makes of a value whose parameter type is a class without rules
-/// that is none of the application's: `Function` where the DTO class is imported with
-/// `import type`, `Map`, a package's class.
-fn without_rules(options: &Options, value: Value, name: &str) -> Outcome {
-    // class-transformer copies an object into a `new Function()`, a `new Map()`, ...,
-    // which the pipe gives back when it transforms.
-    let copied = value.is_nullish() || value.is_object();
-    let as_it_came = if copied {
-        name == "Function" && !options.transform
-    } else {
-        !matches!(name, "BigInt" | "Symbol")
-    };
-    if !as_it_came || options.transform_to_plain() || options.forbid_unknown_values.is_some() {
-        return Err(Thrown::unsupported(format!(
-            "`ValidationPipe` with the metatype `{name}`"
-        )));
-    }
-    strip_proto_keys(&value);
-    Ok(value)
-}
+/// Global classes that `new X()` makes an instance of, to which any property can be copied.
+const CONSTRUCTIBLE: &[&str] = &[
+    "Map",
+    "Set",
+    "WeakMap",
+    "WeakSet",
+    "RegExp",
+    "Error",
+    "TypeError",
+    "RangeError",
+    "SyntaxError",
+    "ReferenceError",
+    "EvalError",
+    "URIError",
+];
 
 /// `transformPrimitive`: with `transform: true`, a named `@Param()` or `@Query()` of
 /// type `boolean`, `number` or `string` is converted.
@@ -473,6 +510,8 @@ const MAX_DEPTH: usize = 10_000;
 /// the stack overflows. No value is locked while its children are copied (a child can be
 /// the value itself), and nothing recurses.
 fn plain_to_instance(dto: Option<&Dto>, value: &Value) -> Outcome {
+    // Without a class it is `classToPlain()`.
+    let to_class = dto.is_some();
     let Some(first) = Copying::of(dto, value) else {
         return Ok(value.clone());
     };
@@ -485,6 +524,9 @@ fn plain_to_instance(dto: Option<&Dto>, value: &Value) -> Outcome {
             open.pop();
             continue;
         };
+        if to_class && !matches!(parent.copy, Value::Array(_)) && inherited(&key, parent.function) {
+            continue;
+        }
         let child = Copying::of(parent.dto, &item);
         let copy = child.as_ref().map_or(item, |child| child.copy.clone());
         match &parent.copy {
@@ -510,6 +552,8 @@ struct Copying<'a> {
     rest: std::vec::IntoIter<(JsString, Value)>,
     /// The class of its items (of an array of instances).
     dto: Option<&'a Dto>,
+    /// Whether the copy is a `new Function()`.
+    function: bool,
 }
 
 impl<'a> Copying<'a> {
@@ -527,6 +571,8 @@ impl<'a> Copying<'a> {
                     Some(set) if object.is_set() => {
                         (items(set.entries().map(|(v, _)| v.clone()).collect()), true)
                     }
+                    // `value[key]()` and its like are for properties: a function stays.
+                    _ if object.function().is_some() => return None,
                     _ => {
                         let properties = object.entries().filter(|(key, _)| !skipped(key));
                         let properties = properties.map(|(key, v)| (key.clone(), v.clone()));
@@ -539,7 +585,7 @@ impl<'a> Copying<'a> {
         let copy = if list {
             Value::array(Vec::new())
         } else {
-            let mut out = dto.map_or_else(Object::new, |dto| Object::instance_of(dto.name));
+            let mut out = dto.map_or_else(Object::new, Dto::instance);
             if let Some(dto) = dto.filter(|dto| dto.define_fields) {
                 for (name, _) in &dto.properties {
                     out.set(JsString::from(*name), Value::Undefined);
@@ -552,6 +598,7 @@ impl<'a> Copying<'a> {
             copy,
             rest: rest.into_iter(),
             dto: dto.filter(|_| list),
+            function: !list && dto.is_some_and(Dto::is_function),
         })
     }
 }
@@ -560,6 +607,34 @@ impl<'a> Copying<'a> {
 /// continue;`
 fn skipped(key: &JsString) -> bool {
     key.eq_str("__proto__") || key.eq_str("constructor")
+}
+
+/// The keys `plainToInstance()` leaves out because the copy has a method, or a property
+/// without a setter, of that name already (a function ignores `arguments` and `caller`).
+fn inherited(key: &JsString, function: bool) -> bool {
+    const OBJECT: &[&str] = &[
+        "hasOwnProperty",
+        "isPrototypeOf",
+        "propertyIsEnumerable",
+        "toLocaleString",
+        "toString",
+        "valueOf",
+        "__defineGetter__",
+        "__defineSetter__",
+        "__lookupGetter__",
+        "__lookupSetter__",
+    ];
+    const FUNCTION: &[&str] = &[
+        "apply",
+        "arguments",
+        "bind",
+        "call",
+        "caller",
+        "length",
+        "name",
+    ];
+    let among = |names: &[&str]| names.iter().any(|name| key.eq_str(name));
+    among(OBJECT) || function && among(FUNCTION)
 }
 
 /// `classToPlain(entity)`
@@ -782,17 +857,19 @@ mod tests {
                 schema: None,
             };
             let value = json::parse(&JsString::from(r#"{"name":1,"constructor":2}"#)).unwrap();
-            match (validation_pipe(options))(value, &metadata).unwrap() {
-                Value::Promise(out) => {
+            match (validation_pipe(options))(value, &metadata) {
+                Ok(Value::Promise(out)) => {
                     js::run_microtasks();
                     out.result().unwrap()
                 }
-                value => Ok(value),
+                came => came,
             }
         };
-        let came = run(Options::default(), "Function").unwrap();
-        let text = json::stringify(&came).unwrap().unwrap().to_string_lossy();
-        assert_eq!(text, r#"{"name":1}"#);
+        for name in ["Function", "Map", "Error"] {
+            let came = run(Options::default(), name).unwrap();
+            let text = json::stringify(&came).unwrap().unwrap().to_string_lossy();
+            assert_eq!(text, r#"{"name":1}"#);
+        }
         let transform = Options {
             transform: true,
             ..Options::default()
@@ -801,11 +878,15 @@ mod tests {
             whitelist: Some(true),
             ..Options::default()
         };
-        for (options, name) in [
-            (transform, "Function"),
-            (whitelist, "Function"),
-            (Options::default(), "Map"),
-        ] {
+        // The `new Function()` itself, which already has a `name`.
+        for options in [transform, whitelist] {
+            let made = run(options, "Function").unwrap();
+            assert!(js::function::is_function(&made));
+            let name = js::get(&made, "name").unwrap();
+            assert!(matches!(name, Value::String(name) if name.eq_str("anonymous")));
+            assert!(js::objects::own_entries(&made).unwrap().is_empty());
+        }
+        for (options, name) in [(transform, "Map"), (Options::default(), "URL")] {
             assert!(matches!(run(options, name), Err(Thrown::Unsupported(_))));
         }
     }

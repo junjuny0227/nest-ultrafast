@@ -264,7 +264,7 @@ fn nest_reply(
     if body.is_nullish() {
         return send(out, request, Body::Undefined);
     }
-    let is_object = matches!(body, Value::Object(_) | Value::Array(_));
+    let is_object = body.is_object();
     if let Some(content_type) = out.get_one("Content-Type")
         && content_type_mismatch(&content_type, body, status)?
     {

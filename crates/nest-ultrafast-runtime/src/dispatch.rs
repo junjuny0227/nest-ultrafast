@@ -770,6 +770,11 @@ fn reply(
 ) -> Outgoing {
     let payload = match value {
         Value::Undefined | Value::Null => None,
+        // `isObject(body) ? response.json(body) : response.send(String(body))`
+        Value::Object(_) if js::function::is_function(value) => match js::string(value) {
+            Ok(text) => return reply(request, status, headers, &text, content_type),
+            Err(error) => return reply_thrown(request, headers, &Thrown::from(error)),
+        },
         Value::Array(_) | Value::Object(_) => match json::stringify(value) {
             Ok(body) => Some(Payload {
                 content_type: content_type.map_or(APPLICATION_JSON.into(), Into::into),

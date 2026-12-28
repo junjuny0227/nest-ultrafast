@@ -67,6 +67,9 @@ impl JwtService {
     /// Calls by name from translated code.
     pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
         let this = instance.downcast_ref::<JwtService>()?;
+        if let Err(refused) = super::refuse_functions(method, &args) {
+            return Some(Err(refused));
+        }
         let (first, options) = (di::arg(&args, 0), di::arg(&args, 1));
         Some(ported(match method {
             "sign" => this.sign(&first, &options),

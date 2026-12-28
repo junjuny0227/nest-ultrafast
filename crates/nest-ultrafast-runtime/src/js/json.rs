@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::{JsString, Object, TypeError, Value, number};
+use super::{JsString, Object, TypeError, Value, function::is_function, number};
 
 /// `JSON.stringify(value)`; `Ok(None)` is `undefined` (nothing to serialize). A value
 /// that contains itself is V8's `TypeError` (only its first line: the rest names the
@@ -11,13 +11,13 @@ use super::{JsString, Object, TypeError, Value, number};
 /// Nothing recurses, as in V8's own fast path (Node 26): a request decides how deep a
 /// value nests, and an answer that echoes it must not end the process.
 ///
-/// A class ([`super::node::class_value`]) is `undefined` in JSON. Alone it is refused:
+/// A function, or a class as a value, is `undefined` in JSON. Alone it is refused:
 /// what then sends or stores nothing differs from caller to caller
 /// ([`super::json_stringify`] is `JSON.stringify()` itself).
 pub fn stringify(value: &Value) -> Result<Option<JsString>, TypeError> {
-    if super::node::is_class(value) {
+    if is_function(value) {
         return Err(TypeError::refusal(&crate::exception::Thrown::unsupported(
-            "a class where JSON is sent".to_owned(),
+            "a function or a class where JSON is sent".to_owned(),
         )));
     }
     let mut out = JsString::new();
@@ -147,7 +147,7 @@ impl Open {
                         out.push_str(",");
                     }
                     self.next += 1;
-                    if item.is_object() {
+                    if item.address().is_some() {
                         return Some(item.clone());
                     }
                     if !write_leaf(item, out) {
@@ -163,7 +163,7 @@ impl Open {
                     // (An object in itself is borrowed already.)
                     let itself =
                         matches!(item, Value::Object(item) if std::sync::Arc::ptr_eq(item, this));
-                    if matches!(item, Value::Undefined) || !itself && super::node::is_class(item) {
+                    if matches!(item, Value::Undefined) || !itself && is_function(item) {
                         continue;
                     }
                     if self.any {
@@ -172,7 +172,7 @@ impl Open {
                     self.any = true;
                     quote(key, out);
                     out.push_str(":");
-                    if item.is_object() {
+                    if item.address().is_some() {
                         return Some(item.clone());
                     }
                     write_leaf(item, out);

@@ -88,4 +88,11 @@ export class FormsGateway {
   byHand(@MessageBody() data: unknown, @Ack() ack: (answer: unknown) => void) {
     throw new NotYours(typeof ack);
   }
+
+  /** The function itself: nothing in JSON, and Node's text in the log. */
+  @SubscribeMessage('ack-itself')
+  ackItself(@ConnectedSocket() client: Socket, @Ack() ack: any) {
+    console.log(ack, [ack], { ack });
+    client.emit('ack-itself', { ack }, [ack], typeof ack, ack?.length, ack?.name, JSON.stringify({ ack, a: 1 }));
+  }
 }

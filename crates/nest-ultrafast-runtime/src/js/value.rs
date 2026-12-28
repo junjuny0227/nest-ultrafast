@@ -767,10 +767,7 @@ impl Value {
 
     /// Nest's `isObject`: not null and `typeof` is `"object"` (arrays included).
     pub fn is_object(&self) -> bool {
-        matches!(
-            self,
-            Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_)
-        )
+        self.address().is_some() && !super::function::is_function(self)
     }
 
     /// `ToBoolean` (`if (x)`, `!x`, `&&`, `||`).
@@ -865,6 +862,11 @@ impl Value {
                     return Err(TypeError::refusal(&crate::exception::Thrown::unsupported(
                         "a class of the application converted to a string (V8 gives its source text)".to_owned(),
                     )));
+                }
+                if let Some(function) = object.function() {
+                    return function
+                        .source()
+                        .map_err(|refused| TypeError::refusal(&refused));
                 }
                 // An own `toString` (a JSON body can have one) hides the prototype's, and
                 // `valueOf` gives the object itself: no primitive.
@@ -981,7 +983,11 @@ impl Value {
     /// `Object.hasOwn(value, key)` for the values a request body can be.
     pub fn has_own(&self, key: &JsString) -> bool {
         match self {
-            Value::Object(object) => object.borrow().get(key).is_some(),
+            Value::Object(object) => {
+                let object = object.borrow();
+                object.get(key).is_some()
+                    || object.function().is_some() && (key.eq_str("name") || key.eq_str("length"))
+            }
             Value::Array(items) => {
                 key.eq_str("length")
                     || key

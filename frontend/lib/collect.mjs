@@ -89,6 +89,12 @@ const VALIDATION_OPTIONS = new Set([
   'stopAtFirstError',
   'validateCustomDecorators',
 ]);
+/** The ones that, given, make the pipe return a copy of the validated object. */
+const PLAIN_OPTIONS = ['whitelist', 'forbidNonWhitelisted', 'skipMissingProperties', 'stopAtFirstError'];
+/** The global types a `ValidationPipe` lets pass, and `Function`, which it makes one of. */
+const VALIDATED_GLOBALS = new Set(['String', 'Boolean', 'Number', 'Array', 'Object', 'Buffer', 'Date', 'Function']);
+/** The ones whose instance it makes and drops (`CONSTRUCTIBLE` of validation.rs). */
+const CONSTRUCTIBLE_GLOBALS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'RegExp', 'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError']);
 const VALIDATORS = new Set(['IsString', 'IsInt', 'IsNumber', 'IsBoolean', 'IsNotEmpty', 'IsOptional', 'Min', 'Max', 'Length']);
 const DTO_HELP =
   'a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)';
@@ -1934,6 +1940,19 @@ class AppReader {
     return { kind, enhancer, source: this.bag.source(element) };
   }
 
+  /**
+   * The metatype of a handler parameter that `pipes` (its own and the handler's) and the
+   * global pipes run on (null: none do). `custom`: Nest names it so, and a `ValidationPipe` lets it pass
+   * without `validateCustomDecorators`. `primitive`: its value is a string, or missing.
+   */
+  pipedMetatype(host, parameter, pipes, { custom = false, primitive = false } = {}) {
+    const { declaration, ...metatype } = this.metatype(host, parameter);
+    if (pipes && (declaration || (metatype.kind === 'global' && !primitive))) {
+      this.typedParams.push({ node: parameter.type ?? parameter, declaration, name: metatype.name, pipes, custom });
+    }
+    return metatype;
+  }
+
   /** `design:paramtypes` of a handler parameter, with the DTO class it names. */
   metatype(host, parameter) {
     const type = designType(this.project, parameter.type);
@@ -2018,15 +2037,24 @@ class AppReader {
    */
   checkValidatedTypes(globals, modules) {
     // A `ValidationPipe` validates a custom decorator's value only with `validateCustomDecorators`.
-    const validates = (list, custom) => list.some((e) => e.kind === 'validationPipe' && (!custom || e.options.validateCustomDecorators));
+    const validating = (list, custom) => list.filter((e) => e.kind === 'validationPipe' && (!custom || e.options.validateCustomDecorators));
     const globalPipes = [
       ...globals.filter((g) => g.kind === 'pipe').map((g) => g.enhancer),
       ...modules.flatMap((m) => m.enhancers.filter((e) => e.kind === 'pipe').map((e) => e.enhancer)),
     ];
     const reported = new Set();
-    for (const { declaration, pipes, custom = false } of this.typedParams) {
+    for (const { node, declaration, name, pipes, custom } of this.typedParams) {
+      const validated = validating([...globalPipes, ...pipes], custom);
+      if (!declaration) {
+        // The pipe gives back the instance that class-transformer made, or a copy of it.
+        const given = validated.some(({ options }) => options.transform || PLAIN_OPTIONS.some((option) => options[option] !== undefined));
+        if (validated.length > 0 && !VALIDATED_GLOBALS.has(name) && (given || !CONSTRUCTIBLE_GLOBALS.has(name))) {
+          this.bag.at(node, Code.HANDLER_PARAMETERS, `\`ValidationPipe\` cannot validate \`${name}\` yet: it makes a \`new ${name}()\` for the value, which is not reproduced`, { help: 'give the parameter a DTO class, or an interface, which is not validated' });
+        }
+        continue;
+      }
       const { problem, ir } = this.dtos.get(declaration);
-      if (problem && (validates(globalPipes, custom) || validates(pipes, custom)) && !reported.has(declaration)) {
+      if (problem && validated.length > 0 && !reported.has(declaration)) {
         reported.add(declaration);
         this.bag.at(problem.node, Code.HANDLER_PARAMETERS, `\`ValidationPipe\` cannot validate \`${ir.name}\` yet: it has ${problem.message}`, { help: DTO_HELP });
       }
@@ -2629,9 +2657,8 @@ function readMessageParams(reader, method, host, pipes) {
       if (kind === 'Ack' && ws) return fail(decorator.node, '`@Ack()` is not supported: an acknowledgement is part of Socket.IO, and with `WsAdapter` the parameter is `undefined`');
       if (kind === 'Ack') {
         if (decorator.args === null || decorator.args.length > 0) return fail(decorator.node, '`@Ack()` is called without arguments: `@Ack()`');
-        const { declaration, ...metatype } = reader.metatype(host, parameter);
         // Nest hands it to the pipes of the method as a `custom` parameter.
-        if (declaration) reader.typedParams.push({ node: parameter, declaration, pipes, custom: true });
+        const metatype = reader.pipedMetatype(host, parameter, pipes, { custom: true });
         acknowledges = true;
         if (symbol) acks.push(symbol);
         ir.push({ name, decorator: 'Acknowledgement', key: null, pipes: [], metatype });
@@ -2650,9 +2677,8 @@ function readMessageParams(reader, method, host, pipes) {
       }
       param = read.ir;
     } else if (place) {
-      const { declaration, ...metatype } = reader.metatype(host, parameter);
       // Nest names every parameter but the data `custom`.
-      if (declaration) reader.typedParams.push({ node: parameter, declaration, pipes, custom: place !== 'MessageBody' });
+      const metatype = reader.pipedMetatype(host, parameter, pipes, { custom: place !== 'MessageBody' });
       param = { name, decorator: place, key: null, pipes: [], metatype };
     }
     if (param?.decorator === 'ConnectedSocket' && symbol) clients.push(symbol);
@@ -2773,10 +2799,9 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
     if (!pipe || !reader.enhancerFits(pipe, arg, kind === 'MessageBody')) return null;
     pipes.push(pipe);
   }
-  const { declaration, ...metatype } = reader.metatype(host, parameter);
-  if (declaration && kind !== 'Headers' && kind !== 'Ip') {
-    reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes] });
-  }
+  // Nest runs no pipes on `@Headers()` and `@Ip()`.
+  const piped = kind === 'Headers' || kind === 'Ip' ? null : [...routePipes, ...pipes];
+  const metatype = reader.pipedMetatype(host, parameter, piped, { primitive: key !== null && (kind === 'Query' || kind === 'Param') });
   return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype, ...(schema === null ? {} : { schema }) } };
 }
 
@@ -2866,8 +2891,7 @@ function readCustomParam(reader, parameter, decorator, custom, name, host, route
   }
   const factory = reader.paramFactory(custom, data);
   if (!factory) return null;
-  const { declaration, ...metatype } = reader.metatype(host, parameter);
-  if (declaration) reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes], custom: true });
+  const metatype = reader.pipedMetatype(host, parameter, [...routePipes, ...pipes], { custom: true });
   return {
     symbol: resolveSymbol(checker, parameter.name),
     ir: { name, decorator: 'Custom', key: data ?? null, pipes, metatype, factory },

@@ -916,6 +916,9 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
         };
         return Some(thrown.read(read));
     }
+    if let Some(function) = object.function() {
+        return Some(function.property(key));
+    }
     let node = object.node()?;
     let name = key.to_string_lossy();
     if let NodeObject::Opaque(opaque) = node
@@ -1028,6 +1031,10 @@ pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
             "the request object in JSON (a circular structure in Node)".to_owned(),
         )));
     }
+    // A function is nothing in JSON.
+    if object.function().is_some() {
+        return Some(Ok(Value::Undefined));
+    }
     Some(match object.node()? {
         NodeObject::Buffer(bytes) => Ok(buffer_json(bytes)),
         NodeObject::Hash(_) | NodeObject::Opaque(_) | NodeObject::Timeout(_) => {
@@ -1038,7 +1045,6 @@ pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
         NodeObject::Decimal(text) => Ok(Value::str(text)),
         // luxon's `toJSON()`: `toISO()` (`null` when invalid).
         NodeObject::DateTime(dt) => Ok(dt.iso.as_deref().map_or(Value::Null, Value::str)),
-        // A function is nothing in JSON.
         NodeObject::Class(_) => Ok(Value::Undefined),
         // Its own enumerable properties.
         NodeObject::Sql(state) => Ok(Value::object(vec![
@@ -1120,6 +1126,9 @@ pub fn unprintable(value: &Value) -> Option<String> {
                 }
                 if object.request().is_some() {
                     return Some("printing the request object".to_owned());
+                }
+                if object.function().is_some_and(|f| f.text().is_none()) {
+                    return Some("printing a function".to_owned());
                 }
                 if object.injected_instance().is_some() {
                     return Some("printing an object nest-ultrafast holds by reference (an injected instance, a TypeORM query builder): its fields are not reproduced".to_owned());

@@ -472,7 +472,7 @@ pub fn construct(set: bool, args: &[Value]) -> Result<Value, Thrown> {
         let (key, value) = if set {
             (item, Value::Undefined)
         } else {
-            if !item.is_object() {
+            if item.address().is_none() {
                 // V8's text exactly (tests/collections.rs): a caught one reads as in Node.
                 return Err(Thrown::exact_error(format!(
                     "TypeError: Iterator value {} is not an entry object",
