@@ -3,6 +3,7 @@ import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { GameGateway } from './game.gateway.js';
+import { LateGateway } from './late.gateway.js';
 import { ReachGateway } from './reach.gateway.js';
 import { RoomService } from './room.service.js';
 
@@ -30,6 +31,7 @@ class GlobalInterceptor implements NestInterceptor {
   providers: [
     GameGateway,
     ReachGateway,
+    LateGateway,
     RoomService,
     { provide: APP_GUARD, useClass: GlobalGuard },
     { provide: APP_INTERCEPTOR, useClass: GlobalInterceptor },

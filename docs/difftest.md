@@ -1581,7 +1581,8 @@ compared in `crates/nest-ultrafast-runtime/tests/socketio.rs`. The apps:
   service, CORS from the environment, acknowledgements in both directions;
 - `io-pipeline`: every kind of reply, error, guard, pipe, interceptor, filter and hook;
 - `io-forms`: forms of ordinary applications: properties set on a client, a base class, global
-  enhancers, the ways to reach clients through maps, sets and rooms;
+  enhancers, the ways to reach clients through maps, sets and rooms, a rejected
+  `afterInit()`;
 - `io-more`: `@SkipThrottle()` on a gateway beside a global `ThrottlerGuard`, an interceptor
   written for HTTP, `BaseWsExceptionFilter` by itself;
 - `io-paths`: paths, a port of its own, options, the bound on messages handled at a time;

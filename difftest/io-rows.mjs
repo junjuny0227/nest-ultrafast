@@ -12,7 +12,8 @@
 //     wait                     the longest timer that runs, and room for a machine that stalls
 //     hasty                    only until the server has read it
 //   { http: [method, target, headers, body] }
-//   { line }, { listening }, { signal }, { exit }   of a row with a server of its own (`fresh`)
+//   { line }, { listening }, { signal }, { exit }   of a row with a server of its own (`fresh`,
+//                            with `env` in its environment)
 
 const LEAVE = { leave: true };
 const main = { from: 'a', join: '/' };
@@ -126,6 +127,7 @@ export const ROWS = {
     row('all out', [main, { from: 'b', join: '/', kind: 'real' }, { from: 'a', emit: ['out', false] }]),
     row('all out, closed', [main, { from: 'b', join: '/', kind: 'real' }, { from: 'a', emit: ['out', true] }]),
     row('CORS', [http(...cors('https://a.example')[1]), http('GET', '/', { Origin: 'https://a.example' })]),
+    row('a promise of `afterInit()` that is rejected', [{ exit: true }], { fresh: true, env: { INIT: 'rejects' } }),
   ],
 
   'io-more': [

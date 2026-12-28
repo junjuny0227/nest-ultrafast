@@ -431,7 +431,7 @@ async function observe(side, { app, ports }, rows, listen, binary, shake) {
         if (row.fresh || server === null || server.ended !== null) {
           if (server) await stop(server);
           server = null;
-          if (row.fresh) server = await launch(side, appDir, port, ports);
+          if (row.fresh) server = await launch(side, appDir, port, ports, row.env);
           else await fresh();
         }
         let transcript;
