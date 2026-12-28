@@ -309,9 +309,11 @@ fn members_of_the_objects_of_socket_io_are_refused_by_name() {
     let typed = "client: Socket";
     let untyped = "client: any";
     let refusals = [
-        (typed, "return client.conn.transport.name;", "NU0004 `conn` of `Socket` (socket.io) is not supported: it is engine.io's own object: `emit`, `join`, `disconnect` and the like are supported on a client".to_owned(), 19),
-        (untyped, "return client.conn.id;", "NU0004 `conn` of `Socket` (socket.io) is not supported: it is engine.io's own object: `emit`, `join`, `disconnect` and the like are supported on a client".to_owned(), 19),
-        (typed, "return client.request.url;", "NU0004 `request` of `Socket` (socket.io) is not supported: read `handshake.headers`, `handshake.query`, `handshake.auth` or `handshake.url`".to_owned(), 19),
+        (typed, "client.conn.close();", "NU0004 `close()` of `Socket` (engine.io) is not supported: use `client.disconnect(true)`".to_owned(), 17),
+        (untyped, "return client.conn.transport.sid;", "NU0004 `sid` of `Transport` (engine.io) is not supported yet".to_owned(), 34),
+        (typed, "return client.request.socket;", "NU0004 `socket` of `IncomingMessage` (node:http) is not supported: read `client.handshake.address`".to_owned(), 27),
+        (untyped, "client.join('r').then(() => 1);", "NU0004 `then()` behind `join()` of `Socket` (socket.io) is not supported: with the in-memory adapter `join()` gives `undefined`, and Node throws a `TypeError`".to_owned(), 22),
+        (untyped, "client.data[data] += 1;", "NU0004 only `=` is supported for `client.data[data]` here: write `client.data[data] = ...`".to_owned(), 5),
         (typed, "client.use((event, next) => next());", format!("NU0004 `use()` of `Socket` (socket.io) is {MIDDLEWARE}"), 12),
         (typed, "client.on('x', () => {});", format!("NU0004 `on()` of `Socket` (socket.io) is {LISTENER}"), 12),
         (untyped, "client.onAny(() => {});", format!("NU0004 `onAny()` of `Socket` (socket.io) is {LISTENER}"), 12),
@@ -319,8 +321,8 @@ fn members_of_the_objects_of_socket_io_are_refused_by_name() {
         (untyped, "client.disconnect(true, 1);", "NU0004 `disconnect()` of `Socket` (socket.io) with more than 1 argument is not supported yet".to_owned(), 29),
         (
             typed,
-            "const { id, conn } = client;",
-            "NU0004 `conn` of `Socket` (socket.io) is not supported: it is engine.io's own object: `emit`, `join`, `disconnect` and the like are supported on a client".to_owned(),
+            "const { id, client: own } = client;",
+            "NU0004 `client` of `Socket` (socket.io) is not supported: it is socket.io's own object: `emit`, `join`, `disconnect` and the like are supported on a client".to_owned(),
             17,
         ),
         (

@@ -2,12 +2,12 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 
 use super::{
     client::{Client, Flags},
-    engine::{generate_id, lock},
+    engine::{Ready, Session, generate_id, lock},
     namespace::{Broadcast, Namespace, Room, event_data, timed_out},
     parser::{Kind, Packet},
     timers::{self, Timer},
@@ -91,6 +91,25 @@ impl Ack {
     }
 }
 
+/// `socket.conn`: the session of engine.io, which does not live longer for it.
+pub struct Connection(Weak<Session>);
+
+impl Connection {
+    /// `transport.name`, or `None` once the session is gone.
+    pub fn transport(&self) -> Option<&'static str> {
+        Some(self.0.upgrade()?.transport().name().name())
+    }
+
+    /// `readyState`
+    pub fn ready(&self) -> &'static str {
+        match self.0.upgrade().map(|session| session.ready()) {
+            Some(Ready::Open) => "open",
+            Some(Ready::Closing) => "closing",
+            Some(Ready::Closed) | None => "closed",
+        }
+    }
+}
+
 pub struct Socket {
     pub(super) id: String,
     pub(super) namespace: Arc<Namespace>,
@@ -139,6 +158,18 @@ impl Socket {
     /// `url`, `query`, `auth`.
     pub fn handshake(&self) -> &Value {
         &self.handshake
+    }
+
+    /// `socket.conn`, one for the sockets of every namespace: `make` gets it with its id.
+    pub fn conn(&self, make: impl FnOnce(Connection, &str) -> Value) -> Value {
+        let session = &self.client.session;
+        session.value(|| make(Connection(Arc::downgrade(session)), &session.id))
+    }
+
+    /// `socket.request`, also one: `make` gets its method.
+    pub fn request(&self, make: impl FnOnce(&str) -> Value) -> Value {
+        let session = &self.client.session;
+        session.request_value(|| make(&session.request.head.method))
     }
 
     /// What `disconnecting` has behind its reason: the message of the error that ended the

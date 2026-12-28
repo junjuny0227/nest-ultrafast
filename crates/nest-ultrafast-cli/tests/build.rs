@@ -783,7 +783,7 @@ fn unsupported_pipeline_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/cats.guard.ts:6:12",
-            "`context.getArgs()` is not supported yet",
+            "`context.switchToRpc()` is not supported yet",
         ),
         (
             "NU0004",

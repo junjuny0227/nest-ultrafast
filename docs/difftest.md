@@ -173,7 +173,7 @@ M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 0.3.0, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
 `cors-options` (19/19), `cors-continue` (16/16), `cors-fixed` (16/16),
 `bootstrap-config` (7/7) and `bootstrap-logger` (4/4), and the seven of M10,
-`params-custom` (78/78), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
+`params-custom` (79/79), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
 (31/31), `exceptions` (71/71), `req-res` (72/72) and `swagger` (35/35), and the three of
 M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71), and the five of M12 (since 0.6.0), `stdlib-strings` (252/252), `stdlib-date`
@@ -584,7 +584,7 @@ the [real-app corpus](../corpus/real/README.md) found real apps writing it, and
 The M10 apps (since 0.4.0): each one covers the forms the 7 real apps that
 reach their modules write most, and came with negative controls (below).
 
-- `difftest/apps/params-custom`: **78/78 matched**. Decorators of the application made
+- `difftest/apps/params-custom`: **79/79 matched**. Decorators of the application made
   with `createParamDecorator()` (with and without `data`, used as a key, with pipes and
   `ValidationPipe` under `validateCustomDecorators`, a throw inside the factory, the order
   against guards and interceptors, the last parameter first), `ParseUUIDPipe` as a class
@@ -1584,7 +1584,8 @@ compared in `crates/nest-ultrafast-runtime/tests/socketio.rs`. The apps:
   enhancers, the ways to reach clients through maps, sets and rooms, a rejected
   `afterInit()`;
 - `io-more`: `@SkipThrottle()` on a gateway beside a global `ThrottlerGuard`, an interceptor
-  written for HTTP, `BaseWsExceptionFilter` by itself;
+  written for HTTP, `BaseWsExceptionFilter` by itself, exception classes of its own, a filter
+  that acknowledges, `client.request`, `client.conn`, `allSockets()` and `emit(event, ...list)`;
 - `io-paths`: paths, a port of its own, options, the bound on messages handled at a time;
 - `io-shutdown`, `io-shutdown-force`: clients while the application starts and after a real
   `SIGTERM`, without and with `forceCloseConnections`.

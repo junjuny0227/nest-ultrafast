@@ -24,8 +24,19 @@ function copy(request: Record<string, any>) {
   return [method, rest.mine, copied.mine === request.mine];
 }
 
+/** The same by its place among the arguments. */
+const Arguments = createParamDecorator((_data: unknown, context: ExecutionContext) => {
+  const [request, response, next] = context.getArgs();
+  return [request.query, request.method, response.statusCode, typeof next, context.getArgs().length, context.getArgByIndex(0).path, context.getArgByIndex(9) === undefined];
+});
+
 @Controller('passed')
 export class PassedController {
+  @Get('arguments/:id')
+  arguments(@Arguments() passed: any) {
+    return passed;
+  }
+
   @Get(':id')
   passed(@Passed() passed: any) {
     return passed;

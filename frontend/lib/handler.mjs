@@ -45,7 +45,7 @@ import { Code } from './diagnostics.mjs';
 import { FASTIFY_REQUEST_HELP, fastifyRequestProblem, onFastify } from './fastify.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { gatewayCall, gatewayMember, gatewayObjectName, gatewayPatternProblem, gatewaySetter, joinsAtOnce, readsServerField, runsOnWs, serverReader, usesGateways } from './gateways.mjs';
+import { gatewayCall, gatewayCollection, gatewayMember, gatewayObjectName, gatewayPatternProblem, gatewaySetter, isClientData, joinedThen, joinsAtOnce, readsServerField, runsOnWs, serverReader, takesSpread, usesGateways } from './gateways.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
 import { compiledFile, isImportMetaUrl } from './packages/values.mjs';
 import { classText } from './design-type.mjs';
@@ -1194,6 +1194,9 @@ class Compiler {
         if (declaration.initializer) this.notOfApplication(declaration.name, declaration.initializer, null);
         // `const { a, b: [c] } = value` (TypeScript requires the initializer).
         const value = this.expression(declaration.initializer);
+        // `const [client, data, ack] = host.getArgs()`
+        const args = ts.isArrayBindingPattern(declaration.name) ? this.contextArgs(declaration.initializer) : null;
+        if (args && !args.index) declaration.name.elements.forEach((element, index) => this.nameArgument(element.dotDotDotToken ? null : element.name, index));
         return this.bindPattern(declaration.name, value, kind, { site: 'declaration', source: declaration.initializer });
       }
       if (kind === 'const' && !declaration.initializer) {
@@ -1228,6 +1231,7 @@ class Compiler {
         return [];
       }
       if (kind === 'const' && initializer && this.contextMessage(initializer)?.part === 'client') this.clients.add(symbol);
+      if (kind === 'const' && initializer) this.nameArgument(declaration.name, this.contextArgAt(initializer));
       // `const request = context.switchToHttp().getRequest()`
       if (kind === 'const' && initializer && this.isGetRequest(initializer)) {
         const value = this.expression(initializer);
@@ -1524,6 +1528,8 @@ class Compiler {
    * outermost node of the chain; a later `?.` in it is a chain of its own around this.
    */
   optionalChain(root) {
+    const joined = ts.isCallExpression(root) ? joinedThen(this.gatewayContext(), root) : null;
+    if (joined?.call) return this.expression(joined.call);
     const links = [];
     let link = root;
     for (;;) {
@@ -1634,6 +1640,7 @@ class Compiler {
     }
     const name = declaration.name?.text;
     if (!name) fail();
+    if (this.extendedError(right) === 'WsException') throw new Unsupported(node.right, `\`instanceof ${name}\` is not supported yet: \`${name}\` extends \`WsException\`, and which class was thrown is not kept`, 'test `instanceof WsException`, and tell them apart by `getError()`');
     const classes = this.appClasses();
     // The prototype chain: `X` and every class of the application that extends it.
     const chain = [declaration];
@@ -1908,6 +1915,11 @@ class Compiler {
     const exported = packageExport(this.checker, thrown.expression, ['@nestjs/common']);
     if (!exported || !this.isHttpException(thrown.expression)) {
       const own = classDeclarationOf(this.checker, thrown.expression) && this.extendedError(thrown.expression);
+      if (own === 'WsException') {
+        const args = [...(thrown.arguments ?? [])];
+        for (const arg of args) if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported');
+        return { kind: 'block', body: this.ownWsException(thrown.expression, args.map((arg) => this.expression(arg))) };
+      }
       if (own) throw new Unsupported(thrown.expression, `\`${thrown.expression.text}\` extends \`${own}\`: an exception class of the application's own is not supported yet; throw \`new ${own}(...)\` itself`, THROW_HELP);
       throw new Unsupported(thrown.expression, `\`${thrown.expression.text}\` is not an HttpException of @nestjs/common`, THROW_HELP);
     }
@@ -1937,6 +1949,51 @@ class Compiler {
     return this.extendedError(identifier) === 'HttpException';
   }
 
+  /**
+   * `throw new X(...)` of a class `X` that extends `WsException` and only passes something
+   * on to it: the constructors' parameters, then the `WsException`. Whatever could tell the
+   * two classes apart (`instanceof X`, `@Catch(X)`, printing it) is refused where it stands.
+   */
+  ownWsException(name, args, words = null) {
+    const throwable = packageThrowable(this.checker, name);
+    if (throwable?.problem) throw new Unsupported(name, throwable.problem, throwable.help, Code.PACKAGE);
+    if (throwable) return [{ kind: 'rethrow', value: { kind: 'package', function: throwable.function, args: [args[0] ?? { kind: 'undefined' }, { kind: 'string', value: words }] } }];
+    const declaration = classDeclarationOf(this.checker, name);
+    const base = declaration?.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0].expression;
+    const refuse = (node) => {
+      throw new Unsupported(node, `\`${name.text}\` extends \`WsException\`: only a constructor that does nothing but call \`super(...)\` is supported in it yet`, 'pass what the client needs to `super({ ... })`, or throw `new WsException({ ... })` itself');
+    };
+    if (!base || !ts.isIdentifier(unwrap(base))) refuse(name);
+    // `initMessage()` makes a message of the thrown class's name.
+    words ??= declaration.name?.text.match(/[A-Z][a-z]+|[0-9]+/g)?.join(' ');
+    if (!words) refuse(name);
+    const constructor = declaration.members.find((member) => ts.isConstructorDeclaration(member) && member.body);
+    const other = declaration.members.find((member) => !ts.isConstructorDeclaration(member) && !ts.isSemicolonClassElement(member));
+    if (other) refuse(other);
+    const out = [];
+    const bind = (prefix, value) => {
+      const hidden = this.hidden(prefix);
+      out.push({ kind: 'const', name: hidden, value });
+      return { kind: 'local', name: hidden };
+    };
+    let passed = args.map((arg) => bind('x', arg));
+    if (constructor) {
+      const [call, more] = constructor.body.statements;
+      const inner = call && ts.isExpressionStatement(call) ? unwrap(call.expression) : null;
+      if (more) refuse(more);
+      if (!inner || !ts.isCallExpression(inner) || inner.expression.kind !== ts.SyntaxKind.SuperKeyword) refuse(call ?? constructor);
+      constructor.parameters.forEach((parameter, index) => {
+        if (parameter.modifiers?.length || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) refuse(parameter);
+        const value = passed[index] ?? { kind: 'undefined' };
+        const local = bind('p', parameter.initializer ? this.defaulted(value, parameter.initializer) : value);
+        this.declare(resolveSymbol(this.checker, parameter.name), local.name);
+      });
+      for (const arg of inner.arguments) if (ts.isSpreadElement(arg)) refuse(arg);
+      passed = inner.arguments.map((arg) => bind('x', this.expression(arg)));
+    }
+    return [...out, ...this.ownWsException(unwrap(base), passed, words)];
+  }
+
   /** Which of Nest's exceptions the class `identifier` names is, or extends, or null. */
   extendedError(identifier) {
     const type = this.checker.getTypeAtLocation(identifier);
@@ -1949,6 +2006,12 @@ class Compiler {
       instance = instance.isClassOrInterface() ? this.checker.getBaseTypes(instance)[0] : undefined;
     }
     return null;
+  }
+
+  /** `...list` of an array literal, or among the arguments of `call`, for which V8 has other texts. */
+  spreadItem(element, call = null) {
+    this.checkIterable(element.expression);
+    return { kind: 'spread', value: this.expression(element.expression), message: call ? (call.arguments.filter(ts.isSpreadElement).length === 1 && call.arguments.at(-1) === element ? `...${v8Text(element.expression)}` : null) : iterableMessage(element.expression) };
   }
 
   expression(node) {
@@ -1971,7 +2034,7 @@ class Compiler {
       if (source) return source;
     }
     if (this.appSymbol && ts.isAwaitExpression(node) && this.isAppGetUrl(node.expression)) return { kind: 'appUrl' };
-    if (!promiseOk && !ts.isAwaitExpression(node) && isPromiseType(this.checker.getTypeAtLocation(node)) && !(ts.isCallExpression(node) && joinsAtOnce(this.gatewayContext(), node))) {
+    if (!promiseOk && !ts.isAwaitExpression(node) && isPromiseType(this.checker.getTypeAtLocation(node)) && !(ts.isCallExpression(node) && (joinsAtOnce(this.gatewayContext(), node) || joinedThen(this.gatewayContext(), node)))) {
       const method = this.calledAsyncMethod(node);
       throw new Unsupported(
         node,
@@ -2029,6 +2092,10 @@ class Compiler {
           if (assignment !== '=') throw new Unsupported(node.left, `\`${firstLineOf(left)}\` is a field of an injected provider: only \`=\` is supported for it here`, THIS_HELP);
           return { ...field.call, method: field.owner.fieldWriter(field.target, left.name.text), args: [this.expression(node.right)] };
         }
+        if (ts.isElementAccessExpression(left) && !this.isConstantKey(left.argumentExpression) && isClientData(this.gatewayContext(), left.expression)) {
+          if (assignment !== '=') throw new Unsupported(node.left, `only \`=\` is supported for \`${firstLineOf(left)}\` here: write \`${firstLineOf(left)} = ...\``, SUBSET_HELP);
+          return { kind: 'package', function: 'gateway.set_data', args: [this.expression(left.expression), this.expression(left.argumentExpression), this.expression(node.right)] };
+        }
         return { kind: 'assign', target: this.target(node.left), op: assignment, value: this.expression(node.right) };
       }
       if (node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return this.instanceOf(node);
@@ -2071,11 +2138,7 @@ class Compiler {
         // `[a, ...b]`: each spread iterates its array (or string) when it is reached.
         return {
           kind: 'spreadArray',
-          items: node.elements.map((element) => {
-            if (!ts.isSpreadElement(element)) return { kind: 'item', value: this.classValue(element) ?? this.expression(element) };
-            this.checkIterable(element.expression);
-            return { kind: 'spread', value: this.expression(element.expression), message: iterableMessage(element.expression) };
-          }),
+          items: node.elements.map((element) => (ts.isSpreadElement(element) ? this.spreadItem(element) : { kind: 'item', value: this.classValue(element) ?? this.expression(element) })),
         };
       }
       return { kind: 'array', items: node.elements.map((element) => this.classValue(element) ?? this.expression(element)) };
@@ -2730,6 +2793,34 @@ class Compiler {
     return context ? { context, part } : null;
   }
 
+  /** `context.getArgs()`, or `context.getArgByIndex(index)`: `{ context, index }`, or null. */
+  contextArgs(node) {
+    node = unwrap(node);
+    const callee = ts.isCallExpression(node) ? unwrap(node.expression) : null;
+    if (!callee || !ts.isPropertyAccessExpression(callee)) return null;
+    const local = this.localOf(callee.expression);
+    if (local?.kind !== 'context') return null;
+    const [index] = node.arguments;
+    if (callee.name.text === 'getArgs' && !index) return { context: local.name };
+    if (callee.name.text !== 'getArgByIndex' || !index || !(this.checker.getTypeAtLocation(index).flags & ts.TypeFlags.NumberLike)) return null;
+    return { context: local.name, index };
+  }
+
+  /** Which argument `context.getArgByIndex(2)` or `context.getArgs()[2]` is, or null. */
+  contextArgAt(node) {
+    node = unwrap(node);
+    const all = ts.isElementAccessExpression(node) ? this.contextArgs(node.expression) : null;
+    const index = all && !all.index ? node.argumentExpression : this.contextArgs(node)?.index;
+    return index && ts.isNumericLiteral(unwrap(index)) ? Number(unwrap(index).text) : null;
+  }
+
+  /** What `name` is when it is argument `index` of a message: its client, or its acknowledgement. */
+  nameArgument(name, index) {
+    if (!name || !ts.isIdentifier(name)) return;
+    if (index === 0) this.clients.add(resolveSymbol(this.checker, name));
+    if (index === 2 && this.gatewayContext().io) this.acks.add(resolveSymbol(this.checker, name));
+  }
+
   /** The `ExecutionContext` local behind `context.switchToWs()` or a `const` of it, or null. */
   messageHost(node) {
     node = unwrap(node);
@@ -2757,6 +2848,7 @@ class Compiler {
       listener: (node, kinds, what) => this.listener(node, kinds, what),
       symbolOf: (node) => resolveSymbol(this.checker, node),
       expression: (node) => this.expression(node),
+      spread: (element, call) => this.spreadItem(element, call),
     };
   }
 
@@ -2791,6 +2883,9 @@ class Compiler {
     if (enumValue) return enumValue;
     const index = this.arrayIndex(node);
     if (index) return index;
+    if (!this.isConstantKey(node.argumentExpression) && isClientData(this.gatewayContext(), node.expression)) {
+      return { kind: 'package', function: 'gateway.data', args: [this.expression(node.expression), this.expression(node.argumentExpression)] };
+    }
     const property = this.constantKey(node.argumentExpression);
     const special = this.specialMember(node, node.expression, property);
     if (special) return special;
@@ -2836,6 +2931,11 @@ class Compiler {
     if (!(this.checker.isArrayType(objectType) || this.checker.isTupleType(objectType))) return null;
     if (!(keyType.flags & ts.TypeFlags.NumberLike)) return null;
     return { kind: 'index', object: this.expression(node.expression), index: this.expression(key) };
+  }
+
+  isConstantKey(node) {
+    const key = unwrap(node);
+    return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) || this.localOf(key)?.kind === 'data';
   }
 
   constantKey(node) {
@@ -2976,7 +3076,7 @@ class Compiler {
   call(node) {
     if (node.questionDotToken && !this.chainLinks.has(node)) throw new Unsupported(node, 'optional calls are not supported');
     for (const arg of node.arguments) {
-      if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+      if (ts.isSpreadElement(arg) && !takesSpread(this.gatewayContext(), node)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
     if (this.nextLocalOf(node)) {
       throw new Unsupported(node, '`next()` of a middleware is supported as a statement here (`next();`, `next(err);`, `return next();`)', MIDDLEWARE_HELP);
@@ -2995,6 +3095,8 @@ class Compiler {
     if (packaged?.problem) throw new Unsupported(node, packaged.problem, undefined, Code.PACKAGE);
     if (packaged) return packaged;
     const callee = unwrap(node.expression);
+    const joined = joinedThen(this.gatewayContext(), node);
+    if (joined?.problem) throw new Unsupported(joined.node, joined.problem, joined.help);
     // `client.send(...)` of a gateway's client.
     const socket = gatewayCall(this.gatewayContext(), node, callee);
     if (socket?.problem) throw new Unsupported(socket.node, socket.problem, socket.help);
@@ -3223,6 +3325,13 @@ class Compiler {
     return { kind: 'call', callee: name, args: args.map((arg) => this.expression(arg)) };
   }
 
+  /** `client.nsp.adapter.rooms.get(room)` of a client without a type. */
+  collectionMethod(receiver, callee) {
+    const owner = receiver && this.isAny(receiver) ? gatewayCollection(this.gatewayContext(), receiver) : null;
+    const id = `${owner}.prototype.${callee.name?.text}`;
+    return owner && SUPPORTED.has(id) ? { id, method: true, owner, dynamic: true } : null;
+  }
+
   /**
    * A call of a JavaScript built-in of the registry (frontend/lib/builtins.mjs), resolved
    * by the declaration of its callee: an IR `builtin`, a located refusal for one that is
@@ -3230,7 +3339,7 @@ class Compiler {
    */
   builtinCall(node, callee) {
     const receiver = ts.isPropertyAccessExpression(callee) ? unwrap(callee.expression) : null;
-    const found = builtinOf(this.checker, this.program, node, receiver !== null && this.isAny(receiver));
+    const found = builtinOf(this.checker, this.program, node, receiver !== null && this.isAny(receiver)) ?? this.collectionMethod(receiver, callee);
     if (!found || (found.method && !receiver)) return null;
     if (found.id === 'Number.parseInt') return this.parseIntOrIsNaN(node, 'parseInt');
     const where = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
@@ -3375,6 +3484,11 @@ class Compiler {
     }
     const message = this.contextMessage(node);
     if (message) return { kind: 'contextMessage', ...message };
+    const args = this.contextArgs(node);
+    if (args) {
+      const all = { kind: 'contextMessage', context: args.context, part: 'args' };
+      return args.index ? { kind: 'index', object: all, index: this.expression(args.index) } : all;
+    }
     if (this.contextTarget(node)) {
       throw new Unsupported(node, '`context.getHandler()` and `context.getClass()` can only be passed to a `Reflector` method or read for `.name` here', ENHANCER_HELP);
     }

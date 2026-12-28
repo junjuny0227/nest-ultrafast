@@ -59,7 +59,7 @@ export function ioOptionProblem(checker, name, node, unwrap) {
 
 const MANY = Infinity;
 /** What a server, a namespace and a `BroadcastOperator` have in common. */
-const REACHES = { emit: MANY, emitWithAck: MANY, to: 1, in: 1, except: 1, compress: 1, timeout: 1, fetchSockets: 0, socketsJoin: 1, socketsLeave: 1, disconnectSockets: 1 };
+const REACHES = { emit: MANY, emitWithAck: MANY, to: 1, in: 1, except: 1, compress: 1, timeout: 1, fetchSockets: 0, socketsJoin: 1, socketsLeave: 1, disconnectSockets: 1, allSockets: 0 };
 const NARROWS = { to: 'BROADCAST', in: 'BROADCAST', except: 'BROADCAST', compress: 'BROADCAST', timeout: 'BROADCAST', volatile: 'BROADCAST', local: 'BROADCAST' };
 
 const MIDDLEWARE = 'Socket.IO middleware (`use()`) is not supported yet: check the client in `handleConnection()` or in a guard';
@@ -77,18 +77,18 @@ export const IO = {
     call: 'io.call',
     callbacks: true,
     methods: { emit: MANY, emitWithAck: MANY, send: MANY, write: MANY, to: 1, in: 1, except: 1, join: 1, leave: 1, disconnect: 1, compress: 1, timeout: 1 },
-    properties: ['id', 'connected', 'disconnected', 'data', 'handshake', 'nsp', 'rooms', 'recovered', 'server', 'adapter', 'broadcast', 'local'],
+    properties: ['id', 'connected', 'disconnected', 'data', 'handshake', 'request', 'conn', 'nsp', 'rooms', 'recovered', 'server', 'adapter', 'broadcast', 'local'],
     /** Getters that change the object, so the runtime calls them. */
     getters: ['volatile'],
     settable: ['data'],
-    refused: ['client', 'conn', 'request', 'use', 'packet', 'leaveAll', 'listenersAny', 'listenersAnyOutgoing', 'run', 'dispatch', 'pid'],
-    gives: { ...NARROWS, compress: 'CLIENT', timeout: 'CLIENT', volatile: 'CLIENT', disconnect: 'CLIENT', send: 'CLIENT', write: 'CLIENT', broadcast: 'BROADCAST', nsp: 'NAMESPACE', server: 'SERVER', adapter: 'ADAPTER', handshake: 'HANDSHAKE' },
+    refused: ['client', 'use', 'packet', 'leaveAll', 'listenersAny', 'listenersAnyOutgoing', 'run', 'dispatch', 'pid'],
+    gives: { ...NARROWS, compress: 'CLIENT', timeout: 'CLIENT', volatile: 'CLIENT', disconnect: 'CLIENT', send: 'CLIENT', write: 'CLIENT', broadcast: 'BROADCAST', nsp: 'NAMESPACE', server: 'SERVER', adapter: 'ADAPTER', handshake: 'HANDSHAKE', request: 'REQUEST', conn: 'CONN' },
+    /** What code without types calls the methods of. */
+    collections: { rooms: 'Set' },
     why: {
       ...listeners,
       use: MIDDLEWARE,
-      conn: 'it is engine.io\'s own object: `emit`, `join`, `disconnect` and the like are supported on a client',
       client: 'it is socket.io\'s own object: `emit`, `join`, `disconnect` and the like are supported on a client',
-      request: 'read `handshake.headers`, `handshake.query`, `handshake.auth` or `handshake.url`',
     },
   },
   SERVER: {
@@ -98,9 +98,9 @@ export const IO = {
     callbacks: true,
     methods: { ...REACHES, send: MANY, write: MANY, of: 1 },
     properties: ['sockets', 'engine', 'volatile', 'local'],
-    refused: ['adapter', 'use', 'close', 'listen', 'attach', 'attachApp', 'bind', 'onconnection', 'serveClient', 'path', 'connectTimeout', 'httpServer', 'encoder', 'serverSideEmit', 'serverSideEmitWithAck', 'allSockets', 'opts', 'eio', 'parentNsps'],
+    refused: ['adapter', 'use', 'close', 'listen', 'attach', 'attachApp', 'bind', 'onconnection', 'serveClient', 'path', 'connectTimeout', 'httpServer', 'encoder', 'serverSideEmit', 'serverSideEmitWithAck', 'opts', 'eio', 'parentNsps'],
     gives: { ...NARROWS, of: 'NAMESPACE', sockets: 'NAMESPACE', engine: 'ENGINE', send: 'SERVER', write: 'SERVER' },
-    why: { ...listeners, use: MIDDLEWARE, adapter: `an adapter of its own (\`createAdapter()\` of Redis and others) is not supported: ${MEMORY}`, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER, allSockets: 'it is deprecated: use `fetchSockets()`' },
+    why: { ...listeners, use: MIDDLEWARE, adapter: `an adapter of its own (\`createAdapter()\` of Redis and others) is not supported: ${MEMORY}`, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER },
     // The type is `Server` in a gateway with a `namespace` too, where Nest gives the namespace.
     whyRead: { adapter: 'it is a method of the server; the adapter of a namespace is read as `server.sockets.adapter`, or as `server.adapter` of a property typed `Namespace` in a gateway with a `namespace`' },
   },
@@ -111,9 +111,10 @@ export const IO = {
     callbacks: true,
     methods: { ...REACHES, send: MANY, write: MANY },
     properties: ['name', 'sockets', 'server', 'adapter', 'volatile', 'local'],
-    refused: ['use', 'run', 'serverSideEmit', 'serverSideEmitWithAck', 'allSockets'],
+    refused: ['use', 'run', 'serverSideEmit', 'serverSideEmitWithAck'],
+    collections: { sockets: 'Map' },
     gives: { ...NARROWS, server: 'SERVER', adapter: 'ADAPTER', send: 'NAMESPACE', write: 'NAMESPACE' },
-    why: { ...listeners, use: MIDDLEWARE, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER, allSockets: 'it is deprecated: use `fetchSockets()`' },
+    why: { ...listeners, use: MIDDLEWARE, serverSideEmit: CLUSTER, serverSideEmitWithAck: CLUSTER },
   },
   BROADCAST: {
     text: 'BroadcastOperator',
@@ -122,9 +123,9 @@ export const IO = {
     callbacks: true,
     methods: REACHES,
     properties: ['volatile', 'local'],
-    refused: ['allSockets'],
+    refused: [],
     gives: NARROWS,
-    why: { allSockets: 'it is deprecated: use `fetchSockets()`' },
+    why: {},
   },
   ADAPTER: {
     text: 'Adapter',
@@ -133,7 +134,38 @@ export const IO = {
     properties: ['rooms', 'sids', 'nsp'],
     refused: ['init', 'close', 'serverCount', 'addAll', 'del', 'delAll', 'broadcast', 'broadcastWithAck', 'sockets', 'socketRooms', 'fetchSockets', 'addSockets', 'delSockets', 'disconnectSockets', 'serverSideEmit', 'persistSession', 'restoreSession'],
     gives: { nsp: 'NAMESPACE' },
+    collections: { rooms: 'Map', sids: 'Map' },
     why: {},
+  },
+  /** `client.conn` */
+  CONN: {
+    text: 'Socket',
+    from: 'engine.io',
+    methods: {},
+    properties: ['transport', 'remoteAddress', 'readyState', 'protocol', 'id'],
+    refused: ['request', 'server', 'upgraded', 'upgrading', 'close', 'send', 'write', 'sendPacket', 'flush'],
+    gives: { transport: 'TRANSPORT' },
+    why: { close: 'use `client.disconnect(true)`', send: 'use `client.emit()`', write: 'use `client.emit()`', request: 'read `client.request`' },
+  },
+  TRANSPORT: {
+    text: 'Transport',
+    from: 'engine.io',
+    methods: {},
+    properties: ['name'],
+    refused: ['sid', 'readyState', 'protocol', 'writable', 'discarded', 'supportsBinary', 'close', 'send', 'discard', 'maxHttpBufferSize'],
+    gives: {},
+    why: {},
+  },
+  /** `client.request` */
+  REQUEST: {
+    text: 'IncomingMessage',
+    from: 'node:http',
+    free: true,
+    methods: {},
+    properties: ['headers', 'url', 'method', '_query'],
+    refused: ['socket', 'connection', 'httpVersion', 'httpVersionMajor', 'httpVersionMinor', 'rawHeaders', 'headersDistinct', 'trailers', 'trailersDistinct', 'rawTrailers', 'complete', 'aborted', 'statusCode', 'statusMessage', 'destroy', 'destroyed', 'setTimeout', 'read', 'pipe', 'unpipe', 'pause', 'resume', 'isPaused', 'setEncoding', 'readable', 'push', 'unshift'],
+    gives: {},
+    why: { socket: 'read `client.handshake.address`', connection: 'read `client.handshake.address`' },
   },
   ENGINE: {
     text: 'Server',
@@ -154,9 +186,9 @@ const TYPES = { Socket: 'CLIENT', RemoteSocket: 'CLIENT', Server: 'SERVER', Name
 export function ioObjectNamed(name, file) {
   if (/\/node_modules\/socket\.io\//.test(file)) return IO[TYPES[name]] ?? null;
   if (/\/node_modules\/socket\.io-adapter\//.test(file) && name === 'Adapter') return IO.ADAPTER;
-  if (/\/node_modules\/engine\.io\//.test(file) && ['BaseServer', 'Server'].includes(name)) return IO.ENGINE;
+  if (/\/node_modules\/engine\.io\//.test(file)) return IO[{ BaseServer: 'ENGINE', Server: 'ENGINE', Socket: 'CONN', Transport: 'TRANSPORT' }[name]] ?? null;
   return null;
 }
 
 /** Methods whose name alone makes a call on an untyped value one of socket.io's. */
-export const IO_CALLS = new Set(['emit', 'emitWithAck', 'to', 'in', 'except', 'leave', 'disconnect', 'of', 'fetchSockets', 'socketsJoin', 'socketsLeave', 'disconnectSockets']);
+export const IO_CALLS = new Set(['emit', 'emitWithAck', 'to', 'in', 'except', 'leave', 'disconnect', 'of', 'allSockets', 'fetchSockets', 'socketsJoin', 'socketsLeave', 'disconnectSockets']);

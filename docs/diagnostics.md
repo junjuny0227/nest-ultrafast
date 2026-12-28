@@ -586,7 +586,7 @@ models own properties only.
 
 Other messages:
 
-- M3b: ``` `context.getArgs()` is not supported yet ``` (any other `ExecutionContext` or
+- M3b: ``` `context.switchToRpc()` is not supported yet ``` (any other `ExecutionContext` or
   `CallHandler` method), ``` `context` can only be used for ... here ```,
   ``only the RxJS operators `map(callback)` and `tap(callback)` are supported yet``,
   ``` `map()` takes one arrow function here ```,
@@ -1032,8 +1032,10 @@ each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difft
   methods, and the global ones, except filters: Nest does not apply those to gateways.
   Exception filters are classes with `@Catch()`, on their own or extending
   `BaseWsExceptionFilter`; around HTTP routes `@UseFilters` is still refused.
-- `context.switchToWs()`, `context.getType()`, `throw new WsException(...)`, and
-  `exceptionFactory` of `ValidationPipe` (from `@nestjs/common` 12.2.0).
+- `context.switchToWs()`, `context.getType()`, `context.getArgs()` and `getArgByIndex()` (on
+  routes too), `throw new WsException(...)`, and `exceptionFactory` of `ValidationPipe` (from
+  `@nestjs/common` 12.2.0). `throw new X(...)` of a class that extends `WsException`, if its
+  constructor does nothing but call `super(...)`; `instanceof X` and `@Catch(X)` are refused.
 - `@WebSocketServer()`, `afterInit()`, `handleConnection(client, request)` and
   `handleDisconnect(client, reason)`, also written `(client, ...args: any[])` as in Nest's
   interfaces; a gateway injected into services and controllers, and
@@ -1078,8 +1080,7 @@ The same file has the rest: `messageParser`,
 `gracePeriod`, `unclaimedUpgradeTimeout`, `verifyClient`, `handleProtocols`, `namespace`,
 two `@SubscribeMessage()` on one method (NU0001), HTTP decorators in a gateway, printing
 a client or an array, `Set` or `Map` that holds one (`this.server.clients`), returning or
-stringifying a client, `emit()` and `close()` of the server, exception classes of the
-application's own, other RxJS operators and sources, and a filter without `@Catch()`.
+stringifying a client, `emit()` and `close()` of the server, other RxJS operators and sources, and a filter without `@Catch()`.
 
 Where neither the type nor the place says that a value is a client, a request or a server
 (`const c: any = this.byId.get(id); c._socket`), the build takes it for a value of the
@@ -1107,11 +1108,13 @@ Without `app.useWebSocketAdapter()`, or with `new IoAdapter(app)` (and its optio
   `ack?.()`; the callback of `emit()`, `emitWithAck()` and `timeout()`.
 - Of a client (`Socket`, `any` or untyped): `id`, `emit`, `send`, `join`, `leave`, `rooms`,
   `to`, `in`, `except`, `broadcast`, `volatile`, `local`, `compress`, `timeout`,
-  `disconnect`, `data`, `handshake`, `nsp`, `connected`, `disconnected`, `recovered`, and
+  `disconnect`, `data` (also `data[key]`), `handshake`, `request.headers`, `request.url`,
+  `request.method`, `conn.transport.name`, `conn.remoteAddress`, `conn.readyState`, `nsp`, `connected`, `disconnected`, `recovered`, and
   properties the application sets on it.
 - Of a `Server` or `Namespace`: `emit`, `to`, `in`, `except`, `volatile`, `of(name)`,
-  `sockets`, `fetchSockets()`, `socketsJoin()`, `socketsLeave()`, `disconnectSockets()`,
+  `sockets`, `fetchSockets()`, `allSockets()`, `socketsJoin()`, `socketsLeave()`, `disconnectSockets()`,
   `name`, `adapter.rooms`, `adapter.sids` and `engine.clientsCount`.
+- `emit(event, ...list)` with an array, a string, a `Set` or a `Map`.
 
 Refused, from `crates/nest-ultrafast-cli/tests/gateways/io.rs`, which has each message with
 its line and column:
@@ -1121,8 +1124,8 @@ error[NU0001]: dynamic namespaces (a regular expression or a function as `namesp
   --> src/app.module.ts:5:32
 error[NU0001]: `perMessageDeflate` is not supported: the compressed bytes would differ from those of Node's zlib
   --> src/app.module.ts:5:21
-error[NU0004]: `conn` of `Socket` (socket.io) is not supported: it is engine.io's own object: `emit`, `join`, `disconnect` and the like are supported on a client
-  --> src/app.module.ts:10:19
+error[NU0004]: `close()` of `Socket` (engine.io) is not supported: use `client.disconnect(true)`
+  --> src/app.module.ts:10:17
 error[NU0004]: `use()` of `Server` (socket.io) is not supported: Socket.IO middleware (`use()`) is not supported yet: check the client in `handleConnection()` or in a guard
   --> src/app.module.ts:10:17
 error[NU0006]: `RedisIoAdapter` extends `IoAdapter`: an adapter of the application's own is not supported yet: pass `new IoAdapter(app)`, and set the options in `@WebSocketGateway()`

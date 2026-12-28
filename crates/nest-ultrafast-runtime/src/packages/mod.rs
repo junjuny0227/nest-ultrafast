@@ -86,7 +86,11 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         other if other.starts_with("throttler.") => {
             throttler::call(&other["throttler.".len()..], args)
         }
-        other if other.starts_with("ws.") || other.starts_with("io.") => {
+        other
+            if ["ws.", "io.", "gateway."]
+                .iter()
+                .any(|own| other.starts_with(own)) =>
+        {
             crate::gateway::call(other, args)
         }
         #[cfg(feature = "prisma")]

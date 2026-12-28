@@ -84,6 +84,18 @@ pub struct ExecutionContext {
     route: Arc<RouteInfo>,
 }
 
+/// The response of `context.getArgs()`, of which only its status can be read.
+fn response_property(object: &js::node::Opaque, name: &str) -> Option<Outcome> {
+    Some(match object.state::<Request>() {
+        Some(request) if name == "statusCode" => {
+            Ok(Value::Number(f64::from(request.status_code())))
+        }
+        _ => Err(Thrown::unsupported(format!(
+            "`{name}` of the response of `context.getArgs()`"
+        ))),
+    })
+}
+
 /// The arguments of what runs (`context.getArgs()`).
 enum Host {
     Http(Arc<Request>),
@@ -97,8 +109,8 @@ pub struct Message {
     pub client: Value,
     pub data: Value,
     /// What the adapter passes behind them: Socket.IO's acknowledgement (a function, or
-    /// `undefined`), or with `ws` the event.
-    pub extra: Value,
+    /// `undefined`), or with `ws` the event. Nothing around a hook.
+    pub extra: Option<Value>,
     /// What `@SubscribeMessage()` was given, or the hook's name.
     pub pattern: Value,
 }
@@ -136,6 +148,36 @@ impl ExecutionContext {
                 "`context.switchToWs()` around an HTTP route".to_owned(),
             )),
         }
+    }
+
+    /// `context.getArgs()`: the request, the response and `next`, or the client, the
+    /// data, what the adapter passes behind them, and the pattern.
+    pub fn args(&self) -> Value {
+        Value::array(match &self.host {
+            Host::Http(request) => vec![
+                self.request(),
+                js::node::open_value(
+                    "response (`context.getArgs()`)",
+                    Arc::clone(request) as Arc<dyn std::any::Any + Send + Sync>,
+                    response_property,
+                ),
+                Value::function(js::Function::new(|_| {
+                    Err(Thrown::unsupported(
+                        "calling the `next` of `context.getArgs()`".to_owned(),
+                    ))
+                })),
+            ],
+            Host::Ws(message) => {
+                let Message {
+                    client,
+                    data,
+                    extra,
+                    pattern,
+                } = message.clone();
+                let args = [Some(client), Some(data), extra, Some(pattern)];
+                args.into_iter().flatten().collect()
+            }
+        })
     }
 
     /// `context.switchToHttp().getRequest()`
@@ -399,7 +441,7 @@ impl Extract {
             Extract::Payload(Some(key)) => payload_property(&context.message()?.data, key),
             // `args.find((arg) => isFunction(arg))`
             Extract::Acknowledgement => match context.message()?.extra {
-                extra if extra.as_function().is_some() => extra,
+                Some(extra) if extra.as_function().is_some() => extra,
                 _ => Value::Undefined,
             },
         })

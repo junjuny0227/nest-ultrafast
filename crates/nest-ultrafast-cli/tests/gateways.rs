@@ -520,11 +520,23 @@ export class AppModule {}
     refused(
         "own-exception",
         &format!(
-            "class Mine extends WsException {{}}\n{}",
+            "class Mine extends WsException {{ code = 1; }}\n{}",
             handler("", "throw new Mine('x');")
         ),
-        "NU0004 `Mine` extends `WsException`: an exception class of the application's own is not supported yet; throw `new WsException(...)` itself",
-        "12:15",
+        "NU0004 `Mine` extends `WsException`: only a constructor that does nothing but call `super(...)` is supported in it yet",
+        "7:34",
+    );
+    refused(
+        "own-exception-test",
+        &format!(
+            "class Mine extends WsException {{}}\n{}",
+            handler(
+                "",
+                "try { throw new Mine('x'); } catch (e) { return e instanceof Mine; }"
+            )
+        ),
+        "NU0004 `instanceof Mine` is not supported yet: `Mine` extends `WsException`, and which class was thrown is not kept",
+        "12:66",
     );
     refused(
         "decorated-parameter",

@@ -277,12 +277,17 @@ impl Thrown {
     /// `new WsException(error)` of `@nestjs/websockets`. It sets its message after V8 made
     /// the stack, so the stack does not show it: printing one is refused.
     pub fn ws_exception(error: Value) -> Thrown {
+        // The words of the class's name.
+        Thrown::ws_exception_of(error, "Ws Exception")
+    }
+
+    /// The same of a class that extends it: `words` are those of its name.
+    pub fn ws_exception_of(error: Value, words: &str) -> Thrown {
         let message = match &error {
             Value::String(text) => text.to_string_lossy(),
             _ => match error.get(&JsString::from("message")) {
                 Ok(Value::String(text)) if error.is_object() => text.to_string_lossy(),
-                // The words of the class's name.
-                _ => "Ws Exception".to_owned(),
+                _ => words.to_owned(),
             },
         };
         let fields = Value::object(vec![("error", error), ("message", Value::str(&message))]);

@@ -1086,6 +1086,7 @@ impl<'p> Printer<'p> {
                     lir::MessagePart::Client => "message()?.client",
                     lir::MessagePart::Data => "message()?.data",
                     lir::MessagePart::Pattern => "message()?.pattern",
+                    lir::MessagePart::Args => "args()",
                 };
                 b.stack.push(Operand::expr(format!("s{param}.{read}")))
             }

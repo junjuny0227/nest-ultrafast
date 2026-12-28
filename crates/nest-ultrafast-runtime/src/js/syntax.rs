@@ -90,7 +90,8 @@ pub fn instance_of_error(value: &Value, name: &str) -> Value {
 /// itself: each step reads its length and the element again), a string by code points.
 /// Anything else throws: `message`, or V8's message that names the value's type when
 /// the source gives no name (`number 5 is not iterable (cannot read property
-/// Symbol(Symbol.iterator))`).
+/// Symbol(Symbol.iterator))`). A message that starts with `...` is the source of the last
+/// argument of a call, `f(...source)`, for which V8 has texts of its own.
 pub fn iterable(value: &Value, message: Option<&str>) -> Result<Value, TypeError> {
     match value {
         Value::Array(_) => Ok(value.clone()),
@@ -125,7 +126,19 @@ pub fn iterable(value: &Value, message: Option<&str>) -> Result<Value, TypeError
             })
         }
         _ => Err(TypeError(match message {
-            Some(message) => message.to_owned(),
+            Some(message) => match (message.strip_prefix("..."), value) {
+                (Some(source), Value::Undefined) => {
+                    format!("{source} is not iterable (cannot read property undefined)")
+                }
+                (Some(source), Value::Null) => {
+                    format!("{source} is not iterable (cannot read property null)")
+                }
+                (Some(_), _) => {
+                    "Spread syntax requires ...iterable[Symbol.iterator] to be a function"
+                        .to_owned()
+                }
+                (None, _) => message.to_owned(),
+            },
             None => format!(
                 "{} is not iterable (cannot read property Symbol(Symbol.iterator))",
                 describe(value)

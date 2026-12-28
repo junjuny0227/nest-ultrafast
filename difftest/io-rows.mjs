@@ -134,6 +134,16 @@ export const ROWS = {
     row('a guard that skips the gateway', [{ listening: true }, http('GET', '/limited'), http('GET', '/limited'), http('GET', '/limited'), joined('a', '/limited'), ...[1, 2, 3, 4].map((n) => ({ from: 'a', emit: ['free', n, 'ACK'] })), { signal: 'SIGTERM' }, { exit: true }], { fresh: true }),
     row('the response of a message', talk('/limited', [['status', { statusCode: 5 }, 'ACK'], ['status', 'text', 'ACK'], ['status', 'ACK'], ['status', null, 'ACK'], ['status', 1, 'ACK']])),
     row('the filter of Nest by itself', talk('/limited', [['refused', 'why', 'ACK'], ['refused', 'ACK'], ['own-first', 'ACK'], ['base-first', 'ACK']])),
+    row('the request of a client', talk('/forms', [['request', 'ACK']], { headers: { 'X-Token': 't' } })),
+    row('the request of a client, polling', talk('/forms', [['request', 'ACK'], ['conn', 'ACK']], { kind: 'polling' })),
+    row('the connection of a client', talk('/forms', [['conn', 'ACK']])),
+    row('the connection of the real client', [joined('a', '/forms', { kind: 'real', transports: ['websocket'] }), { from: 'a', emit: ['conn', 'ACK'] }]),
+    row('ids of the clients', [joined('a', '/forms'), joined('b', '/forms'), { from: 'a', emit: ['sids', 'ACK'] }, { from: 'b', emit: ['sids', 'ACK'] }]),
+    row('a list as arguments', [joined('b', '/forms'), ...talk('/forms', [['list', [1, { a: 2 }, null]], ['list', []], ['list', 'ab'], ['list', 5], ['list', null], ['list', { a: 1 }]])]),
+    row('data by a key', talk('/forms', [['data', 'x', 'ACK'], ['data', 'x', 'ACK'], ['data', 'y z', 'ACK'], ['data', 5, 'ACK']])),
+    row('what join gives', talk('/forms', [['join', 'r', 'ACK']])),
+    row('exceptions of its own', talk('/forms', [0, 1, 2, 3, 4].flatMap((which) => [['own', which], ['own-caught', which, 'ACK']]))),
+    row('a filter that acknowledges', talk('/forms', [['answered', { a: 1 }, 'ACK'], ['answered', 'ACK'], ['answered', 'x'], ['answered'], ['answered-by-hand', 1, 'ACK'], ['answered-by-hand', 1]])),
   ],
 
   'io-paths': [

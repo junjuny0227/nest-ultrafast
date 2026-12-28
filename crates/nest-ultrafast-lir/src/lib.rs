@@ -2106,6 +2106,8 @@ pub enum MessagePart {
     Client,
     Data,
     Pattern,
+    /// `context.getArgs()`, on a route too.
+    Args,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

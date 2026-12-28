@@ -399,6 +399,7 @@ function objectOf(context, node) {
   let found = wsObjectOfType(checker, type);
   // `(client as any).userId`: what the value is, not what the code says of it.
   if (!found && inner !== node) found = wsObjectOfType(checker, checker.getNonNullableType(checker.getTypeAtLocation(inner)));
+  if (found === REQUEST && io) found = IO.REQUEST;
   if (found || !context.gateways || !(checker.getTypeAtLocation(inner).flags & ts.TypeFlags.Any)) return found;
   const member = ts.isCallExpression(inner) ? unwrap(inner.expression) : inner;
   if (!ts.isPropertyAccessExpression(member) || !ts.isIdentifier(member.name)) return null;
@@ -434,12 +435,57 @@ export function joinsAtOnce(context, call) {
 }
 
 /**
+ * `client.join(room)?.then(...)`: the call of `join()`, which gives `undefined` here as in
+ * Node, so that nothing behind it runs. `{ problem, node, help }` without `?.`, where Node
+ * throws; else null.
+ */
+export function joinedThen(context, call) {
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !['then', 'catch', 'finally'].includes(callee.name.text)) return null;
+  const joined = unwrap(callee.expression);
+  if (!ts.isCallExpression(joined) || !joinsAtOnce(context, joined)) return null;
+  if (callee.questionDotToken) return { call: joined };
+  const name = unwrap(joined.expression).name.text;
+  return { problem: `\`${callee.name.text}()\` behind \`${name}()\` of \`Socket\` (socket.io) is not supported: with the in-memory adapter \`${name}()\` gives \`undefined\`, and Node throws a \`TypeError\``, node: callee.name, help: `write \`await client.${name}(room)\`, or go on in the next statement` };
+}
+
+/**
+ * The collection `node` is, of an object without a type (`client.nsp.adapter.rooms`, and
+ * the `Set` of `rooms.get(room)`): `'Map'`, `'Set'` or null.
+ */
+export function gatewayCollection(context, node) {
+  const inner = unwrap(node);
+  if (ts.isPropertyAccessExpression(inner)) return objectOf(context, inner.expression)?.collections?.[inner.name.text] ?? null;
+  const callee = ts.isCallExpression(inner) ? unwrap(inner.expression) : null;
+  if (!callee || !ts.isPropertyAccessExpression(callee) || callee.name.text !== 'get') return null;
+  const from = unwrap(callee.expression);
+  return ts.isPropertyAccessExpression(from) && objectOf(context, from.expression) === IO.ADAPTER ? 'Set' : null;
+}
+
+/** Whether `node` is `client.data` of socket.io, or a property of it. */
+export function isClientData(context, node) {
+  for (let at = unwrap(node); ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at); at = unwrap(at.expression)) {
+    if (ts.isPropertyAccessExpression(at) && at.name.text === 'data' && objectOf(context, at.expression) === IO.CLIENT) return true;
+  }
+  return false;
+}
+
+/** Whether `call` may have `...list` among its arguments: `client.emit(event, ...list)`. */
+export function takesSpread(context, call) {
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  const object = objectOf(context, callee.expression);
+  return object?.call === 'io.call' && object.methods[callee.name.text] === Infinity;
+}
+
+/**
  * What is wrong with taking `element` out of the object of ws or socket.io that `pattern`
  * destructures (`const { id, conn } = client`), or null.
  */
 export function gatewayPatternProblem(context, pattern, element) {
-  const object = wsObjectOfType(context.checker, context.checker.getNonNullableType(context.checker.getTypeAtLocation(pattern)));
+  let object = wsObjectOfType(context.checker, context.checker.getNonNullableType(context.checker.getTypeAtLocation(pattern)));
   if (!object) return null;
+  if (object === REQUEST && context.io) object = IO.REQUEST;
   if (element.dotDotDotToken) return object.plain ? null : { problem: `copying a \`${object.text}\` (${object.from}) is not supported: its internal fields are not reproduced`, node: element, help: listed(object) };
   const key = element.propertyName ?? element.name;
   if (!ts.isIdentifier(key)) return null;
@@ -498,14 +544,20 @@ export function gatewayCall(context, call, callee) {
     const what = object.methods[name] === 0 ? 'arguments' : `more than ${object.methods[name]} argument${object.methods[name] === 1 ? '' : 's'}`;
     return { problem: `\`${name}()\` of \`${object.text}\` (${object.from}) with ${what} is not supported yet`, node: extra, help: listed(object) };
   }
-  const args = call.arguments.map((arg, index) => {
+  const args = [];
+  const value = (arg, index) => {
     // `client.send(data, options, (error) => { ... })`
     if (object === CLIENT && ['send', 'ping', 'pong'].includes(name) && (index > 0 || name !== 'send') && isFunction(context.checker, arg)) return context.listener(arg, [{ kind: 'caught', optional: true }], `the callback of \`${name}()\``).value;
     const last = index === call.arguments.length - 1 && index > 0;
     // `client.emit(event, data, (answer) => { ... })`
     if (name === 'emit' && object.callbacks && last && (ts.isArrowFunction(unwrap(arg)) || ts.isFunctionExpression(unwrap(arg)))) return context.functionValue(arg, { maxParams: 8, what: 'the callback of `emit()`' });
     return context.expression(arg);
-  });
+  };
+  if (call.arguments.some(ts.isSpreadElement)) {
+    const list = { kind: 'spreadArray', items: call.arguments.map((arg, index) => (ts.isSpreadElement(arg) ? context.spread(arg, call) : { kind: 'item', value: value(arg, index) })) };
+    return { ir: { kind: 'package', function: 'io.apply', args: [context.expression(receiver), { kind: 'string', value: name }, list] } };
+  }
+  args.push(...call.arguments.map(value));
   return { ir: { kind: 'package', function: object.call, args: [context.expression(receiver), { kind: 'string', value: name }, ...args] } };
 }
 

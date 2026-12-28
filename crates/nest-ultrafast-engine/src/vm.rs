@@ -943,6 +943,7 @@ impl Vm {
                         lir::MessagePart::Client => context.message()?.client,
                         lir::MessagePart::Data => context.message()?.data,
                         lir::MessagePart::Pattern => context.message()?.pattern,
+                        lir::MessagePart::Args => context.args(),
                     });
                 }
                 Op::BaseWsFilter { .. } => {

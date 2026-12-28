@@ -712,7 +712,7 @@ fn run_hook(gateway: &Arc<Gateway>, hook: Option<&Hook>, name: &'static str, arg
             "handleDisconnect" => args[1].clone(),
             _ => Value::Undefined,
         },
-        extra: Value::Undefined,
+        extra: None,
         pattern: Value::str(name),
     };
     match (hook.call)(args) {
@@ -999,7 +999,7 @@ fn run(
     let message = Message {
         client,
         data,
-        extra,
+        extra: Some(extra),
         pattern: entry.message.clone(),
     };
     let route = Arc::clone(&entry.handler.route);
@@ -1436,6 +1436,27 @@ fn incoming(head: &RequestHead) -> Value {
     )
 }
 
+/// `request` of a client of Socket.IO, whose `handshake` was made from it.
+#[cfg(feature = "socketio")]
+struct HandshakeRequest {
+    method: Value,
+    handshake: Value,
+}
+
+#[cfg(feature = "socketio")]
+fn handshake_request_property(object: &Opaque, name: &str) -> Option<Outcome> {
+    let state = object.state::<HandshakeRequest>()?;
+    let of_handshake = |name: &str| Some(js::get(&state.handshake, name));
+    match name {
+        "method" => Some(Ok(state.method.clone())),
+        "url" => of_handshake("url"),
+        "headers" => of_handshake("headers"),
+        "_query" => of_handshake("query"),
+        "socket" | "connection" => Some(refused(name, "IncomingMessage", "node:http")),
+        _ => unread_of_a_request(name),
+    }
+}
+
 struct IncomingState {
     method: Value,
     url: Value,
@@ -1461,6 +1482,14 @@ fn incoming_property(object: &Opaque, name: &str) -> Option<Outcome> {
         "url" => Some(Ok(state.url.clone())),
         "headers" => Some(Ok(state.headers.clone())),
         "socket" | "connection" => Some(Ok(state.socket.clone())),
+        _ => unread_of_a_request(name),
+    }
+}
+
+/// Members of an `IncomingMessage` that are not reproduced, or `None` for the
+/// application's own.
+fn unread_of_a_request(name: &str) -> Option<Outcome> {
+    match name {
         "httpVersion"
         | "httpVersionMajor"
         | "httpVersionMinor"
@@ -1597,6 +1626,72 @@ fn client_property(object: &Opaque, name: &str) -> Option<Outcome> {
     }
 }
 
+/// `client.data[key]` with a key that only the running application knows.
+fn data_property(args: Vec<Value>) -> Outcome {
+    let [object, key] = &args[..] else {
+        return Err(Thrown::unsupported("`gateway.data`".to_owned()));
+    };
+    let name = key.to_js_string()?;
+    match object {
+        Value::Undefined | Value::Null => js::get(object, &name.to_string_lossy()),
+        Value::Array(_) if matches!(key, Value::Number(_)) => Ok(js::syntax::element(object, key)?),
+        _ => {
+            own_name(object, &name)?;
+            js::get(object, &name.to_string_lossy())
+        }
+    }
+}
+
+/// `client.data[key] = value`
+fn set_data_property(args: Vec<Value>) -> Outcome {
+    let [object, key, value] = &args[..] else {
+        return Err(Thrown::unsupported("`gateway.set_data`".to_owned()));
+    };
+    match object {
+        Value::Array(_) if matches!(key, Value::Number(_)) => {
+            js::set_index(object, key, value.clone())?;
+        }
+        _ => {
+            let name = key.to_js_string()?;
+            if !object.is_nullish() {
+                own_name(object, &name)?;
+            }
+            js::set(object, &name.to_string_lossy(), value.clone())?;
+        }
+    }
+    Ok(value.clone())
+}
+
+/// Refuses `object[name]` unless `object` is a plain object and `name` its own or no
+/// property that every object inherits.
+fn own_name(object: &Value, name: &JsString) -> Result<(), Thrown> {
+    const INHERITED: [&str; 12] = [
+        "__defineGetter__",
+        "__defineSetter__",
+        "__lookupGetter__",
+        "__lookupSetter__",
+        "__proto__",
+        "constructor",
+        "hasOwnProperty",
+        "isPrototypeOf",
+        "propertyIsEnumerable",
+        "toLocaleString",
+        "toString",
+        "valueOf",
+    ];
+    let plain = matches!(object, Value::Object(object) if {
+        let object = object.borrow();
+        object.is_plain()
+            && (object.get(name).is_some() || !INHERITED.iter().any(|key| name.eq_str(key)))
+    });
+    if plain {
+        return Ok(());
+    }
+    Err(Thrown::unsupported(format!(
+        "`client.data[key]` with the key `{name}` of a value that is no plain object, or that every object inherits"
+    )))
+}
+
 /// What translated code calls of `ws`, socket.io and `@nestjs/websockets`
 /// ([`crate::packages::call`]).
 pub fn call(function: &str, args: Vec<Value>) -> Outcome {
@@ -1605,9 +1700,19 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         "io.call" => io::call(args),
         #[cfg(feature = "socketio")]
         "io.acknowledge" => io::acknowledge(args),
+        #[cfg(feature = "socketio")]
+        "io.apply" => io::apply(args),
+        "gateway.data" => data_property(args),
+        "gateway.set_data" => set_data_property(args),
         "ws.exception" => {
-            let error = args.into_iter().next().unwrap_or(Value::Undefined);
-            Ok(exception::caught(Thrown::ws_exception(error)))
+            let mut args = args.into_iter();
+            let error = args.next().unwrap_or(Value::Undefined);
+            Ok(exception::caught(match args.next() {
+                Some(Value::String(words)) => {
+                    Thrown::ws_exception_of(error, &words.to_string_lossy())
+                }
+                _ => Thrown::ws_exception(error),
+            }))
         }
         // `exception.getError()`
         "ws.error" => {

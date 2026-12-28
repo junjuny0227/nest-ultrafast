@@ -33,8 +33,8 @@ use crate::{
     log::{self, Level},
     pipeline::lock,
     socketio::{
-        self, Ack, AckCallback, Attached, Broadcast, BroadcastCallback, Event, Flags, Namespace,
-        Server, Socket,
+        self, Ack, AckCallback, Attached, Broadcast, BroadcastCallback, Conn, Event, Flags,
+        Namespace, Server, Socket,
     },
     ws::{self, Endpoint, OwnPort, Setup},
 };
@@ -702,11 +702,11 @@ fn socket_property(object: &Opaque, name: &str) -> Option<Outcome> {
         "server" => Some(Ok(state.host.server.value())),
         "adapter" => Some(Ok(adapter(&state.host))),
         "broadcast" | "local" => Some(Ok(state.broadcast())),
+        "conn" => Some(Ok(conn(socket))),
+        "request" => Some(Ok(request(socket))),
         // `volatile` gives the socket itself, which a property does not know: `io.call`.
         "volatile"
         | "client"
-        | "conn"
-        | "request"
         | "pid"
         | "fns"
         | "flags"
@@ -748,6 +748,122 @@ fn socket_property(object: &Opaque, name: &str) -> Option<Outcome> {
         | "emitUntyped" => Some(refused(name, "Socket", PACKAGE)),
         _ => emitter(name, "Socket", PACKAGE),
     }
+}
+
+/// `Socket` of engine.io.
+struct ConnState {
+    conn: Conn,
+    id: String,
+    address: Value,
+    /// The transport it had when somebody asked: an upgrade puts another in its place.
+    transport: Mutex<Option<(&'static str, Value)>>,
+}
+
+/// `conn.transport`: its name.
+struct TransportState(&'static str);
+
+/// `client.conn`
+fn conn(socket: &Socket) -> Value {
+    let address = socket.handshake().get(&JsString::from("address"));
+    socket.conn(|conn, id| {
+        let state = ConnState {
+            conn,
+            id: id.to_owned(),
+            address: address.unwrap_or(Value::Undefined),
+            transport: Mutex::default(),
+        };
+        node::open_value("`Socket` of engine.io", Arc::new(state), conn_property)
+    })
+}
+
+fn conn_property(object: &Opaque, name: &str) -> Option<Outcome> {
+    let state = object.state::<ConnState>()?;
+    match name {
+        "id" => Some(Ok(Value::str(&state.id))),
+        "protocol" => Some(Ok(Value::Number(4.0))),
+        "readyState" => Some(Ok(Value::str(state.conn.ready()))),
+        "remoteAddress" => Some(Ok(state.address.clone())),
+        "transport" => {
+            let mut known = lock(&state.transport);
+            let now = state.conn.transport();
+            if let Some(name) = now
+                && known.as_ref().is_none_or(|(known, _)| *known != name)
+            {
+                let made = node::open_value(
+                    "`Transport` of engine.io",
+                    Arc::new(TransportState(name)),
+                    transport_property,
+                );
+                *known = Some((name, made));
+            }
+            Some(match &*known {
+                Some((_, transport)) => Ok(transport.clone()),
+                None => refused(
+                    "transport` of a connection that is gone: `transport",
+                    "Socket",
+                    "engine.io",
+                ),
+            })
+        }
+        "server"
+        | "request"
+        | "upgrading"
+        | "upgraded"
+        | "writeBuffer"
+        | "packetsFn"
+        | "sentCallbackFn"
+        | "cleanupFn"
+        | "upgradeTimeoutTimer"
+        | "pingTimeoutTimer"
+        | "pingIntervalTimer"
+        | "_readyState"
+        | "onOpen"
+        | "onPacket"
+        | "onError"
+        | "schedulePing"
+        | "resetPingTimeout"
+        | "setTransport"
+        | "onDrain"
+        | "_maybeUpgrade"
+        | "clearTransport"
+        | "onClose"
+        | "send"
+        | "write"
+        | "sendPacket"
+        | "flush"
+        | "getAvailableUpgrades"
+        | "close"
+        | "closeTransport" => Some(refused(name, "Socket", "engine.io")),
+        _ => emitter(name, "Socket", "engine.io"),
+    }
+}
+
+fn transport_property(object: &Opaque, name: &str) -> Option<Outcome> {
+    let TransportState(transport) = &*object.state::<TransportState>()?;
+    match name {
+        "name" => Some(Ok(Value::str(transport))),
+        "sid" | "protocol" | "writable" | "readyState" | "_readyState" | "discarded" | "parser"
+        | "supportsBinary" | "maxHttpBufferSize" | "httpCompression" | "perMessageDeflate"
+        | "socket" | "req" | "res" | "dataReq" | "dataRes" | "closeTimeout" | "discard"
+        | "onRequest" | "close" | "onError" | "onPacket" | "onData" | "onClose" | "send"
+        | "doClose" | "handlesUpgrades" => Some(refused(name, "Transport", "engine.io")),
+        _ => emitter(name, "Transport", "engine.io"),
+    }
+}
+
+/// `client.request`: the request that the connection began with.
+fn request(socket: &Socket) -> Value {
+    socket.request(|method| {
+        let state = super::HandshakeRequest {
+            method: Value::str(method),
+            handshake: socket.handshake().clone(),
+        };
+        node::open_value(
+            "`IncomingMessage` of node:http",
+            Arc::new(state),
+            super::handshake_request_property,
+        )
+    })
 }
 
 /// `client.data = value`
@@ -953,12 +1069,22 @@ pub(super) fn call(args: Vec<Value>) -> Outcome {
             broadcast_call(&host.namespace.broadcast(), &host, &object, "emit", all)?;
             Ok(object)
         }
-        "emit" | "emitWithAck" | "to" | "in" | "except" | "compress" | "timeout"
+        "emit" | "emitWithAck" | "to" | "in" | "except" | "compress" | "timeout" | "allSockets"
         | "fetchSockets" | "socketsJoin" | "socketsLeave" | "disconnectSockets" => {
             broadcast_call(&host.namespace.broadcast(), &host, &object, name, args)
         }
         _ => not_called(&object, name),
     }
+}
+
+/// `object.name(...args)` with an array in place of the arguments (`emit(event, ...list)`).
+pub(super) fn apply(args: Vec<Value>) -> Outcome {
+    let mut args = args;
+    let Some(Value::Array(list)) = args.pop() else {
+        return Err(Thrown::unsupported("`io.apply` without a list".to_owned()));
+    };
+    args.extend(list.borrow().iter().cloned());
+    call(args)
 }
 
 /// A method that is not reproduced, or none at all.
@@ -1146,6 +1272,17 @@ fn broadcast_call(
                 answer.settle(Err(thrown));
             }
             Ok(Value::Promise(answer))
+        }
+        // `Promise.resolve(sids)`
+        "allSockets" => {
+            let mut sids = Object::new_collection(true);
+            if let Some(table) = sids.collection_mut() {
+                for socket in broadcast.in_rooms() {
+                    table.set(Value::str(socket.id()), Value::Undefined);
+                }
+            }
+            let sids = Value::from_object(sids);
+            Ok(Value::Promise(Promise::settled(Ok(sids))))
         }
         "fetchSockets" => {
             let found = broadcast.selected();

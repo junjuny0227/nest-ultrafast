@@ -58,7 +58,7 @@ pub use http::Attached;
 pub(crate) use http::{Answer, respond};
 pub use namespace::{Broadcast, BroadcastCallback, Namespace, Room};
 pub use options::{Cookie, Options, TransportName};
-pub use socket::{Ack, AckCallback, Event, Socket};
+pub use socket::{Ack, AckCallback, Connection as Conn, Event, Socket};
 
 #[doc(hidden)]
 pub mod probe {

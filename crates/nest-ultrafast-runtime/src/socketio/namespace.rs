@@ -471,6 +471,11 @@ impl Broadcast {
         self
     }
 
+    /// The sockets of its rooms, also those of `except()` (`allSockets()`).
+    pub fn in_rooms(&self) -> Vec<Arc<Socket>> {
+        self.namespace.select(&self.rooms, &[])
+    }
+
     /// The sockets it reaches (`fetchSockets()`).
     pub fn selected(&self) -> Vec<Arc<Socket>> {
         self.namespace.select(&self.rooms, &self.except)

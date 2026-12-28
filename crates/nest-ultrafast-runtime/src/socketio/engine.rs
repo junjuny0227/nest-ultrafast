@@ -289,6 +289,8 @@ pub(super) struct Session {
     /// `request.headers` and `request._query`, once somebody wants them: the same objects
     /// for the sockets of every namespace.
     objects: OnceLock<(Value, Value)>,
+    /// This session and its request as the application has them.
+    values: (OnceLock<Value>, OnceLock<Value>),
     /// The message of the error behind a "transport error".
     error: OnceLock<String>,
     state: Mutex<State>,
@@ -318,6 +320,7 @@ impl Session {
             engine: Arc::clone(engine),
             request: Arc::clone(request),
             objects: OnceLock::new(),
+            values: Default::default(),
             error: OnceLock::new(),
             state: Mutex::new(State {
                 ready: Ready::Open,
@@ -375,6 +378,14 @@ impl Session {
             let request = crate::Request::new(head, Vec::new(), Value::Undefined);
             (request.headers(), self.request.query_object())
         })
+    }
+
+    pub(super) fn value(&self, make: impl FnOnce() -> Value) -> Value {
+        self.values.0.get_or_init(make).clone()
+    }
+
+    pub(super) fn request_value(&self, make: impl FnOnce() -> Value) -> Value {
+        self.values.1.get_or_init(make).clone()
     }
 
     /// The client of Socket.IO listens no more.
