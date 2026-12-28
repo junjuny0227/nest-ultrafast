@@ -41,7 +41,7 @@ use crate::{
 
 mod listeners;
 
-use listeners::{Heard, Listeners};
+use listeners::{Heard, Listeners, When};
 
 const ADAPTER: &str = "IoAdapter";
 
@@ -391,10 +391,7 @@ impl socketio::Gateway for Listener {
             functions,
             done: Mutex::new(Some(done)),
         };
-        // It runs in an async function that nobody waits for.
-        if let Err(thrown) = Arc::new(admission).run(0) {
-            timers::uncaught_in(MIDDLEWARE, thrown, true);
-        }
+        Arc::new(admission).start();
     }
 
     fn turned_away(&self, socket: &Arc<Socket>) {
@@ -455,6 +452,9 @@ impl socketio::Gateway for Listener {
             event.args.iter().cloned().chain(ack()).collect()
         });
         own.iter_mut().for_each(Heard::early);
+        if ending() {
+            return;
+        }
         connection.hear(&event.name, || {
             let repeats = event.repeats_binary();
             let ack = ack().unwrap_or(Value::Undefined);
@@ -474,6 +474,9 @@ impl socketio::Gateway for Listener {
         let error = exception::caught(Thrown::exact_error(format!("Error: {message}")));
         let mut own = connection.listeners.hear(&name, || vec![error.clone()]);
         own.iter_mut().for_each(Heard::early);
+        if ending() {
+            return;
+        }
         connection.hear(&name, || (Payload::of(error), false));
         if let Some(own) = own {
             own.late();
@@ -484,9 +487,12 @@ impl socketio::Gateway for Listener {
         if let Some(connection) = self.0.connection(socket) {
             // `emitReserved("disconnecting", reason, description)`
             let name = JsString::from("disconnecting");
-            let args = || ending(socket, reason);
+            let args = || end_of(socket, reason);
             let mut own = connection.listeners.hear(&name, args);
             own.iter_mut().for_each(Heard::early);
+            if ending() {
+                return;
+            }
             connection.hear(&name, || (Payload::of(Value::array(args())), false));
             if let Some(own) = own {
                 own.late();
@@ -503,7 +509,7 @@ impl socketio::Gateway for Listener {
             table.delete(&Value::str(socket.id()));
         });
         let name = JsString::from("disconnect");
-        let mut own = connection.listeners.hear(&name, || ending(socket, reason));
+        let mut own = connection.listeners.hear(&name, || end_of(socket, reason));
         if !connection.bound.load(Ordering::SeqCst) {
             if let Some(own) = own {
                 own.late();
@@ -513,7 +519,11 @@ impl socketio::Gateway for Listener {
             return;
         }
         // Each gateway tells the stream they share.
+        own.iter_mut().for_each(Heard::first);
         for queues in &connection.queues {
+            if ending() {
+                return;
+            }
             host.report(&connection, reason);
             // The first gateway's listener is older than `handleConnection()`.
             own.iter_mut().for_each(Heard::early);
@@ -538,6 +548,11 @@ impl Payload {
 
 const MIDDLEWARE: &str = "a middleware of Socket.IO";
 
+/// A listener threw, which ends the process: in Node nobody behind it hears the event.
+fn ending() -> bool {
+    crate::boot::exiting().is_some()
+}
+
 /// `Namespace.run()`: a client on its way through the middleware.
 struct Admission {
     host: Arc<Host>,
@@ -548,6 +563,14 @@ struct Admission {
 }
 
 impl Admission {
+    /// It runs in an async function that nobody waits for.
+    fn start(self: Arc<Self>) {
+        if let Err(thrown) = Arc::clone(&self).run(0) {
+            self.stopped(&thrown);
+            timers::uncaught_in(MIDDLEWARE, thrown, true);
+        }
+    }
+
     /// What a middleware throws goes to who called `next()`.
     fn run(self: Arc<Self>, at: usize) -> Result<(), Thrown> {
         let Some(function) = self.functions.get(at).cloned() else {
@@ -556,6 +579,7 @@ impl Admission {
             return Ok(());
         };
         let client = self.client.0.clone();
+        let admission = Arc::clone(&self);
         let called = AtomicBool::new(false);
         let next = Function::new(move |args: Vec<Value>| {
             if called.swap(true, Ordering::SeqCst) {
@@ -579,8 +603,25 @@ impl Admission {
             }
             Ok(Value::Undefined)
         });
-        promise::dropped(function.call(vec![client, Value::function(next)])?);
+        let result = function.call(vec![client, Value::function(next)])?;
+        if let Value::Promise(promise) = &result {
+            promise.then(move |settled| {
+                if let Err(thrown) = settled {
+                    admission.stopped(&thrown);
+                }
+            });
+        }
+        promise::dropped(result);
         Ok(())
+    }
+
+    /// A refusal of nest-ultrafast stopped the middleware, so nothing calls `next()` any
+    /// more: the client hears of it. An exception of the application ends the process.
+    fn stopped(&self, thrown: &Thrown) {
+        if matches!(thrown, Thrown::Unsupported(_)) {
+            let message = Value::str("Internal server error");
+            self.finish(Some((message, Value::Undefined)));
+        }
     }
 
     fn finish(&self, refusal: Option<Refusal>) {
@@ -591,7 +632,7 @@ impl Admission {
 }
 
 /// What `disconnecting` and `disconnect` come with.
-fn ending(socket: &Socket, reason: &'static str) -> Vec<Value> {
+fn end_of(socket: &Socket, reason: &'static str) -> Vec<Value> {
     let error = socket.error().map(|message| {
         let error = Thrown::exact_error(format!("Error: {message}"));
         exception::caught(error.unprintable("engine.io's own error, with its fields"))
@@ -1350,14 +1391,12 @@ fn listener(client: &SocketState, method: &str, args: &[Value]) -> Result<(), Th
         return Ok(());
     }
     let connection = client.host.connection(&client.socket);
-    if connection.is_none() && !client.socket.has_left() {
-        return Err(Thrown::unsupported(format!(
-            "`{method}()` of a `Socket` (socket.io) that is not connected yet, in a middleware"
-        )));
-    }
-    let late = connection
-        .as_ref()
-        .is_none_or(|connection| connection.bound.load(Ordering::SeqCst));
+    let when = match &connection {
+        Some(connection) if !connection.bound.load(Ordering::SeqCst) => When::Connection,
+        None if !client.socket.has_left() => When::Admission,
+        _ => When::Later,
+    };
+    let late = when == When::Later;
     let handlers = |name: Option<&JsString>| {
         let gateways = connection
             .iter()
@@ -1373,7 +1412,7 @@ fn listener(client: &SocketState, method: &str, args: &[Value]) -> Result<(), Th
             let gateways = connection.as_ref().map_or(0, |c| c.gateways.len());
             gateways + usize::from(handlers(None) > 0)
         }
-        "disconnect" => 1,
+        "disconnect" => usize::from(when == When::Connection),
         "error" => 1 + if late { handlers(Some(event)) } else { 0 },
         _ if late => handlers(Some(event)),
         _ => 0,
@@ -1381,7 +1420,7 @@ fn listener(client: &SocketState, method: &str, args: &[Value]) -> Result<(), Th
     let once = method == "once";
     client
         .listeners
-        .add(event.clone(), function, key, once, late, others);
+        .add(event.clone(), function, key, once, when, others);
     Ok(())
 }
 
@@ -1532,5 +1571,61 @@ pub(super) fn acknowledge(args: Vec<Value>) -> Outcome {
         None => Err(Thrown::exact_error(format!(
             "TypeError: {name} is not a function"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a client hears when `middleware` is all there is.
+    fn admitted(middleware: Function) -> Option<Option<Refusal>> {
+        let switches = SocketIo {
+            strict_payloads: true,
+            refuses_nested_paths: true,
+            remembers_disconnects: true,
+        };
+        let limits = Limits {
+            concurrent: 100.0,
+            waiting: 1000.0,
+        };
+        let options = Value::Undefined;
+        let building = Building::new(0, None, &options, Releases::LATEST, switches, limits);
+        let heard = Arc::new(Mutex::new(None));
+        let hears = Arc::clone(&heard);
+        let admission = Admission {
+            host: building.unwrap().server.of("/"),
+            id: "id".to_owned(),
+            client: (Value::Undefined, Arc::default()),
+            functions: vec![middleware],
+            done: Mutex::new(Some(Box::new(move |refusal| {
+                *lock(&hears) = Some(refusal);
+            }))),
+        };
+        Arc::new(admission).start();
+        promise::run_microtasks();
+        lock(&heard).take()
+    }
+
+    #[test]
+    fn a_client_whose_middleware_is_stopped_by_a_refusal_hears_an_error() {
+        let refused = || Err(Thrown::unsupported("this".to_owned()));
+        let told = |heard: Option<Option<Refusal>>| {
+            let (message, data) = heard.unwrap().unwrap();
+            assert!(matches!(message, Value::String(m) if m.eq_str("Internal server error")));
+            assert!(matches!(data, Value::Undefined));
+        };
+        told(admitted(Function::new(move |_| refused())));
+        told(admitted(Function::new(move |_| {
+            Ok(js::async_fn(async move { refused() }))
+        })));
+        // `next()`, then a refusal: it is connected already.
+        let next = admitted(Function::new(move |args| {
+            args[1].as_function().unwrap().call(Vec::new())?;
+            refused()
+        }));
+        assert!(matches!(next, Some(None)));
+        // A middleware that never calls it.
+        assert!(admitted(Function::new(|_| Ok(Value::Undefined))).is_none());
     }
 }

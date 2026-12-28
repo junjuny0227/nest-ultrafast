@@ -292,6 +292,10 @@ impl Iterator for Batched<'_> {
             late.late(client);
         }
         loop {
+            // A listener threw, which ends the process: in Node nobody hears of more.
+            if crate::boot::exiting().is_some() {
+                return None;
+            }
             match self.events.next()? {
                 Event::Message(message) => {
                     let mut heard = client.hears(On::Message, || {
@@ -300,6 +304,9 @@ impl Iterator for Batched<'_> {
                     });
                     if let Some(heard) = &mut heard {
                         heard.early(client);
+                    }
+                    if crate::boot::exiting().is_some() {
+                        return None;
                     }
                     if client.takes_messages() {
                         self.late = heard;

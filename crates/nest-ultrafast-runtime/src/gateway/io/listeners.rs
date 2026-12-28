@@ -19,9 +19,19 @@ struct Own {
     /// has it.
     key: Value,
     once: bool,
-    /// Added when Nest had bound its handlers.
-    late: bool,
+    when: When,
     id: u64,
+}
+
+/// When a listener was added, which is where it stands among Nest's own.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum When {
+    /// In a middleware: in front of all.
+    Admission,
+    /// In `handleConnection()`: behind the first gateway's of `disconnect`.
+    Connection,
+    /// When Nest had bound its handlers.
+    Later,
 }
 
 #[derive(Default)]
@@ -38,8 +48,7 @@ pub(super) struct Listeners(Mutex<State>);
 /// Those an event finds: one added meanwhile does not hear of it, and one removed does.
 pub(super) struct Heard {
     listeners: Arc<Listeners>,
-    early: Vec<Own>,
-    late: Vec<Own>,
+    waiting: Vec<Own>,
     args: Vec<Value>,
 }
 
@@ -52,7 +61,7 @@ impl Listeners {
         function: Function,
         key: Value,
         once: bool,
-        late: bool,
+        when: When,
         others: usize,
     ) {
         let mut state = lock(&self.0);
@@ -73,7 +82,7 @@ impl Listeners {
             function,
             key,
             once,
-            late,
+            when,
             id,
         });
     }
@@ -95,35 +104,39 @@ impl Listeners {
         event: &JsString,
         args: impl FnOnce() -> Vec<Value>,
     ) -> Option<Heard> {
-        let of = |late| {
-            let state = lock(&self.0);
-            let of = state.all.iter();
-            of.filter(|own| own.event == *event && own.late == late)
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        let (early, late) = (of(false), of(true));
-        (!early.is_empty() || !late.is_empty()).then(|| Heard {
+        let state = lock(&self.0);
+        let of = state.all.iter().filter(|own| own.event == *event);
+        let waiting = of.cloned().collect::<Vec<_>>();
+        drop(state);
+        (!waiting.is_empty()).then(|| Heard {
             listeners: Arc::clone(self),
-            early,
-            late,
+            waiting,
             args: args(),
         })
     }
 }
 
 impl Heard {
+    /// Calls those added in a middleware.
+    pub(super) fn first(&mut self) {
+        self.until(When::Admission);
+    }
+
     /// Calls those in front of Nest's own.
     pub(super) fn early(&mut self) {
-        let early = std::mem::take(&mut self.early);
-        self.call(early);
+        self.until(When::Connection);
     }
 
     /// Calls the rest.
     pub(super) fn late(mut self) {
-        self.early();
-        let late = std::mem::take(&mut self.late);
-        self.call(late);
+        self.until(When::Later);
+    }
+
+    /// They are in the order they were added in.
+    fn until(&mut self, last: When) {
+        let count = self.waiting.partition_point(|own| own.when <= last);
+        let now = self.waiting.drain(..count).collect();
+        self.call(now);
     }
 
     fn call(&self, listeners: Vec<Own>) {

@@ -18,6 +18,9 @@ export class WatchedGateway implements OnGatewayInit, OnGatewayConnection, OnGat
       console.log(`first ${token} ${client.connected} ${client.rooms.size}`);
       if (token === 'none') return next(new Error('no token'));
       client.data.seen = ['first'];
+      client.on('order', () => console.log('of the middleware'));
+      client.on('disconnect', (reason) => console.log(`of the middleware ${reason}`));
+      client.once('asked', (value, answer) => answer(value));
       next();
       console.log('behind next()');
     });
@@ -46,12 +49,26 @@ export class WatchedGateway implements OnGatewayInit, OnGatewayConnection, OnGat
     client.on('perhaps', (a: any, answer: any) => (typeof answer === 'function' ? answer(a) : client.emit('no answer wanted', a)));
     client.once('once', (value: any) => client.emit('once', value));
     client.on('both', (value: any) => client.emit('own', value));
+    client.on('order', () => console.log('of the hook'));
+    client.on('lost', () => {
+      throw new Error('in a listener');
+    });
     client.on('error', (error) => console.log(`error ${error?.message}`));
     if (client.handshake.auth.token === 'out') client.disconnect();
   }
 
   handleDisconnect(client: Socket, reason: string) {
     console.log(`handleDisconnect ${reason}`);
+  }
+
+  @SubscribeMessage('order')
+  order() {
+    console.log('of Nest');
+  }
+
+  @SubscribeMessage('lost')
+  lost() {
+    console.log('of Nest');
   }
 
   @SubscribeMessage('both')

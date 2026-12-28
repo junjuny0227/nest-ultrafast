@@ -387,6 +387,7 @@ const LISTENERS = [
   { name: '`ping()` and `pong()`', steps: [EVENTS, ask('ping'), ask('ping', 'abc'), ask('ping', 5), ask('ping', null), ask('ping', 'x'.repeat(126)), ask('ping', {})] },
   { name: 'the heartbeat: who does not answer is cut off', fresh: true, wait: 500, steps: [{ listening: true }, EVENTS, { from: 'b', send: EVENTS }, { from: 'b', send: ask('heartbeat', 4) }] },
   { name: 'too many listeners', fresh: true, steps: [{ listening: true }, EVENTS, ask('many'), ask('many')] },
+  { name: 'listeners: an error thrown in front of Nest', fresh: true, steps: [{ listening: true }, EVENTS, together(ask('throws-first'), ask('unknown')), { exit: true }] },
   ...['now', 'later'].map((how) => ({ name: `listeners: an error thrown ${how}`, fresh: true, steps: [{ listening: true }, EVENTS, ask('throw', how), ask('unknown'), { exit: true }] })),
 ];
 

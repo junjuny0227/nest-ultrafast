@@ -23,6 +23,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     client.on('error', console.error);
     client.on('close', (code, reason) => console.log('closed', code, reason.toString(), client.readyState, this.server.clients.size));
     client.once('message', (data: RawData, isBinary: boolean) => console.log('the first message', data.toString(), isBinary));
+    client.on('message', (data: RawData) => {
+      if (data.toString().includes('throws-first')) throw new Error('in a listener');
+    });
     client.on('message', async (data: RawData) => {
       console.log('in front of Nest', data.toString().length);
       if (data.toString().includes('stop-early')) client.close(4001);
@@ -113,6 +116,13 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   many(@ConnectedSocket() client: WebSocket): void {
     for (let i = 0; i < 9; i++) client.on('message', () => {});
     for (let i = 0; i < 10; i++) client.on('pong', () => {});
+  }
+
+  /** Its answer is behind a listener that throws. */
+  @SubscribeMessage('throws-first')
+  throwsFirst(): string {
+    console.log('of Nest');
+    return 'of Nest';
   }
 
   @SubscribeMessage('throw')
