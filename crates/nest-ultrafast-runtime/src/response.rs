@@ -450,7 +450,9 @@ fn finish_with(
         return Err(headers_sent(what));
     }
     let mut out = request.out();
-    let outgoing = send(&mut out, request.head())?;
+    let changed = request.changed_head()?;
+    let head = changed.as_ref().unwrap_or(request.head());
+    let outgoing = send(&mut out, head)?;
     request.end(outgoing);
     Ok(res.clone())
 }

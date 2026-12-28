@@ -284,6 +284,41 @@ impl Request {
         &self.head
     }
 
+    /// The head with what the application changed in `request.headers` since, as Express
+    /// reads it when it answers (`req.fresh`, `res.redirect()`); `None` where that is
+    /// nothing.
+    pub(crate) fn changed_head(&self) -> Result<Option<RequestHead>, crate::Thrown> {
+        if self.headers_object.get().is_none() {
+            return Ok(None);
+        }
+        let headers = self.headers();
+        let sent = self.head.header_entries();
+        let mut changed: Option<RequestHead> = None;
+        for name in READ_BY_THE_REPLY {
+            let now = match headers.get(&JsString::from(*name)) {
+                Ok(Value::String(now)) => Some(now),
+                Ok(Value::Undefined) => None,
+                _ => {
+                    return Err(crate::Thrown::unsupported(format!(
+                        "answering a request whose `headers['{name}']` is no string any more"
+                    )));
+                }
+            };
+            let sent = sent.iter().find_map(|(own, value)| match value {
+                HeaderValue::One(value) if own == name => Some(value),
+                _ => None,
+            });
+            if sent == now.as_ref() {
+                continue;
+            }
+            let head = changed.get_or_insert_with(|| self.head.clone());
+            head.headers.retain(|(own, _)| own != name);
+            head.headers
+                .extend(now.map(|now| ((*name).to_owned(), now)));
+        }
+        Ok(changed)
+    }
+
     /// The response's status and headers now: `X-Powered-By` (Express sets it before
     /// any route), the route's status and headers once the guards passed, then what
     /// the handler and the pipeline set.
@@ -892,6 +927,14 @@ fn assign_url(object: &mut Object, value: &Value) -> bool {
 /// The headers `req.fresh` compares.
 const CONDITIONAL: &[&str] = &["if-none-match", "if-modified-since"];
 
+/// The headers Express reads when it answers.
+const READ_BY_THE_REPLY: &[&str] = &[
+    "accept",
+    "cache-control",
+    "if-modified-since",
+    "if-none-match",
+];
+
 /// Whether nothing but the application reads `req.method` after `req.method = value`: Express
 /// sends no body when it is `HEAD`, and may answer a conditional `GET` with a 304.
 fn method_is_free(head: &RequestHead, value: &Value) -> bool {
@@ -915,18 +958,10 @@ fn assign_headers(object: &mut Object, head: &RequestHead, value: &Value) -> boo
     let same = |name: &str| match (head.header(name), headers.get(&JsString::from(name))) {
         (None, None) => true,
         (Some(sent), Some(Value::String(now))) => sent == *now,
-        // `res.redirect()` takes both for "anything".
-        (Some(sent), None) => name == "accept" && sent.eq_str("*/*"),
         _ => false,
     };
-    let read = [
-        "accept",
-        "cache-control",
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "x-forwarded-proto",
-    ];
-    if !read.iter().chain(CONDITIONAL).all(|name| same(name)) {
+    let read = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"];
+    if !read.iter().all(|name| same(name)) {
         return false;
     }
     if !same("host") {
@@ -1061,13 +1096,26 @@ mod passed_on {
         assert!(matches!(routed.header("x"), Value::String(x) if x.eq_str("y")));
         assert!(unsupported(read("hostname")));
         let conditional = headers(vec![("if-none-match", Value::str("*"))]);
-        assert!(!set(&routed, "headers", conditional));
+        assert!(set(&routed, "headers", conditional));
+        let changed = |request: &Request| request.changed_head().unwrap();
+        let now = changed(&routed).unwrap();
+        assert!(
+            now.header("if-none-match")
+                .is_some_and(|value| value.eq_str("*"))
+        );
+        assert!(now.header("accept").is_none());
 
         let sent = [("accept", "text/html"), ("if-none-match", "*")];
         let routed = Arc::new(Request::new(head(&sent), Vec::new(), Value::Undefined));
         routed.know_self();
         assert!(!set(&routed, "method", Value::str("GET")));
-        assert!(!set(&routed, "headers", headers(Vec::new())));
+        assert!(changed(&routed).is_none());
+        let headers = routed.headers();
+        assert!(changed(&routed).is_none());
+        js::set(&headers, "x", Value::Null).unwrap();
+        assert!(changed(&routed).is_none());
+        js::set(&headers, "if-none-match", Value::Null).unwrap();
+        assert!(routed.changed_head().is_err());
     }
 
     #[test]

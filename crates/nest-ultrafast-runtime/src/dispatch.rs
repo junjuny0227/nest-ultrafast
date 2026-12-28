@@ -552,6 +552,10 @@ impl<'a> Exchange<'a> {
                 move |settled: Settled| {
                     let _scope = log::scope(request_log.clone());
                     let _base = crate::settings::base_scope(express.clone());
+                    let (request, settled) = match input.changed_head() {
+                        Ok(changed) => (changed.unwrap_or(request), settled),
+                        Err(thrown) => (request, Err(thrown)),
+                    };
                     let outgoing = if mode == response::Mode::Nest {
                         let headers = input.reply_headers(&route_headers);
                         // `ExpressAdapter.reply()` keeps a `Content-Type` set before, which

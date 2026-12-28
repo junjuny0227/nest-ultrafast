@@ -44,6 +44,9 @@ export class ChangingGuard implements CanActivate {
     if (what === 'url') request.url = '/other/path?b=2';
     if (what === 'headers') request.headers = { ...request.headers, 'x-tenant': 'new' };
     if (what === 'only') request.headers = { 'x-tenant': 'only' };
+    if (what === 'match') request.headers['if-none-match'] = '*';
+    if (what === 'all') request.headers = { 'if-none-match': '*' };
+    if (what === 'stale') request.headers['if-none-match'] = '"other"';
     if (what === 'route') request.route = { path: 'mine' };
     if (what === 'assign') Object.assign(request, { url: '/assigned?c=3', tenant: 't' });
   }

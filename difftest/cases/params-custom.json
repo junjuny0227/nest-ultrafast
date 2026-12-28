@@ -83,5 +83,8 @@
   {"name": "the request changed in a helper: only", "method": "GET", "path": "/changed?what=only"},
   {"name": "the request changed in a helper: route", "method": "GET", "path": "/changed?what=route"},
   {"name": "the request changed in a helper: assign", "method": "GET", "path": "/changed?what=assign"},
-  {"name": "the request changed in a helper: method", "method": "POST", "path": "/changed?what=method", "headers": {"content-type": "application/json"}, "body": "{}"}
+  {"name": "the request changed in a helper: method", "method": "POST", "path": "/changed?what=method", "headers": {"content-type": "application/json"}, "body": "{}"},
+  {"name": "the request changed in a helper: match, a conditional answer", "method": "GET", "path": "/changed?what=match"},
+  {"name": "the request changed in a helper: all, a conditional answer", "method": "GET", "path": "/changed?what=all"},
+  {"name": "the request changed in a helper: stale, a conditional answer", "method": "GET", "path": "/changed?what=stale", "headers": {"if-none-match": "*"}}
 ]
