@@ -40,8 +40,14 @@ export default (kit) => {
     }, { base: pick(['/socket.io/', '/plain/', '/ws/']) });
   }
   // However the bytes are cut, the answers of these are the same.
+  // (Not so with a packet that ends the session: which events in front of it are still told
+  // depends on the reads. An argument that looks like an attachment makes such a packet.)
+  const whole = () => {
+    const made = binary();
+    return made[0].split('_placeholder').length === made.length ? made : whole();
+  };
   for (let i = 0; i < 250; i++) {
-    const sent = many(8, () => (random() < 0.3 ? binary() : [event().replace(/soon(er)?|volatile/, 'echo')])).flat();
+    const sent = many(8, () => (random() < 0.3 ? whole() : [event().replace(/soon(er)?|volatile/, 'echo')])).flat();
     const bytes = Buffer.concat([...sent.map((data) => message(data)), ...(random() < 0.3 ? [frame(9, 'ping')] : []), message('421["ack","last"]')]);
     const cuts = many(6, () => below(bytes.length)).sort((a, b) => a - b);
     add(`generated websocket, cut ${i}`, async (side) => {
@@ -68,7 +74,8 @@ export default (kit) => {
     add(`generated polling ${i}`, async (side) => {
       await side.poll({ query: jsonp ? '&j=0' : '' });
       for (const post of posts) {
-        const text = [...post, '421["ack","last"]'].map(encoded).join(SEP);
+        // (Half of a character can go in no body.)
+        const text = [...post, '421["ack","last"]'].map(encoded).join(SEP).toWellFormed();
         const body = jsonp ? `d=${encodeURIComponent(text.replace(/\n/g, '\\n'))}` : text;
         const get = waits ? side.get({ headers, quiet: true }) : undefined;
         if (get) await sleep(5);
