@@ -1302,6 +1302,20 @@ promise chain: each `async` function is one `js::async_fn`, each `await` one
 `js::await_value`. A table of measured turns was rejected, because every `await` in a
 guard, a pipe or the handler shifts them.
 
+*Listeners of the application on a client.* Nest's own handlers are listeners of the same
+`EventEmitter`, added right behind `handleConnection()`. `ws/events.rs` keeps the
+application's in two groups, in front of Nest's and behind them, and an event is heard by
+the listeners it found. Rejected: Nest's handling as an entry in one list, because a
+message then passes a lock and a copy of the list for every client, where nobody listens;
+one flag says so instead. A listener that is named (`client.off('message', f)`) needs an
+identity, which translated closures do not have: the frontend makes one empty object where
+the `const` is, and passes it along.
+
+*Fields of another provider.* `this.service.server = server` calls a method that the
+frontend adds to every provider with a field of that name. Rejected: access to fields from
+outside in the LIR, because a token may stand for another class, which the backends
+already solve for methods.
+
 *Releases.* That chain changed in 12.6.0, 12.7.0 and 12.7.2. `gatewayReleasesOf()` in
 `versions.mjs` turns the installed `@nestjs/core`, `websockets`, `platform-ws` and `ws`
 into named booleans, and `gateway::Releases` and `ws::Releases` switch on them. The

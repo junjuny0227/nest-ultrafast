@@ -1553,7 +1553,8 @@ takes. The startup lines are one more row per app. The apps:
 - `ws-forms`: forms of ordinary applications: clients typed `any`, properties set on
   them, a base class, `useClass`, options of the adapter, `exceptionFactory`; and values of
   another type than the code says, given to `from()`, `interval()`, `timer()`, `take()` and
-  `client.send()`.
+  `client.send()`; listeners on a client in their order with Nest's, the heartbeat of ws's
+  README, handlers of a base class, `@OnEvent()` and `@Cron()` on a gateway.
 
 `node difftest/ws.mjs [--native] [app...] [--only=text] [--show] [--shake]`. `--shake` takes
 the rows in a random order with a random pause in front of each. `--oracle-only` runs

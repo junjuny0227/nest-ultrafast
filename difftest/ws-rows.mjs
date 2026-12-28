@@ -375,6 +375,7 @@ const EVENTS = upgrade('/events');
 const pong = (payload) => frame(10, payload);
 const LISTENERS = [
   { name: 'listeners in front of Nest and behind it', steps: [EVENTS, ask('listen'), ask('unknown'), close(3002, 'bye')] },
+  ...['stop-early', 'stop-late'].map((event) => ({ name: `listeners that close the client: ${event}`, steps: [EVENTS, ask('listen'), ask(event)] })),
   { name: 'listeners: several messages in one packet', steps: [EVENTS, together(ask('listen'), ask('unknown'), frame(2, 'bytes'), text('{'))] },
   { name: 'listeners: ping and pong of the client', steps: [EVENTS, together(ping('a'), pong('b'), ping()), pong('later')] },
   { name: 'listeners: a bad frame', steps: [EVENTS, frame(3, 'x')] },

@@ -25,6 +25,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     client.once('message', (data: RawData, isBinary: boolean) => console.log('the first message', data.toString(), isBinary));
     client.on('message', async (data: RawData) => {
       console.log('in front of Nest', data.toString().length);
+      if (data.toString().includes('stop-early')) client.close(4001);
       await null;
       console.log('behind the messages of the packet');
     });
@@ -37,9 +38,24 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('listen')
   listen(@ConnectedSocket() client: WebSocket): string {
     console.log('the handler');
-    client.on('message', (data) => console.log('behind Nest', data.toString()));
+    client.on('message', (data) => {
+      console.log('behind Nest', data.toString());
+      if (data.toString().includes('stop-late')) client.close(4002);
+    });
     client.on('close', () => console.log('closed, too'));
     return 'listens';
+  }
+
+  // Nest drops a message of a client that closes, which only a listener in front of its own
+  // can still bring about.
+  @SubscribeMessage('stop-early')
+  stopEarly(): void {
+    console.log('stop-early is handled');
+  }
+
+  @SubscribeMessage('stop-late')
+  stopLate(): void {
+    console.log('stop-late is handled');
   }
 
   @SubscribeMessage('remove')
