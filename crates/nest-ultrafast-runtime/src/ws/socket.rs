@@ -160,6 +160,9 @@ struct State {
     backlogs: usize,
     probing: bool,
     paused: bool,
+    /// The client goes on, and [`Client::flow`] is to give what waits in `ahead`: the
+    /// socket's task must not take it, whose turn comes behind the timers that are due.
+    flowing: bool,
     ping_timer: Option<Instant>,
     task: Option<Waker>,
     /// While something waits to be written.
@@ -367,6 +370,7 @@ impl Client {
                 backlogs: 0,
                 probing: false,
                 paused: false,
+                flowing: false,
                 ping_timer: None,
                 task: None,
                 sides: None,
@@ -581,6 +585,7 @@ impl Client {
         if paused && !state.paused && !state.ahead.is_empty() {
             // `socket.resume()`: what is read already flows in the next tick, in front of
             // the timers that are due.
+            state.flowing = true;
             let client = Arc::clone(self);
             js::next_tick(move || client.flow());
         }
@@ -590,6 +595,8 @@ impl Client {
     fn flow(self: &Arc<Self>) {
         let chunks = {
             let mut state = self.state();
+            state.flowing = false;
+            state.wake();
             // A destroyed socket keeps what it has for its `close` event.
             if state.paused || state.socket.is_none() && !state.broken {
                 return;
@@ -1056,7 +1063,7 @@ impl State {
 
     /// A paused socket gives nothing. After the last frame it goes on, for its end.
     fn gives(&self) -> bool {
-        !self.paused || self.deaf
+        !self.paused && !self.flowing || self.deaf
     }
 
     /// Goes on with the socket; `timer` is the one the task waits for.
@@ -1122,7 +1129,7 @@ impl State {
             }
         }
         if self.socket.is_none() {
-            let gives = self.broken && !self.paused && !self.ahead.is_empty();
+            let gives = self.broken && !self.paused && !self.flowing && !self.ahead.is_empty();
             return Poll::Ready(if gives {
                 Woken::Read(self.ahead.drain(..).collect())
             } else {
