@@ -16,7 +16,8 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { emitApp, emittedLoads, nestBuilder, swaggerPlugin } from './swagger-capture.mjs';
+import { nestBuilder } from './builder.mjs';
+import { emitApp, emittedLoads, swaggerPlugin } from './swagger-capture.mjs';
 
 const CJS_REQUIRE = /\brequire\("((?:[^"\\]|\\.)*)"\)/g;
 const ESM_IMPORT = /^\s*(?:import|export)\b[^'"]*?(?:\bfrom\s*)?["']([^"']+)["']/gm;

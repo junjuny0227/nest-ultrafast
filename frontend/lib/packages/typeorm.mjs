@@ -29,6 +29,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
+import { compiled, definesFields } from '../builder.mjs';
 import { compileExpression, loadedByPackage } from '../handler.mjs';
 import { resolveSymbol } from '../symbols.mjs';
 import { packageDirOf, readVersion } from '../versions.mjs';
@@ -395,6 +396,7 @@ const entityCache = new WeakMap();
  */
 function designType(project, member) {
   const { checker } = project;
+  if (!compiled(project.program).metadata) return null;
   const options = project.program.getCompilerOptions();
   const strictNulls = options.strictNullChecks ?? options.strict ?? false;
   const one = (node) => {
@@ -536,8 +538,7 @@ function readEntity(project, declaration, report) {
   }
   if (!columns.some((c) => c.primary)) fail(declaration.name, 'an entity without a primary column (TypeORM refuses it)');
   for (const { node, message } of problems) report(node, message);
-  const options = project.program.getCompilerOptions();
-  const defineFields = options.useDefineForClassFields ?? (options.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022;
+  const defineFields = definesFields(project.program);
   const entity = problems.length > 0 ? null : { name, table, columns, relations, fields, defineFields, initialized };
   entityCache.set(declaration, entity);
   return entity;

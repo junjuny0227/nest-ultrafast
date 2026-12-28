@@ -41,6 +41,7 @@ import zlib from 'node:zlib';
 
 import ts from 'typescript';
 
+import { nestBuilder } from './builder.mjs';
 import { Code } from './diagnostics.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { resolveSymbol } from './symbols.mjs';
@@ -69,15 +70,6 @@ export function swaggerPlugin(project) {
   const entry = plugins.find((e) => (typeof e === 'string' ? e : e?.name) === SWAGGER);
   if (entry === undefined) return null;
   return { options: typeof entry === 'object' && entry.options && typeof entry.options === 'object' ? entry.options : {} };
-}
-
-/** The builder `nest build` uses: `tsc`, `webpack`, `swc` or `rspack`. */
-export function nestBuilder(project) {
-  const nest = project.nest;
-  if (!nest?.get) return 'tsc';
-  if (nest.get('compilerOptions', 'webpack') === true) return 'webpack';
-  const value = nest.get('compilerOptions', 'builder') ?? 'tsc';
-  return typeof value === 'string' ? value : value?.type ?? 'tsc';
 }
 
 /**

@@ -51,6 +51,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
+import { nestBuilder, readBuild } from './builder.mjs';
 import { Code } from './diagnostics.mjs';
 
 /**
@@ -77,7 +78,7 @@ export function loadProject(appDir, bag) {
       missingEntry(bag, entry, 'the TypeScript program');
       return null;
     }
-    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest, configPath };
+    return loaded({ appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest, configPath });
   }
 
   // A solution: the first referenced project holding the entry file.
@@ -91,11 +92,16 @@ export function loadProject(appDir, bag) {
     const entry = entryOf(nest, program);
     if (!entry.file) continue;
     if (reportErrors(program, bag, referencePath, help)) return null;
-    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest, configPath: referencePath };
+    return loaded({ appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest, configPath: referencePath });
   }
   missingEntry(bag, entryOf(nest, null),
     `the program of any project ${bag.relative(configPath)} references (${tried.join(', ')})`);
   return null;
+}
+
+function loaded(project) {
+  readBuild(project);
+  return project;
 }
 
 /** nest-cli.json as the Nest CLI reads it, for the application in `appDir` (see the top). */
@@ -131,6 +137,8 @@ function nestCli(cwd, config, project, file = undefined) {
   return {
     cwd,
     file,
+    /** The project's own value, not an inherited one. */
+    own: (...keys) => (project !== undefined ? at(config.projects?.[project], keys) : undefined),
     get(...keys) {
       const own = project !== undefined ? at(config.projects?.[project], keys) : undefined;
       return own !== undefined ? own : at(config, keys);
@@ -216,11 +224,7 @@ function entryOf(nest, program) {
   const sourceRoot = nest.get('sourceRoot') ?? 'src';
   const entryFile = nest.get('entryFile') ?? 'main';
   const source = path.resolve(nest.cwd, sourceRoot, `${entryFile}.ts`);
-  const builder = nest.get('compilerOptions', 'webpack') === true ? 'webpack' : (() => {
-    const value = nest.get('compilerOptions', 'builder') ?? 'tsc';
-    return typeof value === 'string' ? value : value?.type;
-  })();
-  if (!program || builder !== 'tsc') {
+  if (!program || nestBuilder({ nest }) !== 'tsc') {
     return { file: program?.getSourceFile(source), source, outputs: null };
   }
   const options = program.getCompilerOptions();

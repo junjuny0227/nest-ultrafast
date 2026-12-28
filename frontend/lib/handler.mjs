@@ -48,6 +48,7 @@ import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport
 import { gatewayCall, gatewayCollection, gatewayMember, gatewayObjectName, gatewayPatternProblem, gatewaySetter, isClientData, joinedThen, joinsAtOnce, readsServerField, runsOnWs, serverReader, takesSpread, usesGateways } from './gateways.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
 import { compiledFile, isImportMetaUrl } from './packages/values.mjs';
+import { definesFields } from './builder.mjs';
 import { classText } from './design-type.mjs';
 import { isEsmFile } from './loadorder.mjs';
 
@@ -654,12 +655,6 @@ function isSuperCallStatement(statement) {
   if (!ts.isExpressionStatement(statement)) return false;
   const call = unwrap(statement.expression);
   return ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.SuperKeyword;
-}
-
-/** `useDefineForClassFields`: a field without an initializer is defined as `undefined`. */
-export function definesFields(program) {
-  const options = program.getCompilerOptions();
-  return options.useDefineForClassFields ?? (options.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022;
 }
 
 /**
@@ -4682,9 +4677,7 @@ function compileEntity(project, declaration, id, bag) {
   const chain = classChain(checker, declaration, (node, message) => fail(node, message));
   if (!chain) return null;
   if (chain.length > 1) return ok ? compileInheritedEntity(project, chain, id, bag) : null;
-  const options = program.getCompilerOptions();
-  const target = options.target ?? ts.ScriptTarget.ES5;
-  const defineFields = options.useDefineForClassFields ?? target >= ts.ScriptTarget.ES2022;
+  const defineFields = definesFields(program);
   const entity = { id, name, source: bag.source(declaration), defineFields, fields: [], params: [], constructor: [], getters: [], exposed: [], excluded: [], transforms: [] };
   const exposed = new Map();
   const excluded = new Map();

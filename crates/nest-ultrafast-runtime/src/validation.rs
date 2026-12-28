@@ -313,6 +313,19 @@ async fn transform(
     let dto = match &metadata.metatype {
         Metatype::Class(dto) => Arc::clone(dto),
         Metatype::Global("Function") => Arc::clone(&FUNCTION),
+        // An enum, a schema, ... in the place of the class (what swc writes). A string has
+        // no rules there; an object would be copied into a `new Status()`, which throws.
+        Metatype::Global(OWN_VALUE) => {
+            if value.is_object() || matches!(value, Value::Null) {
+                return Err(Thrown::unsupported(
+                    "`ValidationPipe` with an object for a parameter whose metatype is no class"
+                        .to_owned(),
+                ));
+            }
+            js::await_value(Value::Undefined).await?;
+            js::await_value(Value::Undefined).await?;
+            return Ok(value);
+        }
         Metatype::Global(name)
             if !matches!(
                 *name,
@@ -417,6 +430,10 @@ async fn transform(
         value
     })
 }
+
+/// The metatype of a parameter whose type is a value of the application's, but no class
+/// (`OWN_VALUE` of the frontend's collect.mjs).
+const OWN_VALUE: &str = "a value";
 
 /// Global classes that `new X()` makes an instance of, to which any property can be copied.
 const CONSTRUCTIBLE: &[&str] = &[

@@ -20,7 +20,6 @@ import {
   constantStatus,
   createdDecorator,
   decoratorId,
-  definesFields,
   hiddenParameter,
   INHERITED_NAMES,
   isAsync,
@@ -33,7 +32,8 @@ import {
   parameterName,
 } from './handler.mjs';
 import { HOOKS, gatewayHelp, gatewayDecorator, readGatewayArguments, runsOnWs, serverReader, websocketsDecorator } from './gateways.mjs';
-import { classText, designType } from './design-type.mjs';
+import { compiled, definesFields } from './builder.mjs';
+import { classText, designType, ownsValue } from './design-type.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { SCHEMA_HELP, readSchema } from './standard-schema.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
@@ -89,6 +89,8 @@ const VALIDATION_OPTIONS = new Set([
   'stopAtFirstError',
   'validateCustomDecorators',
 ]);
+/** The name of a metatype that is a value of the application's, but no class (validation.rs). */
+const OWN_VALUE = 'a value';
 /** The ones that, given, make the pipe return a copy of the validated object. */
 const PLAIN_OPTIONS = ['whitelist', 'forbidNonWhitelisted', 'skipMissingProperties', 'stopAtFirstError'];
 /** The global types a `ValidationPipe` lets pass, and `Function`, which it makes one of. */
@@ -1946,8 +1948,9 @@ class AppReader {
    * without `validateCustomDecorators`. `primitive`: its value is a string, or missing.
    */
   pipedMetatype(host, parameter, pipes, { custom = false, primitive = false } = {}) {
-    const { declaration, ...metatype } = this.metatype(host, parameter);
-    if (pipes && (declaration || (metatype.kind === 'global' && !primitive))) {
+    const { declaration, owns, ...metatype } = this.metatype(host, parameter);
+    if (owns && pipes) this.typedParams.push({ node: parameter.type, owns, name: metatype.name, pipes, custom });
+    else if (pipes && (declaration || (metatype.kind === 'global' && !primitive))) {
       this.typedParams.push({ node: parameter.type ?? parameter, declaration, name: metatype.name, pipes, custom });
     }
     return metatype;
@@ -1955,9 +1958,10 @@ class AppReader {
 
   /** `design:paramtypes` of a handler parameter, with the DTO class it names. */
   metatype(host, parameter) {
-    const type = designType(this.project, parameter.type);
+    const type = designType(this.project, parameter.type, host);
     if (type === 'undefined') return { kind: 'undefined' };
     if (typeof type === 'string') return { kind: 'global', name: type };
+    if (ownsValue(type)) return { kind: 'global', name: OWN_VALUE, owns: type.owns };
     const target = type.declarations?.find(ts.isClassDeclaration);
     if (!target || isFromPackage(target)) return { kind: 'global', name: type.name };
     if (this.loads.valueAt(host, target) !== 'class') return { kind: 'undefined' };
@@ -2043,8 +2047,16 @@ class AppReader {
       ...modules.flatMap((m) => m.enhancers.filter((e) => e.kind === 'pipe').map((e) => e.enhancer)),
     ];
     const reported = new Set();
-    for (const { node, declaration, name, pipes, custom } of this.typedParams) {
+    for (const { node, declaration, owns, name, pipes, custom } of this.typedParams) {
       const validated = validating([...globalPipes, ...pipes], custom);
+      if (owns) {
+        // A pipe of the application may look at it; a `ValidationPipe` lets a primitive pass.
+        const reads = [...globalPipes, ...pipes].some((pipe) => this.readsMetadata(pipe));
+        if (reads || validated.some(({ options }) => options.forbidUnknownValues)) {
+          this.bag.at(node, Code.HANDLER_PARAMETERS, `with the ${compiled(this.project.program).builder} builder the \`metatype\` of this parameter is \`${owns.name}\` itself, a value that is no class, which is not reproduced for this pipe`, { help: 'write the type the pipe is to see (`string`, `number`), or build with the tsc builder' });
+        }
+        continue;
+      }
       if (!declaration) {
         // The pipe gives back the instance that class-transformer made, or a copy of it.
         const given = validated.some(({ options }) => options.transform || PLAIN_OPTIONS.some((option) => options[option] !== undefined));
@@ -2059,6 +2071,16 @@ class AppReader {
         this.bag.at(problem.node, Code.HANDLER_PARAMETERS, `\`ValidationPipe\` cannot validate \`${ir.name}\` yet: it has ${problem.message}`, { help: DTO_HELP });
       }
     }
+  }
+
+  /** Whether a pipe is the application's, with a `transform()` that takes the metadata. */
+  readsMetadata(pipe) {
+    if (pipe.kind !== 'class' && pipe.kind !== 'instance') return false;
+    const [declaration] = [...this.providers].find(([, provider]) => provider?.id === pipe.class) ?? [];
+    if (!declaration?.members) return true;
+    const transform = this.checker.getTypeAtLocation(declaration).getProperty('transform')?.valueDeclaration;
+    const parameters = transform?.parameters;
+    return !parameters || parameters.length > 1 || parameters.some((p) => p.dotDotDotToken) || /\barguments\b/.test(transform.getText());
   }
 
   /**
@@ -2116,6 +2138,9 @@ class AppReader {
     }
     let token;
     let target = null;
+    if (!injected && !compiled(this.project.program).metadata) {
+      return fail(node, `\`emitDecoratorMetadata\` is off, so Nest does not see the type of \`${node.name.text}\` and does not inject it: turn it on in tsconfig.json, or name the token (\`@Inject(TOKEN)\`)`);
+    }
     if (injected) {
       token = injected;
     } else if (property) {

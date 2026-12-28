@@ -75,9 +75,11 @@ function coalescesChunks(version) {
 export function buildOracle(appDir) {
   generatePrisma(appDir);
   const cli = path.join(appDir, 'nest-cli.json');
-  if (fs.existsSync(cli) && JSON.parse(fs.readFileSync(cli, 'utf8')).compilerOptions?.plugins?.length > 0) {
-    // `nest build` with the compiler plugins (@nestjs/swagger's), as ./nest-build.mjs does it.
-    run(process.execPath, [path.join(import.meta.dirname, 'nest-build.mjs'), appDir], appDir, 'oracle build (nest build, tsc builder)');
+  const { plugins, builder } = (fs.existsSync(cli) && JSON.parse(fs.readFileSync(cli, 'utf8')).compilerOptions) || {};
+  if (plugins?.length > 0 || builder) {
+    // `nest build` with the compiler plugins (@nestjs/swagger's) or another builder, as
+    // ./nest-build.mjs does it.
+    run(process.execPath, [path.join(import.meta.dirname, 'nest-build.mjs'), appDir], appDir, `oracle build (nest build, ${builder ?? 'tsc'} builder)`);
     return;
   }
   const tsc = createRequire(path.join(appDir, 'package.json')).resolve('typescript/bin/tsc');

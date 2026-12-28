@@ -1,0 +1,26 @@
+{
+  "name": "builder-swc-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app built with `nest build` on the swc builder (`\"builder\": \"swc\"`): swc writes other parameter types than TypeScript for enums, aliases and `import type`, and leaves out the fields without an initializer.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.15.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@swc/core": "1.16.32",
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}
