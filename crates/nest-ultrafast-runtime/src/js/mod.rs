@@ -280,6 +280,9 @@ pub fn object_assign(target: &Value, sources: &[Value]) -> Result<Value, Thrown>
 /// `JSON.stringify(value)`: a string, or `undefined` for values JSON cannot represent.
 /// A value that contains itself throws.
 pub fn json_stringify(value: &Value) -> Result<Value, TypeError> {
+    if node::is_class(value) {
+        return Ok(Value::Undefined);
+    }
     Ok(json::stringify(value)?.map_or(Value::Undefined, Value::String))
 }
 

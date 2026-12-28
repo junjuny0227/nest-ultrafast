@@ -545,6 +545,9 @@ pub enum MetaKey {
 pub struct Dto {
     pub id: String,
     pub name: String,
+    /// What `console.log` prints for the class, when its declaration alone says that.
+    #[serde(default)]
+    pub printed: Option<String>,
     pub source: Source,
     /// Whether the class defines its fields (`useDefineForClassFields`): then `new Dto()`
     /// gives the instance every field, as `undefined`, before class-transformer copies

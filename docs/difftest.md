@@ -591,6 +591,10 @@ reach their modules write most, and came with negative controls (below).
   and with the versions `@nestjs/common` 12.0.0's types allow, and the parse pipes'
   `errorHttpStatusCode` and `optional`. M18 moved its `version: 7` and `'all'` routes to
   `params-uuid`, so that it compiles at the floor.
+- `difftest/apps/pipe-metadata`: **42/42 matched**. A pipe's `ArgumentMetadata`
+  destructured, copied, passed on, printed and read by a base class; `metatype` compared
+  with global classes and DTO classes; what TypeScript writes for 29 kinds of parameter
+  types; `ValidationPipe` where that type is `Object` or `Function` in place of a class.
 - `difftest/apps/params-uuid` (M18): **9/9 matched**. `ParseUUIDPipe` with `version: 7`
   and `'all'` (the nil, max and v8 UUIDs, wrong variants), options the `.d.ts` of
   `@nestjs/common` gains in 12.1.2: the `floor` job leaves it out by name below that

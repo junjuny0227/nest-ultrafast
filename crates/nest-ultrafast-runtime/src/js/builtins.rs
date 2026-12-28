@@ -170,6 +170,7 @@ pub const IDS: &[&str] = &[
     "Date.prototype.toUTCString",
     "Date.prototype.valueOf",
     "Boolean",
+    "class",
     "decodeURIComponent",
     "encodeURIComponent",
     "isFinite",
@@ -604,6 +605,17 @@ fn function(id: &str, args: &[Value]) -> Result<Value, Thrown> {
             &arg(args, 0).to_js_string()?.to_string_lossy(),
         )?)),
         "Boolean" => Ok(Value::Bool(arg(args, 0).truthy())),
+        // A class as a value: its name, and for one of the application how it is printed.
+        "class" => {
+            let printed = args.get(1).map(|text| match text {
+                Value::String(text) => Some(text.to_string_lossy()),
+                _ => None,
+            });
+            Ok(super::node::class_value(
+                &arg(args, 0).to_js_string()?.to_string_lossy(),
+                printed.as_ref().map(Option::as_deref),
+            ))
+        }
         "encodeURIComponent" => uri::encode_uri_component(&arg(args, 0).to_js_string()?)
             .map(Value::String)
             .ok_or_else(uri_error),

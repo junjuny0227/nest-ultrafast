@@ -515,8 +515,9 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(
             w,
             &format!(
-                "    let dto_{index} = Arc::new(Dto {{ name: {:?}, define_fields: {}, properties: vec![{}] }});",
+                "    let dto_{index} = Arc::new(Dto {{ name: {:?}, printed: {:?}, define_fields: {}, properties: vec![{}] }});",
                 dto.name,
+                dto.printed,
                 dto.define_fields,
                 properties.join(", ")
             ),

@@ -1542,6 +1542,9 @@ impl Default for ParseOptions {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Dto {
     pub name: String,
+    /// What `console.log` prints for the class, when its declaration alone says that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed: Option<String>,
     /// `new Dto()` defines every field (as `undefined`) first.
     pub define_fields: bool,
     /// The fields in declaration order; those without rules are only defined.
@@ -2374,6 +2377,7 @@ pub const BUILTINS: &[&str] = &[
     "Date.prototype.toUTCString",
     "Date.prototype.valueOf",
     "Boolean",
+    "class",
     "decodeURIComponent",
     "encodeURIComponent",
     "isFinite",

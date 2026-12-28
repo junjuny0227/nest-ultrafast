@@ -284,6 +284,23 @@ last parameter first); what it throws is answered like a thrown error of the han
 and own pipes run on its value with `metadata.type` `custom`; `ValidationPipe` validates it
 only with `validateCustomDecorators: true`.
 
+<a id="pipe-metadata"></a>**A pipe's `ArgumentMetadata`** is an ordinary object with Nest's four
+keys, `metatype`, `type`, `data` and `schema`: it can be read, destructured, copied, printed
+and passed on, whatever its declared type (`difftest/apps/pipe-metadata`). `metatype` is
+what TypeScript writes for the parameter's type: `undefined` for `null`, `undefined`, `void`
+and `never`; `String`, `Number`, `Object`, ... for others (`Object` for `string | null` under
+`strictNullChecks`, for an interface and for a mapped type; `Function` for a class imported
+with `import type`); else the class. `===`, `!==`, a `case` and an element of an array
+(`[String, Number].includes(metatype)`) compare it with global classes and classes of the
+application, unless another class of the application has the same name
+(``` `Dto` is not supported as a value: another class of this application has its name too ```).
+Its `name`, `typeof` and JSON are Node's, and so is what `console.log` prints, except for a
+class with static fields, with a decorator or with a base that is computed. Anything else (its other
+properties, its source text, sending it to the client) answers a 500 and logs why;
+`plainToInstance(metatype, value)` and `validate()` called by the application are refused by
+the build. (Through 0.18.0 a pipe that destructured `metatype`, since 0.4.0, or read it
+through `any`, since 0.1.0, got `undefined`.)
+
 A parameter typed with a class of the application is a DTO (`@Body() dto:
 CreateCatDto`). When `ValidationPipe` applies to it (global, `APP_PIPE`, `@UsePipes` or a
 parameter pipe), the class must be one `ValidationPipe` can be reproduced for: fields
@@ -511,7 +528,7 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   `request.method`, `request.url`, ...), `context.getHandler()` and `context.getClass()`
   passed to an injected `Reflector`'s `get`, `getAllAndOverride` or `getAllAndMerge` (with
   a string key or a `Reflector.createDecorator()` decorator) or read for `.name`,
-  `metadata.type` and `metadata.data` in a pipe, `next.handle()` returned as is or as
+  a pipe's `metadata` ([below](#pipe-metadata)), `next.handle()` returned as is or as
   `next.handle().pipe(map(fn), tap(fn), ...)` with `map`/`tap` from `rxjs` or
   `rxjs/operators`, `Date.now()`, `parseInt(s, 10)` and `isNaN(x)`, and arrays' `some`.
   The Observable is RxJS's single-value case as Nest produces it (one `next`, then
@@ -571,8 +588,6 @@ Other messages:
   ``` `map()` takes one arrow function here ```,
   ``an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))` ``,
   ``` `context.getHandler()` and `context.getClass()` can only be passed to a `Reflector` method or read for `.name` here ```,
-  ``only `metadata.type` and `metadata.data` can be read here``,
-  `assigning to `metadata` is not supported`,
   ``` `helper` is a local function: an operator callback cannot call it yet ```
 - ``` `for...in` statements are not supported yet ``` (also `labeled`, `for await...of`,
   ...), ``labeled `break` and `continue` are not supported yet``,
@@ -3407,8 +3422,11 @@ to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not
 - (M3b) a JSON array reaching a `ValidationPipe` with `whitelist` for a class without a
   rule, or before `@nestjs/common` 12.2.0 one whose rules it passes (class-validator
   deletes every element, which leaves gaps), and a
-  `ValidationPipe` on a parameter typed with a class from a package other than the
-  JavaScript built-ins (`String`, `Number`, `Date`, ...).
+  `ValidationPipe` on a parameter typed with a class from a package or a JavaScript
+  built-in other than `String`, `Number`, `Boolean`, `Array`, `Object`, `Date` and `Buffer`.
+  `Function` is one of those: it is what TypeScript writes for a class imported with
+  `import type`. There a value passes as it came, as in Nest, but `transform` and every
+  validator option (`whitelist`, ...) are refused: Nest then hands on a function;
 - (M5) a conditional request for a static file (`If-Modified-Since`,
   `If-Unmodified-Since`, `If-Range`) with a date that is neither an HTTP date
   (`Sun, 06 Nov 1994 08:49:37 GMT`, the weekday and seconds optional) nor ISO 8601 in

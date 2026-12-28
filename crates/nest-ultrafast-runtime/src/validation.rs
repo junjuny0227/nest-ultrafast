@@ -139,6 +139,8 @@ fn is_length(s: &JsString, min: f64, max: Option<f64>) -> bool {
 #[derive(Debug)]
 pub struct Dto {
     pub name: &'static str,
+    /// What `console.log` prints for the class, when its declaration alone says that.
+    pub printed: Option<&'static str>,
     /// Whether the class defines its fields (`useDefineForClassFields`): `new Dto()` then
     /// has every field, as `undefined`, before any is assigned.
     pub define_fields: bool,
@@ -284,9 +286,7 @@ async fn transform(
                 "String" | "Boolean" | "Number" | "Array" | "Object" | "Buffer" | "Date"
             ) =>
         {
-            return Err(Thrown::unsupported(format!(
-                "`ValidationPipe` with the metatype `{name}`"
-            )));
+            return without_rules(&options, value, name);
         }
         _ => {
             return Ok(if options.transform {
@@ -374,6 +374,27 @@ async fn transform(
     } else {
         value
     })
+}
+
+/// What `ValidationPipe` makes of a value whose parameter type is a class without rules
+/// that is none of the application's: `Function` where the DTO class is imported with
+/// `import type`, `Map`, a package's class.
+fn without_rules(options: &Options, value: Value, name: &str) -> Outcome {
+    // class-transformer copies an object into a `new Function()`, a `new Map()`, ...,
+    // which the pipe gives back when it transforms.
+    let copied = value.is_nullish() || value.is_object();
+    let as_it_came = if copied {
+        name == "Function" && !options.transform
+    } else {
+        !matches!(name, "BigInt" | "Symbol")
+    };
+    if !as_it_came || options.transform_to_plain() || options.forbid_unknown_values.is_some() {
+        return Err(Thrown::unsupported(format!(
+            "`ValidationPipe` with the metatype `{name}`"
+        )));
+    }
+    strip_proto_keys(&value);
+    Ok(value)
 }
 
 /// `transformPrimitive`: with `transform: true`, a named `@Param()` or `@Query()` of
@@ -677,6 +698,7 @@ mod tests {
     fn cat() -> Arc<Dto> {
         Arc::new(Dto {
             name: "CreateCatDto",
+            printed: None,
             define_fields: false,
             properties: vec![
                 ("name", vec![Rule::IsNotEmpty, Rule::IsString]),
@@ -747,6 +769,45 @@ mod tests {
             run(disabled, r#""x""#),
             r#"400 {"message":"Bad Request","statusCode":400}"#
         );
+    }
+
+    /// A DTO class imported with `import type`: TypeScript writes `Function`.
+    #[test]
+    fn a_type_without_rules_validates_nothing() {
+        let run = |options: Options, name: &'static str| {
+            let metadata = ArgumentMetadata {
+                param_type: ParamType::Body,
+                data: None,
+                metatype: Metatype::Global(name),
+                schema: None,
+            };
+            let value = json::parse(&JsString::from(r#"{"name":1,"constructor":2}"#)).unwrap();
+            match (validation_pipe(options))(value, &metadata).unwrap() {
+                Value::Promise(out) => {
+                    js::run_microtasks();
+                    out.result().unwrap()
+                }
+                value => Ok(value),
+            }
+        };
+        let came = run(Options::default(), "Function").unwrap();
+        let text = json::stringify(&came).unwrap().unwrap().to_string_lossy();
+        assert_eq!(text, r#"{"name":1}"#);
+        let transform = Options {
+            transform: true,
+            ..Options::default()
+        };
+        let whitelist = Options {
+            whitelist: Some(true),
+            ..Options::default()
+        };
+        for (options, name) in [
+            (transform, "Function"),
+            (whitelist, "Function"),
+            (Options::default(), "Map"),
+        ] {
+            assert!(matches!(run(options, name), Err(Thrown::Unsupported(_))));
+        }
     }
 
     /// `run` with a value the application made: what the pipe gives, JSON or the error.
@@ -922,6 +983,7 @@ mod tests {
         use crate::releases::{self, Releases};
         let optional = Arc::new(Dto {
             name: "OptionalDto",
+            printed: None,
             define_fields: false,
             properties: vec![("nick", vec![Rule::IsString, Rule::IsOptional])],
         });

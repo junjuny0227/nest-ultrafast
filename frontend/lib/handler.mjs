@@ -48,6 +48,7 @@ import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport
 import { gatewayCall, gatewayMember, gatewayObjectName, gatewayPatternProblem, gatewaySetter, joinsAtOnce, readsServerField, runsOnWs, serverReader, usesGateways } from './gateways.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
 import { compiledFile, isImportMetaUrl } from './packages/values.mjs';
+import { classText } from './design-type.mjs';
 import { isEsmFile } from './loadorder.mjs';
 
 /**
@@ -78,6 +79,8 @@ const PROTOTYPES = [
   ['promise', Promise.prototype],
 ];
 
+/** The global classes `classValue()` reads, all `[Function: Name]` for `console.log`. */
+const CLASS_VALUES = new Set(['String', 'Number', 'Boolean', 'Object', 'Array', 'Date', 'Function', 'Map', 'Set', 'Promise', 'Symbol', 'BigInt', 'RegExp', 'Buffer']);
 const BINARY = new Map([
   [ts.SyntaxKind.PlusToken, ['binary', '+']],
   [ts.SyntaxKind.MinusToken, ['binary', '-']],
@@ -472,7 +475,6 @@ export function parameterKind(checker, parameter) {
   const exported = typeName && packageExport(checker, typeName, ['@nestjs/common']);
   if (exported?.name === 'ExecutionContext' || exported?.name === 'ArgumentsHost') return 'context';
   if (exported?.name === 'CallHandler') return 'callHandler';
-  if (exported?.name === 'ArgumentMetadata') return 'metadata';
   return 'value';
 }
 
@@ -1510,7 +1512,7 @@ class Compiler {
     });
     const discriminant = this.expression(node.expression);
     const cases = clauses.map((clause) => ({
-      test: ts.isCaseClause(clause) ? this.expression(clause.expression) : null,
+      test: ts.isCaseClause(clause) ? this.classValue(clause.expression) ?? this.expression(clause.expression) : null,
       body: this.statements(clause.statements),
     }));
     return [{ kind: 'switch', discriminant, cases }];
@@ -1558,6 +1560,46 @@ class Compiler {
     }
   }
 
+  /** Every class of the application. */
+  appClasses() {
+    return this.program
+      .getSourceFiles()
+      .filter((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/'))
+      .flatMap((file) => {
+        const found = [];
+        const visit = (n) => {
+          if (ts.isClassLike(n)) found.push(n);
+          ts.forEachChild(n, visit);
+        };
+        visit(file);
+        return found;
+      });
+  }
+
+  /**
+   * `String` or a class of the application where a pipe compares `metadata.metatype`: an
+   * operand of `===`, a `case`, an element of an array (`[String, Number].includes(metatype)`).
+   * Null for anything else. The runtime tells classes of the application apart by name.
+   */
+  classValue(node) {
+    node = unwrap(node);
+    if (!ts.isIdentifier(node)) return null;
+    const symbol = resolveSymbol(this.checker, node);
+    if (this.locals.has(symbol)) return null;
+    const value = (...args) => ({ kind: 'builtin', id: 'class', args, callee: node.text, prototypes: [] });
+    const name = { kind: 'string', value: node.text };
+    if (CLASS_VALUES.has(node.text) && this.isNodeGlobal(symbol)) return value(name);
+    const declaration = classDeclarationOf(this.checker, node);
+    if (!declaration?.name || isFromPackage(declaration) || !ts.findAncestor(node, ts.isFunctionLike)) return null;
+    // An entity class in `entities: [User]` is TypeORM's to read.
+    if (packageValueOf(this.checker, node, this.program)) return null;
+    if (this.appClasses().filter((c) => c.name?.text === declaration.name.text).length > 1) {
+      throw new Unsupported(node, `\`${node.text}\` is not supported as a value: another class of this application has its name too`, SUBSET_HELP);
+    }
+    const text = classText(this.checker, declaration);
+    return value({ kind: 'string', value: declaration.name.text }, text === null ? { kind: 'null' } : { kind: 'string', value: text });
+  }
+
   /** `value instanceof X` for a class of the application, `Array`, an HttpException class or a jsonwebtoken error class. */
   instanceOf(node) {
     const caught = ts.isIdentifier(unwrap(node.left)) ? this.localOf(unwrap(node.left)) : null;
@@ -1592,18 +1634,7 @@ class Compiler {
     }
     const name = declaration.name?.text;
     if (!name) fail();
-    const classes = this.program
-      .getSourceFiles()
-      .filter((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/'))
-      .flatMap((file) => {
-        const found = [];
-        const visit = (n) => {
-          if (ts.isClassLike(n)) found.push(n);
-          ts.forEachChild(n, visit);
-        };
-        visit(file);
-        return found;
-      });
+    const classes = this.appClasses();
     // The prototype chain: `X` and every class of the application that extends it.
     const chain = [declaration];
     for (let i = 0; i < chain.length; i++) {
@@ -2012,7 +2043,8 @@ class Compiler {
         this.notTimeout(node.left);
         this.notTimeout(node.right);
       }
-      return { kind, op, left: this.expression(node.left), right: this.expression(node.right) };
+      const operand = (side) => ((op === '===' || op === '!==') && this.classValue(side)) || this.expression(side);
+      return { kind, op, left: operand(node.left), right: operand(node.right) };
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       const update = UPDATE.get(node.operator);
@@ -2040,13 +2072,13 @@ class Compiler {
         return {
           kind: 'spreadArray',
           items: node.elements.map((element) => {
-            if (!ts.isSpreadElement(element)) return { kind: 'item', value: this.expression(element) };
+            if (!ts.isSpreadElement(element)) return { kind: 'item', value: this.classValue(element) ?? this.expression(element) };
             this.checkIterable(element.expression);
             return { kind: 'spread', value: this.expression(element.expression), message: iterableMessage(element.expression) };
           }),
         };
       }
-      return { kind: 'array', items: node.elements.map((element) => this.expression(element)) };
+      return { kind: 'array', items: node.elements.map((element) => this.classValue(element) ?? this.expression(element)) };
     }
     if (ts.isTypeOfExpression(node)) return { kind: 'typeOf', value: this.expression(node.expression) };
     if (ts.isRegularExpressionLiteral(node)) {
@@ -2099,7 +2131,6 @@ class Compiler {
       const uses = {
         context: '`context.switchToHttp().getRequest()`, `context.getHandler()` and `context.getClass()`',
         callHandler: '`next.handle()`',
-        metadata: '`metadata.type` and `metadata.data`',
         request: 'reading and writing its properties (`request.user`)',
         response: `calling its methods as a statement (\`${node.text}.status(201).json(value);\`)`,
         messageHost: 'calling its `getClient()`, `getData()` and `getPattern()`',
@@ -2419,19 +2450,13 @@ class Compiler {
   }
 
   /**
-   * `metadata.type`, `request.user`, `context.getClass().name`: property reads on the
-   * values of guards, interceptors and pipes. Null for any other object.
+   * `request.user`, `context.getClass().name`: property reads on the
+   * values of guards and interceptors. Null for any other object.
    */
   specialMember(node, objectNode, property) {
     const object = unwrap(objectNode);
     const local = this.localOf(object);
     if (local?.kind === 'caught') return this.caughtRead(node, object, local, property, false);
-    if (local?.kind === 'metadata') {
-      if (!['type', 'data'].includes(property)) {
-        throw new Unsupported(node, `only \`${object.text}.type\` and \`${object.text}.data\` can be read here`, ENHANCER_HELP);
-      }
-      return { kind: 'member', object: { kind: 'local', name: local.name }, property };
-    }
     if (local?.kind === 'request' || this.isGetRequest(object)) {
       const request = local ? { kind: 'local', name: local.name } : this.expression(object);
       return this.requestMember(node, request, property);
@@ -2903,7 +2928,6 @@ class Compiler {
       if (socket) throw new Unsupported(socket.node, socket.problem, socket.help);
       const local = this.localOf(node.expression);
       if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, node.name.text, true);
-      if (local?.kind === 'metadata') throw new Unsupported(node, 'assigning to `metadata` is not supported', ENHANCER_HELP);
       return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
     }
     if (ts.isElementAccessExpression(node) && !node.questionDotToken && (this.entity || !isThis(node.expression))) {
@@ -2913,7 +2937,6 @@ class Compiler {
       const property = this.constantKey(node.argumentExpression);
       const local = this.localOf(node.expression);
       if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, property, true);
-      if (local?.kind === 'metadata') throw new Unsupported(node, 'assigning to `metadata` is not supported', ENHANCER_HELP);
       return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.argumentExpression, property) };
     }
     throw new Unsupported(node, 'only variables, `this.field` and `object.property` can be assigned', SUBSET_HELP);
@@ -4875,7 +4898,7 @@ const CAUGHT_USES =
 /** JavaScript's standard error classes, which `throw new` and `instanceof` support. */
 const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError']);
 const ENHANCER_HELP =
-  'guards and interceptors may use `context.switchToHttp().getRequest()` (its properties), `context.getHandler()`/`context.getClass()` with `Reflector` `get`/`getAllAndOverride`/`getAllAndMerge` or `.name`; pipes `metadata.type` and `metadata.data`';
+  'guards and interceptors may use `context.switchToHttp().getRequest()` (its properties), `context.getHandler()`/`context.getClass()` with `Reflector` `get`/`getAllAndOverride`/`getAllAndMerge` or `.name`';
 const ENTITY_HELP =
   'a class that translated code creates with `new` has fields, a constructor (assignments, `Object.assign(this, ...)`), getters, and the class-transformer decorators `@Exclude()`, `@Expose()` and `@Transform()`';
 const PARAM_FACTORY_HELP =

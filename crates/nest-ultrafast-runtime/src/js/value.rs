@@ -527,6 +527,7 @@ impl Object {
                             | super::node::NodeObject::Opaque(_)
                             | super::node::NodeObject::Timeout(_)
                             | super::node::NodeObject::DateTime(_)
+                            | super::node::NodeObject::Class(_)
                     )
             )
         )
@@ -837,6 +838,13 @@ impl Value {
                     // `Timeout.prototype[Symbol.toPrimitive]`: Node's async id.
                     return Err(TypeError::refusal(&crate::exception::Thrown::unsupported(
                         "a `Timeout` converted to a number or a string (Node gives its async id, which nest-ultrafast does not reproduce)".to_owned(),
+                    )));
+                }
+                if let Some(super::node::NodeObject::Class(class)) = object.node()
+                    && class.application()
+                {
+                    return Err(TypeError::refusal(&crate::exception::Thrown::unsupported(
+                        "a class of the application converted to a string (V8 gives its source text)".to_owned(),
                     )));
                 }
                 // An own `toString` (a JSON body can have one) hides the prototype's, and

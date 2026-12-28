@@ -1137,6 +1137,7 @@ fn role_of(role: lir::Role) -> di::Role {
 fn dto(dto: &'static lir::Dto) -> Arc<Dto> {
     Arc::new(Dto {
         name: &dto.name,
+        printed: dto.printed.as_deref(),
         define_fields: dto.define_fields,
         properties: dto
             .properties

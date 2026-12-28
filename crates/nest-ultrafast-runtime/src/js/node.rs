@@ -11,7 +11,7 @@
 //! text is refused, since their `String()` (`TypeError [ERR_X]: ...`) is no
 //! `name: message` the runtime models. `new URL()`'s `TypeError: Invalid URL` is exact.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::buffer::{self, Encoding};
 use super::{JsString, Object, TypeError, Value, inspect, path, url};
@@ -53,6 +53,62 @@ pub enum NodeObject {
     /// the package call `luxon.dateTime`; its properties, other methods and
     /// `util.inspect` form are not reproduced: refused.
     DateTime(Box<LuxonDateTime>),
+    /// A class as a value (`metadata.metatype`, [`class_value`]).
+    Class(ClassValue),
+}
+
+/// The slot of a [`NodeObject::Class`]: `String` and other globals, or a class of the
+/// application. Its name, `typeof`, identity and JSON are reproduced, the rest is refused.
+#[derive(Clone, Debug)]
+pub struct ClassValue {
+    name: Arc<str>,
+    /// For a class of the application, what `console.log` prints, when that is known.
+    printed: Option<Option<Arc<str>>>,
+}
+
+impl ClassValue {
+    pub fn application(&self) -> bool {
+        self.printed.is_some()
+    }
+
+    /// `util.inspect(class)`, when it is known.
+    pub fn text(&self) -> Option<String> {
+        const PLAIN: &[&str] = &[
+            "String", "Number", "Boolean", "Object", "Array", "Date", "Function", "Map", "Set",
+            "Promise", "Symbol", "BigInt", "RegExp",
+        ];
+        match &self.printed {
+            Some(printed) => printed.as_deref().map(str::to_owned),
+            None => PLAIN
+                .contains(&&*self.name)
+                .then(|| format!("[Function: {}]", self.name)),
+        }
+    }
+}
+
+/// Whether `value` is a class ([`class_value`]).
+pub fn is_class(value: &Value) -> bool {
+    matches!(value, Value::Object(object) if matches!(object.borrow().node(), Some(NodeObject::Class(_))))
+}
+
+/// The class `name`, the same value each time: a global one, or with `printed`
+/// ([`ClassValue::text`]) one of the application.
+pub fn class_value(name: &str, printed: Option<Option<&str>>) -> Value {
+    static CLASSES: Mutex<Vec<(ClassValue, Value)>> = Mutex::new(Vec::new());
+    let mut classes = CLASSES.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = classes
+        .iter()
+        .find(|(class, _)| *class.name == *name && class.application() == printed.is_some());
+    if let Some((_, value)) = known {
+        return value.clone();
+    }
+    let class = ClassValue {
+        name: Arc::from(name),
+        printed: printed.map(|text| text.map(Arc::from)),
+    };
+    let value = Value::from_object(Object::node_object(NodeObject::Class(class.clone())));
+    classes.push((class, value.clone()));
+    value
 }
 
 /// The slot of a [`NodeObject::DateTime`].
@@ -601,7 +657,8 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
             | NodeObject::Uint8Array(_)
             | NodeObject::Sql(_)
             | NodeObject::Opaque(_)
-            | NodeObject::DateTime(_),
+            | NodeObject::DateTime(_)
+            | NodeObject::Class(_),
         ) => {
             return Err(Thrown::unsupported(format!(
                 "`{name}()` of a {}",
@@ -651,6 +708,7 @@ fn what(object: &Object) -> &'static str {
         Some(NodeObject::Opaque(opaque)) => opaque.what,
         Some(NodeObject::Timeout(_)) => "`Timeout`",
         Some(NodeObject::DateTime(_)) => "luxon `DateTime`",
+        Some(NodeObject::Class(_)) => "class",
         None => "value",
     }
 }
@@ -885,8 +943,10 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
                 .and_then(|index| bytes.get(index as usize))
                 .map_or(Value::Undefined, |&b| Value::Number(f64::from(b))),
         ),
+        NodeObject::Class(class) if name == "name" => Some(Value::str(&class.name)),
         NodeObject::Hash(_)
         | NodeObject::Decimal(_)
+        | NodeObject::Class(_)
         | NodeObject::Uint8Array(_)
         | NodeObject::Opaque(_)
         | NodeObject::Timeout(_)
@@ -941,6 +1001,10 @@ pub fn to_string(object: &Object) -> Option<JsString> {
         // Its primitive (`[Symbol.toPrimitive]`, the async id): refused by `ToString`
         // before it gets here.
         NodeObject::Timeout(_) => return None,
+        // (Of the application: refused by `ToString` before it gets here.)
+        NodeObject::Class(class) => {
+            JsString::from(format!("function {}() {{ [native code] }}", class.name).as_str())
+        }
         // luxon's `toString()`: `toISO()`, or `Invalid DateTime`.
         NodeObject::DateTime(dt) => JsString::from(dt.text()),
         // `%TypedArray%.prototype.toString` is `join()`.
@@ -969,6 +1033,8 @@ pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
         NodeObject::Decimal(text) => Ok(Value::str(text)),
         // luxon's `toJSON()`: `toISO()` (`null` when invalid).
         NodeObject::DateTime(dt) => Ok(dt.iso.as_deref().map_or(Value::Null, Value::str)),
+        // A function is nothing in JSON.
+        NodeObject::Class(_) => Ok(Value::Undefined),
         // Its own enumerable properties.
         NodeObject::Sql(state) => Ok(Value::object(vec![
             ("values", Value::array(state.values.clone())),
@@ -1001,8 +1067,11 @@ fn buffer_json(bytes: &[u8]) -> Value {
     ])
 }
 
-/// `util.inspect` of a `Buffer`: `<Buffer 68 69>`, at most 50 bytes.
-pub fn inspect_buffer(object: &Object) -> Option<String> {
+/// `util.inspect` of a `Buffer` (`<Buffer 68 69>`, at most 50 bytes) or a class.
+pub fn inspected(object: &Object) -> Option<String> {
+    if let Some(NodeObject::Class(class)) = object.node() {
+        return class.text();
+    }
     let Some(NodeObject::Buffer(bytes)) = object.node() else {
         return None;
     };
@@ -1058,6 +1127,7 @@ pub fn unprintable(value: &Value) -> Option<String> {
                 }
                 if let Some(node) = object.node()
                     && !matches!(node, NodeObject::Buffer(_))
+                    && !matches!(node, NodeObject::Class(class) if class.text().is_some())
                 {
                     return Some(format!("printing a {}", what(&object)));
                 }

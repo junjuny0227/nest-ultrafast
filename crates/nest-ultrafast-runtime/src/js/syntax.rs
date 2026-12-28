@@ -32,6 +32,7 @@ pub fn type_of(value: &Value) -> Value {
             "string"
         }
         Value::Object(object) if object.borrow().function().is_some() => "function",
+        class if super::node::is_class(class) => "function",
         Value::Null
         | Value::Array(_)
         | Value::Object(_)

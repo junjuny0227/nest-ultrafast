@@ -33,6 +33,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { HOOKS, gatewayHelp, gatewayDecorator, readGatewayArguments, runsOnWs, serverReader, websocketsDecorator } from './gateways.mjs';
+import { classText, designType } from './design-type.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { SCHEMA_HELP, readSchema } from './standard-schema.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
@@ -1416,7 +1417,7 @@ class AppReader {
       if (owner?.catches && member.name.text === 'catch' && params.length === 0) kind = 'caught';
       // A helper's parameter typed with Express's `Request`: its callers pass the request.
       if (kind === 'value' && !given && isExpressRequestParameter(this.checker, parameter)) kind = 'request';
-      kinds.push(['metadata', 'passportCaught', 'unused', 'request', 'caught'].includes(kind) ? 'value' : kind);
+      kinds.push(['passportCaught', 'unused', 'request', 'caught'].includes(kind) ? 'value' : kind);
       params.push([symbol, parameter.name.text, kind]);
     }
     const body = compileFunction(this.project, member, params, this.bag, owner, {
@@ -1897,22 +1898,13 @@ class AppReader {
 
   /** `design:paramtypes` of a handler parameter, with the DTO class it names. */
   metatype(host, parameter) {
-    const typeNode = parameter.type;
-    if (!typeNode) return { kind: 'global', name: 'Object' };
-    if (ts.isTypeReferenceNode(typeNode)) {
-      const local = this.checker.getSymbolAtLocation(typeNode.typeName);
-      const typeOnly = local?.declarations?.some(
-        (d) => (ts.isImportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)) || (ts.isImportClause(d) && d.isTypeOnly),
-      );
-      const symbol = resolveSymbol(this.checker, typeNode.typeName);
-      const target = symbol?.declarations?.find(ts.isClassDeclaration);
-      if (target && !typeOnly) {
-        if (isFromPackage(target)) return { kind: 'global', name: symbol.name };
-        if (this.loads.valueAt(host, target) !== 'class') return { kind: 'undefined' };
-        return { kind: 'class', id: this.dto(target).ir.id, declaration: target };
-      }
-    }
-    return serializeType(this.checker, typeNode);
+    const type = designType(this.project, parameter.type);
+    if (type === 'undefined') return { kind: 'undefined' };
+    if (typeof type === 'string') return { kind: 'global', name: type };
+    const target = type.declarations?.find(ts.isClassDeclaration);
+    if (!target || isFromPackage(target)) return { kind: 'global', name: type.name };
+    if (this.loads.valueAt(host, target) !== 'class') return { kind: 'undefined' };
+    return { kind: 'class', id: this.dto(target).ir.id, declaration: target };
   }
 
   /** A class used as a parameter type: its class-validator rules, or why it has none. */
@@ -1949,8 +1941,9 @@ class AppReader {
       const declared = !(ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword);
       if (rules.length > 0 || declared) properties.push({ name: member.name.text, rules: rules.reverse() });
     }
+    const printed = classText(checker, declaration);
     const dto = {
-      ir: { id: this.ids.idOf(declaration), name: declaration.name?.text ?? 'Anonymous', source: this.bag.source(declaration.name ?? declaration), defineFields: definesFields(this.project.program), properties },
+      ir: { id: this.ids.idOf(declaration), name: declaration.name?.text ?? 'Anonymous', ...(printed === null ? {} : { printed }), source: this.bag.source(declaration.name ?? declaration), defineFields: definesFields(this.project.program), properties },
       problem,
     };
     this.dtos.set(declaration, dto);
@@ -2355,7 +2348,7 @@ function literalExpression(value) {
   return { kind: 'undefined' };
 }
 
-/** TypeScript's serialization of a type that is not a class reference. */
+/** TypeScript's serialization of an injected parameter's type that is not a class reference. */
 function serializeType(checker, typeNode) {
   const type = checker.getTypeFromTypeNode(typeNode);
   const one = (t) => {

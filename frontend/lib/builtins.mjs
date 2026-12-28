@@ -179,6 +179,7 @@ export const SUPPORTED = new Set([
   'Date.prototype.toUTCString',
   'Date.prototype.valueOf',
   'Boolean',
+  'class',
   'decodeURIComponent',
   'encodeURIComponent',
   'isFinite',

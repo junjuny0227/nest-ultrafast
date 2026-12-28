@@ -51,6 +51,14 @@ fn printable(args: &[Value]) -> Result<(), Thrown> {
     if let Some(why) = args.iter().find_map(super::node::unprintable) {
         return Err(Thrown::unsupported(why));
     }
+    if let Some(Value::String(format)) = args.first()
+        && format.units().contains(&u16::from(b'%'))
+        && args.iter().any(super::node::is_class)
+    {
+        return Err(Thrown::unsupported(
+            "printing a class with a `%` format string".to_owned(),
+        ));
+    }
     let mut errors = args.iter().filter_map(caught);
     let Some(first) = errors.next() else {
         return Ok(());
@@ -391,9 +399,9 @@ impl Ctx {
         if let Some(time) = value.date_value() {
             return JsString::from(super::date::inspect(time).as_str());
         }
-        // `Buffer.prototype[inspect.custom]`, at any depth.
+        // `Buffer.prototype[inspect.custom]` and a class, at any depth.
         if let Value::Object(object) = value
-            && let Some(text) = super::node::inspect_buffer(&object.borrow())
+            && let Some(text) = super::node::inspected(&object.borrow())
         {
             return JsString::from(text.as_str());
         }

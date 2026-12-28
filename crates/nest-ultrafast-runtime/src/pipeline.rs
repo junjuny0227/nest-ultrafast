@@ -342,13 +342,23 @@ pub struct ArgumentMetadata {
 }
 
 impl ArgumentMetadata {
-    /// The object a user pipe's `transform(value, metadata)` gets. The frontend only
-    /// lets the pipe read `type` and `data`.
+    /// The object a user pipe's `transform(value, metadata)` gets: a new one for each
+    /// pipe, with these keys whether they have a value or not.
     pub fn to_js(&self) -> Value {
         let data = self.data.map_or(Value::Undefined, Value::str);
+        let metatype = match &self.metatype {
+            Metatype::Undefined => Value::Undefined,
+            Metatype::Global(name) => js::node::class_value(name, None),
+            Metatype::Class(dto) => js::node::class_value(dto.name, Some(dto.printed)),
+        };
+        let schema = self.schema.as_ref().map_or(Value::Undefined, |schema| {
+            js::node::opaque_value("schema of a parameter decorator", Arc::clone(schema) as _)
+        });
         Value::object(vec![
+            ("metatype", metatype),
             ("type", Value::str(self.param_type.token())),
             ("data", data),
+            ("schema", schema),
         ])
     }
 }
