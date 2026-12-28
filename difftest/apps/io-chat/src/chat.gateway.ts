@@ -127,7 +127,8 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   @SubscribeMessage('poll')
   async poll(@MessageBody() question: string): Promise<{ answers: string[] }> {
     const answers: string[] = await this.server.timeout(400).emitWithAck('question', question);
-    return { answers };
+    // They come over two connections, in any order.
+    return { answers: answers.sort() };
   }
 
   @SubscribeMessage('receipt')

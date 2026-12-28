@@ -1093,8 +1093,8 @@ Also refused: other adapters (`server.adapter(createAdapter(...))`, Redis), `all
 `connectionStateRecovery`, `allowRequest`, functions as `cors` or `cors.origin`, the
 transport `webtransport`, listeners of the application's own (`on()`, `onAny()`), and
 `serverSideEmit()`; printing, copying or listing the properties of these objects. Outside UTC,
-`handshake.time` is refused when it is read (the runtime has no text of a local time). An adapter class that nothing passes to `app.useWebSocketAdapter()` does
-not matter (sample 02).
+`handshake.time` is refused when it is read (the runtime has no text of a local time).
+An adapter class that nothing passes to `app.useWebSocketAdapter()` does not matter (sample 02).
 
 They need `@nestjs/websockets` and `@nestjs/platform-socket.io` `>=12.5.0 <13.0.0` at the
 version of `@nestjs/core`, with socket.io `>=4.8.4 <4.9.0`, engine.io `>=6.6.13 <6.7.0`,
@@ -4492,4 +4492,11 @@ the source code does not show it:
     already in use :::8080`, its stack, `code`, `syscall`, ...), the binary's the operating
     system's message (`Error: Address already in use (os error 48)`), before the startup
     line of the port rather than after it.
-
+- **Socket.IO: compressed answers, `handshake.time`, objects of socket.io (M24).** An
+  answer to a polling client over 1,024 bytes is compressed when the client asks for it, as
+  in Node, but by other code: the content is the same, the compressed bytes are not (brotli,
+  which only a client that prefers it to gzip gets for the browser's bundle, is stored
+  uncompressed). `handshake.time` is `Date`'s local text, which the binary has in UTC only;
+  elsewhere reading it is an error (`issued` is the same moment as a number). Where the build
+  cannot see that a value is a `Socket` or a `Server`, printing it or putting it in JSON is an
+  error when it runs, with a line that names it.
