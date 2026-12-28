@@ -11,21 +11,21 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 19,
+        "build": 21,
         "match": 7,
         "statuses": {
-          "builds": 12,
+          "builds": 14,
           "matches": 7,
-          "unsupported": 20
+          "unsupported": 18
         },
         "codes": {
-          "NU0005": 14,
+          "NU0005": 12,
           "NU0010": 11,
           "NU0004": 7,
           "NU0007": 6,
           "NU0001": 5,
-          "NU0006": 3,
           "NU0008": 3,
+          "NU0006": 2,
           "NU0000": 1,
           "NU0003": 1
         }
@@ -36,21 +36,21 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 19,
+        "build": 21,
         "match": 7,
         "statuses": {
-          "builds": 12,
+          "builds": 14,
           "matches": 7,
-          "unsupported": 20
+          "unsupported": 18
         },
         "codes": {
-          "NU0005": 14,
+          "NU0005": 12,
           "NU0010": 11,
           "NU0004": 7,
           "NU0007": 6,
           "NU0001": 5,
-          "NU0006": 3,
           "NU0008": 3,
+          "NU0006": 2,
           "NU0000": 1,
           "NU0003": 1
         }
@@ -102,43 +102,23 @@
         }
       },
       "engine": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 1,
-          "codes": [
-            "NU0005"
-          ],
-          "items": [
-            {
-              "code": "NU0005",
-              "file": "src/events/events.module.ts",
-              "line": 5,
-              "column": 15,
-              "message": "`EventsGateway` is not an @Injectable() class"
-            }
-          ]
+          "count": 0,
+          "codes": [],
+          "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 1,
-          "codes": [
-            "NU0005"
-          ],
-          "items": [
-            {
-              "code": "NU0005",
-              "file": "src/events/events.module.ts",
-              "line": 5,
-              "column": 15,
-              "message": "`EventsGateway` is not an @Injectable() class"
-            }
-          ]
+          "count": 0,
+          "codes": [],
+          "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -199,7 +179,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -250,7 +230,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -325,7 +305,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -390,7 +370,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -470,7 +450,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -540,7 +520,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -621,7 +601,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -692,7 +672,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -767,7 +747,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -832,7 +812,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -852,7 +832,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -862,7 +842,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -891,7 +871,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -911,7 +891,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -931,7 +911,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -941,7 +921,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -961,7 +941,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -971,7 +951,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1015,7 +995,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1049,7 +1029,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1100,7 +1080,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1141,7 +1121,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1201,7 +1181,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1251,7 +1231,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1271,7 +1251,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1281,7 +1261,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1295,59 +1275,23 @@
         }
       },
       "engine": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 2,
-          "codes": [
-            "NU0005",
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 7,
-              "column": 3,
-              "message": "`app.useWebSocketAdapter()`: WebSockets are not supported"
-            },
-            {
-              "code": "NU0005",
-              "file": "src/events/events.module.ts",
-              "line": 5,
-              "column": 15,
-              "message": "`EventsGateway` is not an @Injectable() class"
-            }
-          ]
+          "count": 0,
+          "codes": [],
+          "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 2,
-          "codes": [
-            "NU0005",
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 7,
-              "column": 3,
-              "message": "`app.useWebSocketAdapter()`: WebSockets are not supported"
-            },
-            {
-              "code": "NU0005",
-              "file": "src/events/events.module.ts",
-              "line": 5,
-              "column": 15,
-              "message": "`EventsGateway` is not an @Injectable() class"
-            }
-          ]
+          "count": 0,
+          "codes": [],
+          "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1367,7 +1311,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1377,7 +1321,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1401,7 +1345,7 @@
           "total": 1,
           "matched": 1
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1415,7 +1359,7 @@
           "total": 1,
           "matched": 1
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1435,7 +1379,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1445,7 +1389,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1592,7 +1536,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1661,7 +1605,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1713,7 +1657,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1755,7 +1699,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1883,7 +1827,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1933,7 +1877,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1953,7 +1897,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1963,7 +1907,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -1983,7 +1927,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -1993,7 +1937,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2013,7 +1957,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2023,7 +1967,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2084,7 +2028,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2104,7 +2048,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2131,7 +2075,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2151,7 +2095,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2203,7 +2147,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2245,7 +2189,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2265,7 +2209,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2275,7 +2219,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2295,7 +2239,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2305,7 +2249,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2325,7 +2269,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2335,7 +2279,7 @@
           "codes": [],
           "items": []
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2495,7 +2439,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -2645,7 +2589,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -2939,7 +2883,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -3223,7 +3167,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     },
@@ -3347,7 +3291,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       },
       "native": {
@@ -3461,7 +3405,7 @@
             }
           ]
         },
-        "nestUltrafast": "795de70fe46727b83c6789d89e0e1e27f6f67c7b",
+        "nestUltrafast": "976d5ea2f478a4518838ec490165eb385db3846c",
         "node": "v26.15.0"
       }
     }

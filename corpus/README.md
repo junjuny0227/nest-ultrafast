@@ -154,8 +154,16 @@ the six with cases on the fixed port 3000 (`01`, `20`, `21`, `24`, `25`, `30`), 
 entries above; copies of these on another port match, 102/102 cases in both modes. New in
 `builds`: `10-fastify` and `17-mvc-fastify` (M23; their copies `sample-10-fastify`, 20/20, and
 `sample-17-mvc-fastify`, 15/15, match in the difftest), and `11-swagger`, `19-auth-jwt`,
-`27-scheduling` and `29-file-upload`, supported since M16 to M17. `results.json` now records
+`27-scheduling` and `29-file-upload`, supported since M16 to M17. `results.json` recorded
 19/39 build, 7 match, and 20 `unsupported` with the same diagnostics in both modes.
+
+At `976d5ea` (M24, on `main`; Node.js 26.15.0) the same 33 apps were run again in both modes, and
+copies of the other six on another port, which match 102/102 cases in both modes. New in
+`builds`: `02-gateways` and `16-gateways-ws`. They listen on the fixed port 3000 and have no
+cases file; as the difftest apps `sample-02-gateways` (its port changed) and
+`sample-16-gateways-ws` they match in `difftest/io.mjs` and `difftest/ws.mjs`. No other status
+changed. `results.json` now records 21/39 build, 7 match, and 18 `unsupported` with the same
+diagnostics in both modes. Codes, by the number of apps that hit them: `NU0005` 12, `NU0010` 11, `NU0004` 7, `NU0007` 6, `NU0001` 5, `NU0008` 3, `NU0006` 2, `NU0000` 1, `NU0003` 1.
 
 What each app's cases cover (they are the same files in both modes):
 
@@ -319,14 +327,14 @@ the M4 `results.json`:
 
 ### What blocks the 31 `unsupported` apps
 
-The 31 of the last full run, before M16; 20 are left at `795de70`.
+The 31 of the last full run, before M16; 18 are left at `976d5ea`.
 
 Each app was classified by the diagnostics it still has: does any of them need the runtime
 of a package other than Nest's core, common and Express platform (which nest-ultrafast
 would have to reimplement), or are they all in the application and Nest's core?
 
 - **Package runtime, 28 apps** (31 before M5, when `20-cache`, `24-serve-static` and
-  `30-event-emitter` were among them): websockets (`02-gateways`, `16-gateways-ws`),
+  `30-event-emitter` were among them): websockets (`02-gateways`, `16-gateways-ws`; both build since M24, on `main`),
   microservices and gRPC (`03-microservices`, `04-grpc`), TypeORM (`05-sql-typeorm`,
   `13-mongo-typeorm`), Mongoose (`06-mongoose`, `14-mongoose-base`), Sequelize
   (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`; both build since M23, 0.18.0), Swagger

@@ -3613,9 +3613,9 @@ Socket.IO (`node difftest/run.mjs`, `difftest/wiring.mjs`,
 `difftest/shutdown.mjs`, `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`,
 `difftest/schedule.mjs`, `difftest/wire.mjs`, `difftest/ws.mjs`, `difftest/io.mjs`,
 engine mode by default; `--native` runs the same checks on the native build). In the corpus, the
-same 19 of 39 nestjs/nest samples build and the same 7 match in both modes, and the 20
+same 21 of 39 nestjs/nest samples build and the same 7 match in both modes, and the 18
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)),
-measured at `795de70`; `check` passes for the same 19.
+measured at `976d5ea`; `check` passes for the same 21.
 None of the 42 apps of the real-app corpus gets that far yet: the 40 that install all stop
 in the frontend, 24 of them in their modules, measured at `795de70`
 ([corpus/real/README.md](../corpus/real/README.md#results)).

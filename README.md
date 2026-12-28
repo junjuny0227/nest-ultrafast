@@ -48,7 +48,7 @@ there is never a fallback to a partial or approximate binary. The idea comes fro
 [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for Spring Boot.
 
 **Status: pre-alpha; not for production use.** 19 of the 39 nestjs/nest sample apps pass
-`check` with 0.18.0, and 0 of 42 real applications from GitHub build yet (Compatibility, below).
+`check` with 0.18.0 and 21 on `main`, and 0 of 42 real applications from GitHub build yet (Compatibility, below).
 
 ## What is this?
 
@@ -190,8 +190,8 @@ listed fails the build with a located diagnostic.
 
 Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
-**19 pass `check`** with 0.18.0 (M23, measured at `795de70`). The sample corpus
-(`corpus/results.json`) records 19/39 build, 7 match, in both modes; the other newer ones match as difftest apps.
+**21 pass `check`** on `main` (M24, measured at `976d5ea`) and 19 with 0.18.0. The sample corpus
+(`corpus/results.json`) records 21/39 build, 7 match, in both modes; the other newer ones match as difftest apps.
 
 | Sample | Status (engine and native) | Cases |
 | --- | --- | ---: |
@@ -205,7 +205,8 @@ Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 | `35-zod-validation`, `36-valibot-serializer` (Standard Schema on port 3000; M21, 0.17.0) | build (corpus); match as difftest apps `sample-*` | 20/20, 3/3 |
 | `15-mvc` (server-side views on port 3000; M22, 0.17.0) | builds (corpus); matches as difftest app `sample-15-mvc` | 9/9 |
 | `10-fastify`, `17-mvc-fastify` (Nest on Fastify, port 3000; M23, 0.18.0) | build (corpus); match as difftest apps `sample-*` | 20/20, 15/15 |
-| the other 20 | stop at `check` with located diagnostics, none crashes | - |
+| `02-gateways`, `16-gateways-ws` (WebSocket gateways, port 3000; M24, on `main`) | build (corpus); match as difftest apps `sample-*` (`difftest/io.mjs`, `difftest/ws.mjs`) | 13/13, 5/5 rows |
+| the other 18 | stop at `check` with located diagnostics, none crashes | - |
 
 Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-corpus).
 
@@ -337,7 +338,7 @@ drift workflow with its `floor` job at the oldest Nest core, express, swagger, s
 | M24 | on `main`, not released | WebSocket gateways on Express, on Socket.IO (Nest's default) and on ws, from Nest 12.5.0; samples `02-gateways`, `16-gateways-ws` |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
-official samples (19 pass `check` with 0.18.0). M17c, fire-and-forget promises (`void p`), is a candidate;
+official samples (21 pass `check` on `main`, 19 with 0.18.0). M17c, fire-and-forget promises (`void p`), is a candidate;
 the engine-js spike came out no-go
 ([docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md)).
 What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
