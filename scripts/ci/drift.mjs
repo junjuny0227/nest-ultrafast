@@ -41,7 +41,9 @@
 //   6. Below a release named in `LEFT_OUT`, that difftest app is left out by name the same
 //      way: it uses an API typed only from that release, so `nest build` itself fails there
 //      and there is no oracle to compare with (not a refusal of nest-ultrafast's).
-//   7. The apps in `NOT_YET` are left out by name: only real Nest runs them so far.
+//   7. The apps in `NOT_YET` are left out by name: only real Nest runs them so far. They are
+//      removed from the work tree before the install: their packages are in no registry yet,
+//      so nothing pairs them with a pinned Nest (ERESOLVE at the floors).
 //
 //   node scripts/ci/drift.mjs [--mode engine|native|both] [--dir <empty dir> | --in-place]
 //                             [--pin <name>@<version>]... [--keep]
@@ -489,6 +491,7 @@ async function main() {
   try {
     console.log(`== work tree: ${inPlace ? `${work} (in place)` : `a copy of ${root} in ${work}`}`);
     if (!inPlace) copyCheckout(work);
+    for (const app of NOT_YET) fs.rmSync(path.join(work, APPS, app), { recursive: true, force: true });
     const pairs = paired(all, overrides, readJson(path.join(work, 'package.json')));
     rewrite(work, overrides, pairs);
     fs.rmSync(path.join(work, 'package-lock.json'), { force: true });
