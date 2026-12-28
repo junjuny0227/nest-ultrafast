@@ -419,7 +419,7 @@ const VALUES = [
   ...['nothing', 'map', 'buffer', 'text', 'binary', 'pieces'].map((kind) => one(KINDS, 'send-made', kind)),
   one(KINDS, 'client'),
   // Node warns of the first `NaN` only.
-  { name: 'timers of what is no number', fresh: true, wait: 40, steps: [{ listening: true }, KINDS, ask('interval', { ms: 'x' }), ask('timer', { ms: {} }), ask('interval', { ms: 'x' })] },
+  { name: 'timers of what is no number', node: 24, fresh: true, wait: 40, steps: [{ listening: true }, KINDS, ask('interval', { ms: 'x' }), ask('timer', { ms: {} }), ask('interval', { ms: 'x' })] },
   { name: '`client.send()` of a Date', fresh: true, env: { TZ: 'UTC' }, steps: [{ listening: true }, KINDS, ask('send-made', 'date')] },
   { name: 'a promise of `afterInit()` that is rejected', fresh: true, env: { INIT: 'rejects' }, steps: [{ exit: true }] },
 ];
