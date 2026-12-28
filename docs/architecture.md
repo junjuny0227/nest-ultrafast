@@ -76,7 +76,9 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
 - Records a constructor parameter's **token** the way TypeScript writes it into
   `design:paramtypes`: the class for a class type, `Object` for an interface, a type
   alias or an `import type`, `String` for `string`, and so on. Nest resolves by exactly
-  this value, so the token is a fact about the program, not a guess.
+  this value, so the token is a fact about the program, not a guess. What the swc, rspack
+  and webpack builders write instead, and which one `nest build` runs, is in
+  `frontend/lib/builder.mjs` and `design-type.mjs`.
 - Records each dependency's **token**: what `@Inject(token)` names (a class, a string,
   or a `const` holding a string or a `Symbol()`; every `Symbol()` call is a token of its
   own), else the `design:paramtypes` value above; `@Optional()`; whether it is a

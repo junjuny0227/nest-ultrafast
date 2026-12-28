@@ -287,10 +287,19 @@ only with `validateCustomDecorators: true`.
 <a id="pipe-metadata"></a>**A pipe's `ArgumentMetadata`** is an ordinary object with Nest's four
 keys, `metatype`, `type`, `data` and `schema`: it can be read, destructured, copied, printed
 and passed on, whatever its declared type (`difftest/apps/pipe-metadata`). `metatype` is
-what TypeScript writes for the parameter's type: `undefined` for `null`, `undefined`, `void`
+what the application's builder writes for the parameter's type. With tsc: `undefined` for `null`, `undefined`, `void`
 and `never`; `String`, `Number`, `Object`, ... for others (`Object` for `string | null` under
 `strictNullChecks`, for an interface and for a mapped type; `Function` for a class imported
-with `import type`); else the class. `===`, `!==`, a `case` and an element of an array
+with `import type`); else the class. swc and rspack compile one file at a time and write other
+types: an alias of `number` and a class imported with `import type` are `Object`, an enum of
+another file is the enum itself; webpack without a compiler plugin looks at such a type when the
+program runs. The builder is the one of `nest-cli.json` (a project's own first) or of the `build`
+script in package.json (`nest build -b swc`); of `.swcrc`, `decoratorMetadata` and
+`useDefineForClassFields` count, and a bundler's own configuration file is not read. Where the
+type is a value of the application that is no class, a pipe that takes the metadata is refused
+(NU0003 at the type; `difftest/apps/builder-swc` and `builder-webpack`). With
+`emitDecoratorMetadata` off, `metatype` is `undefined`, and a constructor parameter without
+`@Inject()` is refused (NU0007), since Nest does not inject it. `===`, `!==`, a `case` and an element of an array
 (`[String, Number].includes(metatype)`) compare it with global classes and classes of the
 application, unless another class of the application has the same name
 (``` `Dto` is not supported as a value: another class of this application has its name too ```).
@@ -1121,8 +1130,11 @@ Without `app.useWebSocketAdapter()`, or with `new IoAdapter(app)` (and its optio
   there, in the order Node calls them with Nest's own handlers.
 - Middleware: `use((client, next) => { ... })` of a `Server` or `Namespace`, also `async`,
   with `next()`, `next(new Error(...))`, `next(error)` of a caught error, or an object with
-  `message` and `data`. The function is written there; a listener added to the client in it,
-  and a second `next()`, fail when they run.
+  `message` and `data`. The function is written there. Listeners it adds to the client hear
+  their event in front of Nest's own. What is refused while it runs is logged, and the client
+  gets `connect_error` with `Internal server error`. A second `next()` has no effect and is
+  logged; behind `next(error)` Node runs `handleConnection()` for the refused client, the
+  binary does not.
 
 Refused, from `crates/nest-ultrafast-cli/tests/gateways/io.rs`, which has each message with
 its line and column:
@@ -1144,9 +1156,10 @@ On both adapters, guards that read an HTTP request are refused around messages (
 `AuthGuard()`, and `ThrottlerGuard` (also as `APP_GUARD`, and a class that extends it), which
 counts by `req.ip`. In Nest all clients of a gateway then share one limit, and the client that
 passes it reads `Internal server error`. `@SkipThrottle()` on the gateway, or on each of its
-message handlers, leaves its messages out, as in Nest; a throttler with a name needs it there
-(`@SkipThrottle({ short: true })`), or each message is answered with `Internal server error`
-and a line in the log says why.
+message handlers, leaves its messages out, as in Nest; throttlers with names need them all
+there (`@SkipThrottle({ short: true, long: true })`), and the message says which. Names that are
+not written as literals are not seen at build time: each message is then answered with
+`Internal server error`, and a line in the log says why.
 
 `forwardRef()` is refused as everywhere, so a gateway and a service cannot inject each
 other: the container creates each provider after what it needs.
@@ -3451,9 +3464,11 @@ to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not
   deletes every element, which leaves gaps), and a
   `ValidationPipe` on a parameter typed with a class from a package or a JavaScript
   built-in other than `String`, `Number`, `Boolean`, `Array`, `Object`, `Date` and `Buffer`.
-  `Function` is one of those: it is what TypeScript writes for a class imported with
-  `import type`. There a value passes as it came, as in Nest, but `transform` and every
-  validator option (`whitelist`, ...) are refused: Nest then hands on a function;
+  Without `transform` and the validator's options (`whitelist`, ...) the value passes as it
+  came; with them the build refuses such a class where its instance would come out (NU0003).
+  A class imported with `import type`, `Function` in tsc's metadata, is served as Nest does:
+  the handler gets a function with the value's properties. Of that function, what is neither
+  a property, `typeof`, a spread, `Object.keys()`, JSON nor printing is refused;
 - (M5) a conditional request for a static file (`If-Modified-Since`,
   `If-Unmodified-Since`, `If-Range`) with a date that is neither an HTTP date
   (`Sun, 06 Nov 1994 08:49:37 GMT`, the weekday and seconds optional) nor ISO 8601 in

@@ -596,6 +596,11 @@ reach their modules write most, and came with negative controls (below).
   destructured, copied, passed on, printed and read by a base class; `metatype` compared
   with global classes and DTO classes; what TypeScript writes for 29 kinds of parameter
   types; `ValidationPipe` where that type is `Object` or `Function` in place of a class.
+- `difftest/apps/builder-swc` and `builder-webpack`: **26/26 matched** each. The same
+  controllers built with `"builder": "swc"` and `"webpack"`: the `metatype` of parameters typed
+  with enums, aliases, types of another file and `import type`, what `ValidationPipe` makes of
+  them, and the fields of a class. Nest's side is compiled one file at a time, by `@swc/core`
+  or TypeScript's `transpileModule`, with the options of the Nest CLI (`difftest/nest-build.mjs`).
 - `difftest/apps/params-uuid` (M18): **9/9 matched**. `ParseUUIDPipe` with `version: 7`
   and `'all'` (the nil, max and v8 UUIDs, wrong variants), options the `.d.ts` of
   `@nestjs/common` gains in 12.1.2: the `floor` job leaves it out by name below that

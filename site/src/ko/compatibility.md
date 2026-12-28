@@ -187,13 +187,16 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **Socket.IO의 압축된 응답.** 압축을 요청한 폴링 클라이언트에게 보내는 1,024바이트가 넘는 응답은 내용은 같고 압축된 바이트가 다릅니다. gzip보다 brotli를 선호하는 클라이언트에게는 브라우저용 번들을 압축하지 않고 보냅니다.
 - **UTC가 아닌 시간대의 `handshake.time`**은 읽을 때 거부합니다. `handshake.issued`가 같은 시각을 숫자로 줍니다.
 - **폴링만 하는 Socket.IO 클라이언트.** 쉬는 keep-alive 연결은 [HTTP에서처럼](#behavior-that-is-not-reproduced) 열어 두며, Node는 몇 초 뒤에 닫습니다. 이런 클라이언트가 쓰는 연결 두 개에서, 네임스페이스 참가에 대한 응답이 그것을 요청한 쪽의 `ok`보다 먼저 올 수 있습니다(한 머신에서 참가 100번 중 1~2번). Node는 `ok`를 먼저 씁니다. 핸들러는 메시지가 온 순서대로 실행됩니다.
-- **실행 중에 거부되는 것을 만난 Socket.IO 미들웨어**의 클라이언트는 응답을 받지 못하고, 이유는 로그 한 줄에 남습니다. Nest라면 응답합니다.
+- **실행 중에 거부되는 것을 만난 Socket.IO 미들웨어**의 클라이언트는 `connect_error`(`Internal server error`)를 받고, 이유는 로그 한 줄에 남습니다.
+- **Socket.IO 미들웨어의 `next(error); next();`.** 양쪽 모두 클라이언트는 오류를 받습니다. Nest는 그 뒤 이 클라이언트에 대해 `handleConnection()`도 실행하지만, 바이너리는 실행하지 않고 두 번째 호출을 로그에 남깁니다.
 
 ### `metatype`을 읽는 커스텀 파이프, 0.1.0~0.18.0 {#pipe-metatype}
 
 0.1.0부터 0.18.0까지의 릴리스는 애플리케이션이 직접 만든 일부 파이프에 잘못된 `metatype`을 주며, 진단도 내지 않습니다. `main`에서는 고쳤고 다음 릴리스에 들어갑니다. 고친 뒤의 `metadata`는 Nest의 키 네 개를 가진 평범한 객체이고, `metatype`은 Nest가 주는 값과 같습니다. 런타임이 바이너리 안에 있으니 업그레이드한 뒤 다시 빌드해 배포하세요.
 
-영향을 받는 것은 파라미터에서 `metatype`을 구조 분해로 꺼내거나(`{ metatype }: ArgumentMetadata`, 0.4.0부터) `any`이거나 타입이 없는 파라미터에서 읽는(0.1.0부터) 파이프입니다. Nest의 `ValidationPipe`는 이 문제의 영향을 받지 않습니다. 같은 릴리스에서 `number | null` 타입의 파라미터는 `Number`로 취급되어(Nest에서는 `Object`) `transform: true`를 준 `ValidationPipe`가 값을 변환합니다. 이것도 고쳤습니다. `import type`으로 가져온 DTO는 이 릴리스들에서 `Object`, `main`에서는 Nest처럼 `Function`입니다. `main`에서 `transform: true`나 `whitelist` 같은 검증 옵션을 준 `ValidationPipe`는 이런 파라미터에 객체가 오면 로그를 남기는 500으로 응답하고, Nest는 계속 처리합니다. 클래스를 `type` 없이 import하세요. 그래야 클래스의 규칙도 적용됩니다.
+영향을 받는 것은 파라미터에서 `metatype`을 구조 분해로 꺼내거나(`{ metatype }: ArgumentMetadata`, 0.4.0부터) `any`이거나 타입이 없는 파라미터에서 읽는(0.1.0부터) 파이프입니다. Nest의 `ValidationPipe`는 이 문제의 영향을 받지 않습니다. 같은 릴리스에서 `number | null` 타입의 파라미터는 `Number`로 취급되어(Nest에서는 `Object`) `transform: true`를 준 `ValidationPipe`가 값을 변환합니다. 이것도 고쳤습니다. `import type`으로 가져온 DTO는 이 릴리스들에서 `Object`, `main`에서는 Nest처럼 `Function`입니다. 어느 쪽에서도 클래스의 규칙은 적용되지 않으니 클래스를 `type` 없이 import하세요.
+
+0.18.0까지의 릴리스는 애플리케이션을 `"builder": "swc"`, `"rspack"`, `"webpack"`으로 빌드하거나 `emitDecoratorMetadata`를 꺼도 tsc 빌더가 쓰는 타입을 씁니다. 그래서 `transform: true`를 준 `ValidationPipe`는 다른 파일의 enum, `number`의 별칭, 메타데이터가 없을 때는 `number` 타입인 파라미터를 변환하고, Nest는 문자열을 그대로 둡니다. `main`에서는 `nest-cli.json`(또는 `build` 스크립트)의 빌더를 따릅니다. 업그레이드하지 않는다면 이런 파라미터를 `ParseIntPipe`로 직접 변환하거나 `string` 타입으로 쓰세요.
 
 업그레이드하지 않고 할 수 있는 일(npm의 0.4.0과 0.18.0으로 확인):
 
@@ -283,10 +286,10 @@ Nest 12.5.0 이상이 필요합니다. `@nestjs/websockets`, 그리고 `@nestjs/
 | 어댑터 | Express. 기본값이거나 `new IoAdapter(app, options)`(`maxConcurrentMessages`, `maxWaitingMessages`)로 쓰는 Socket.IO. `new WsAdapter(app, options)`(`maxPayload`, `maxSendBufferSize`, `maxConcurrentMessages`)로 쓰는 ws. 애플리케이션의 포트나 게이트웨이 자신의 포트 | Fastify의 게이트웨이. `app.useWebSocketAdapter()`에 넘긴, 어댑터를 상속한 애플리케이션의 클래스(`RedisIoAdapter` 등). Redis를 비롯해 메모리 어댑터가 아닌 모든 Socket.IO 어댑터. `WsAdapter`의 `gracefulShutdown`, `messageParser`, `unclaimedUpgradeTimeout` |
 | 옵션 | 그 자리에 쓰거나 시작할 때 계산한 값. ws: `path`, `host`, `maxPayload`. Socket.IO: `namespace`(문자열), `path`, `cors`, `transports`, `cookie`, `serveClient`, 간격·시간 제한·크기 제한, `allowUpgrades`, `httpCompression`, `addTrailingSlash` | `perMessageDeflate`. ws: `verifyClient`, `handleProtocols`, `namespace`. Socket.IO: 정규식이나 함수인 `namespace`, 함수인 `cors`나 `cors.origin`, `allowRequest`, `allowEIO3`, `connectionStateRecovery`, 전송 방식 `webtransport` |
 | 메시지 | `@MessageBody()`, `@ConnectedSocket()`, 애플리케이션의 파라미터 데코레이터, 또는 데코레이터 없는 `(client, data)`를 쓰는 `@SubscribeMessage()`. 반환한 값, `{ event, data }`, promise, Observable(`of`, `from`, `interval`, `timer`, `EMPTY`에 `map`, `filter`, `take`, `tap`). Socket.IO에서는 `@Ack()`와 양방향 acknowledgement | 한 메서드의 `@SubscribeMessage()` 두 개, 게이트웨이 안의 HTTP 데코레이터, ws의 `@Ack()`, 그 밖의 RxJS 함수와 연산자 |
-| 메시지 앞뒤 | 가드, 파이프, 인터셉터, `@Catch()`가 있거나 `BaseWsExceptionFilter`를 상속한 클래스를 쓰는 `@UseFilters()`. `WsException`과 이를 상속한 클래스. `context.switchToWs()` | `AuthGuard()`, 그리고 `@SkipThrottle()`로 게이트웨이의 메시지를 빼지 않은 `ThrottlerGuard`(`APP_GUARD`일 때도). `APP_FILTER`. `WsException`을 상속한 클래스의 `instanceof`와 `@Catch()` |
+| 메시지 앞뒤 | 가드, 파이프, 인터셉터, `@Catch()`가 있거나 `BaseWsExceptionFilter`를 상속한 클래스를 쓰는 `@UseFilters()`. `WsException`과 이를 상속한 클래스. `context.switchToWs()` | `AuthGuard()`, 그리고 `@SkipThrottle()`로(이름이 있는 throttler는 모두 이름을 적어) 게이트웨이의 메시지를 빼지 않은 `ThrottlerGuard`(`APP_GUARD`일 때도). `APP_FILTER`. `WsException`을 상속한 클래스의 `instanceof`와 `@Catch()` |
 | 게이트웨이 클래스 | `afterInit()`, `handleConnection()`, `handleDisconnect()`, `@WebSocketServer()`, 핸들러와 훅이 있는 기반 클래스, `@OnEvent()`, `@Cron()`, `@Interval()`, `@Timeout()`. 서비스와 컨트롤러에 주입한 게이트웨이, 게이트웨이에 주입한 서비스 | 다른 곳에서와 같이, 게이트웨이와 서비스 사이의 `forwardRef()`. static 프로퍼티의 `@WebSocketServer()` |
 | ws의 클라이언트와 서버 | `send()`, `close()`, `terminate()`, `ping()`, `pong()`, `message`·`close`·`error`·`ping`·`pong` 리스너, `readyState` 등. `server.clients`. 요청의 `url`, `method`, `headers`, `socket.remoteAddress` | 그 밖의 멤버(이름을 밝힘). 클라이언트를 출력하거나 반환하거나 JSON에 넣기 |
-| Socket.IO의 클라이언트와 서버 | `emit()`, `emitWithAck()`, 룸(`join`, `leave`, `to`, `in`, `except`), `broadcast`, `disconnect()`, `data`, `handshake`, 이름을 그 자리에 쓴 이벤트의 클라이언트 리스너. `fetchSockets()`, `socketsJoin()`, `adapter.rooms`, 서버나 네임스페이스의 `use((client, next) => { ... })` 미들웨어 | 서버나 네임스페이스의 리스너, `onAny()`, `client.use()`, 그 자리에 쓰지 않은 미들웨어 함수, `serverSideEmit()`. 이 객체들을 출력하거나 복사하기 |
+| Socket.IO의 클라이언트와 서버 | `emit()`, `emitWithAck()`, 룸(`join`, `leave`, `to`, `in`, `except`), `broadcast`, `disconnect()`, `data`, `handshake`, 이름을 그 자리에 쓴 이벤트의 클라이언트 리스너. `fetchSockets()`, `socketsJoin()`, `adapter.rooms`, 서버나 네임스페이스의 `use((client, next) => { ... })` 미들웨어(그 안에서 클라이언트에 리스너를 달 수 있음) | 서버나 네임스페이스의 리스너, `onAny()`, `client.use()`, 그 자리에 쓰지 않은 미들웨어 함수, `serverSideEmit()`. 이 객체들을 출력하거나 복사하기 |
 
 거부는 모두 이유와 함께 위치가 표시된 진단입니다. 어떤 값이 클라이언트나 서버인지 타입으로도 위치로도 알 수 없으면 그 코드가 실행될 때 거부합니다. 클라이언트는 실패한 핸들러의 오류 응답을 받고, 로그 한 줄이 그 멤버의 이름을 밝힙니다. 모든 옵션과 멤버: [WebSocket gateways](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#websocket-gateways-m24), [Gateways on Socket.IO](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#gateways-on-socketio-m24).
 
