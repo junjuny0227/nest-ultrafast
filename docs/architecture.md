@@ -1287,8 +1287,9 @@ into named booleans, and `gateway::Releases` and `ws::Releases` switch on them. 
 runtime never reads a version. Below 12.5.0 (`FIXED_IN.gateways`) a gateway is refused.
 
 *Turns.* One read of a socket is one turn: every complete frame is decoded and dispatched
-under one hold of the realm, then the microtasks run. `js::next_tick` runs behind them,
-for a paused client that reads on.
+under one hold of the realm, then the microtasks run. A paused client reads on in
+`js::next_tick`, Node's `process.nextTick()`: once the code that runs is done, in front of
+the microtasks it queued.
 
 Rejected: **a WebSocket crate** for the framing: clients see `ws`'s own choices (which
 frames get which close code, when a ping is answered, what a limit counts), and a crate
