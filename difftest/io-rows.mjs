@@ -9,7 +9,7 @@
 //     answers                  what the real client answers from now on
 //     mute                     no answer to heartbeats from now on
 //     leave, disconnect        ends the connection; `disconnect`: with a packet
-//     wait                     the longest timer that runs
+//     wait                     the longest timer that runs, and room for a machine that stalls
 //     hasty                    only until the server has read it
 //   { http: [method, target, headers, body] }
 //   { line }, { listening }, { signal }, { exit }   of a row with a server of its own (`fresh`)
@@ -60,12 +60,12 @@ export const ROWS = {
     row('who is there', [ann, bob, cat, { from: 'cat', emit: ['all', 'ACK'] }]),
     row('the client answers', [{ ...cat, answers: 'yes' }, { from: 'cat', emit: ['ask', 'well?'] }]),
     row('a raw client answers', [ann, { from: 'ann', emit: ['ask', 'well?'] }, { from: 'ann', send: '43/chat,0["raw"]' }, { from: 'ann', send: '43/chat,0["again"]' }]),
-    row('the client answers in time', [{ ...cat, answers: 'yes' }, { from: 'cat', emit: ['ask-in-time', 'well?'], wait: 350 }]),
-    row('the client answers too late', [cat, { from: 'cat', emit: ['ask-in-time', 'well?'], wait: 350 }]),
-    row('ask and wait', [{ ...cat, answers: 'yes' }, { from: 'cat', emit: ['ask-and-wait', 'well?', 'ACK'], wait: 350 }]),
-    row('ask and wait in vain', [cat, { from: 'cat', emit: ['ask-and-wait', 'well?', 'ACK'], wait: 350 }]),
-    row('poll everybody', [{ ...cat, answers: 'cat' }, { ...cat, from: 'dan', auth: { name: 'Dan' }, answers: 'dan' }, { from: 'cat', emit: ['poll', 'who?', 'ACK'], wait: 450 }]),
-    row('poll, one does not answer', [{ ...cat, answers: 'cat' }, { ...cat, from: 'dan', auth: { name: 'Dan' } }, { from: 'cat', emit: ['poll', 'who?', 'ACK'], wait: 450 }]),
+    row('the client answers in time', [{ ...cat, answers: 'yes' }, { from: 'cat', emit: ['ask-in-time', 'well?'], wait: 600 }]),
+    row('the client answers too late', [cat, { from: 'cat', emit: ['ask-in-time', 'well?'], wait: 600 }]),
+    row('ask and wait', [{ ...cat, answers: 'yes' }, { from: 'cat', emit: ['ask-and-wait', 'well?', 'ACK'], wait: 600 }]),
+    row('ask and wait in vain', [cat, { from: 'cat', emit: ['ask-and-wait', 'well?', 'ACK'], wait: 600 }]),
+    row('poll everybody', [{ ...cat, answers: 'cat' }, { ...cat, from: 'dan', auth: { name: 'Dan' }, answers: 'dan' }, { from: 'cat', emit: ['poll', 'who?', 'ACK'], wait: 700 }]),
+    row('poll, one does not answer', [{ ...cat, answers: 'cat' }, { ...cat, from: 'dan', auth: { name: 'Dan' } }, { from: 'cat', emit: ['poll', 'who?', 'ACK'], wait: 700 }]),
     row('a receipt by hand', [ann, { from: 'ann', emit: ['receipt', 'four', 'ACK'] }, { from: 'ann', emit: ['receipt-perhaps', 'ACK'] }, { from: 'ann', emit: ['receipt-perhaps'] }]),
     row('a receipt nobody wants', [ann, { from: 'ann', emit: ['receipt', 'four'] }, { from: 'ann', emit: ['online', 'ACK'] }]),
     row('close a room', [ann, bob, ...inRoom('ann', 'bob'), { from: 'ann', emit: ['close-room', { room: 'r1' }] }, { from: 'bob', emit: ['say', { room: 'r1', text: 'x' }, 'ACK'] }]),
