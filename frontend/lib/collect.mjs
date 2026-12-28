@@ -2826,7 +2826,7 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
   }
   // Nest runs no pipes on `@Headers()` and `@Ip()`.
   const piped = kind === 'Headers' || kind === 'Ip' ? null : [...routePipes, ...pipes];
-  const metatype = reader.pipedMetatype(host, parameter, piped, { primitive: key !== null && (kind === 'Query' || kind === 'Param') });
+  const metatype = reader.pipedMetatype(host, parameter, piped, { custom: kind === 'ConnectedSocket', primitive: key !== null && (kind === 'Query' || kind === 'Param') });
   return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype, ...(schema === null ? {} : { schema }) } };
 }
 

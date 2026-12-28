@@ -1010,3 +1010,48 @@ export class AppModule {{}}
         assert_eq!(located(&stderr), Vec::from_iter(expected), "{stderr}");
     }
 }
+
+/// Nest names the client `custom` for the pipes, so a global `ValidationPipe` lets it pass.
+#[test]
+fn a_global_validation_pipe_lets_the_client_pass() {
+    let main = |options: &str| {
+        main_ts("", "").replace(
+            "  await app.listen",
+            &format!(
+                "  app.useGlobalPipes(new ValidationPipe({{ {options} }}));\n  await app.listen"
+            ),
+        )
+    };
+    let imports = "import { ValidationPipe } from '@nestjs/common';\n";
+    let module = "import { Module } from '@nestjs/common';
+import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
+import { Socket } from 'socket.io';
+@WebSocketGateway()
+export class Events {
+  @SubscribeMessage('a') a(@ConnectedSocket() client: Socket, @MessageBody() data: string) { return client.id + data; }
+  @SubscribeMessage('b') b(client: Socket, data: string) { return client.id + data; }
+}
+@Module({ providers: [Events] })
+export class AppModule {}
+";
+    for (index, (options, places)) in [
+        ("transform: true, whitelist: true", &[][..]),
+        (
+            "transform: true, validateCustomDecorators: true",
+            &["app.module.ts:6:55", "app.module.ts:7:36"][..],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let main = format!("{imports}{}", main(options));
+        assert!(main.contains("useGlobalPipes"), "{main}");
+        let (ok, stderr) = check_module(&format!("piped-client-{index}"), &main, module, &[]);
+        let expected = places.iter().map(|at| {
+            let message = "NU0003 `ValidationPipe` cannot validate `Socket` yet: it makes a `new Socket()` for the value, which is not reproduced";
+            (message.to_owned(), (*at).to_owned())
+        });
+        assert_eq!(ok, places.is_empty(), "{stderr}");
+        assert_eq!(located(&stderr), Vec::from_iter(expected), "{stderr}");
+    }
+}
