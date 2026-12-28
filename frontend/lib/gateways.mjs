@@ -38,8 +38,10 @@ const adapters = new WeakMap();
 export function runsOnWs(program) {
   if (!adapters.has(program)) {
     let ws = false;
+    let called = false;
     const visit = (node) => {
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'useWebSocketAdapter' && node.arguments[0]) {
+        called = true;
         const type = program.getTypeChecker().getTypeAtLocation(node.arguments[0]);
         ws ||= classesOf(program.getTypeChecker(), type).some((t) => isExport(t, 'WsAdapter', PLATFORM_WS.specifier));
       }
@@ -48,10 +50,16 @@ export function runsOnWs(program) {
     for (const file of program.getSourceFiles()) {
       if (!file.isDeclarationFile && !file.fileName.includes('/node_modules/') && file.text.includes('useWebSocketAdapter')) visit(file);
     }
-    adapters.set(program, ws);
+    adapters.set(program, { ws, called });
     help = ws ? WS_HELP : SOCKET_IO_HELP;
   }
-  return adapters.get(program);
+  return adapters.get(program).ws;
+}
+
+/** Whether a file of the application calls `app.useWebSocketAdapter()`. */
+function namesAdapter(program) {
+  runsOnWs(program);
+  return adapters.get(program).called;
 }
 
 /** A class type and those it extends. */
@@ -215,7 +223,7 @@ export function readAdapterCall(checker, node, refuse, isApplication) {
  * `gatewayReleases`, or null without gateways. `gateways`: `{ node, dir }` of each
  * `@WebSocketGateway()`.
  */
-export function checkGateways(gateways, { adapter, coreDir, fastify, usesAdapter }, bag) {
+export function checkGateways(gateways, { program, adapter, coreDir, fastify, usesAdapter }, bag) {
   if (gateways.length === 0) return null;
   const [{ node, dir }] = gateways;
   const fail = (at, message, code = Code.PACKAGE) => {
@@ -223,8 +231,9 @@ export function checkGateways(gateways, { adapter, coreDir, fastify, usesAdapter
     return null;
   };
   if (fastify) return fail(node, 'a gateway in an application on Fastify is not supported yet', Code.DECORATOR);
-  // A refused `app.useWebSocketAdapter()` has its own diagnostic.
-  if (!adapter && usesAdapter) return null;
+  // A refused `app.useWebSocketAdapter()` has its own diagnostic, and so has what kept the
+  // bootstrap from being read as far as that call.
+  if (!adapter && (usesAdapter || (bag.hasErrors() && namesAdapter(program)))) return null;
   // Without that call, @nestjs/websockets loads Socket.IO's adapter.
   const io = adapter?.io ?? true;
   const spec = io ? PLATFORM_SOCKET_IO : PLATFORM_WS;
@@ -331,6 +340,8 @@ function objectOf(context, node) {
   if (ts.isIdentifier(inner) && clients?.has(symbolOf(inner))) return io ? IO.CLIENT : CLIENT;
   if (ts.isIdentifier(inner) && servers?.has(symbolOf(inner))) return io ? IO.SERVER : SERVER;
   if (ts.isIdentifier(inner) && requests?.has(symbolOf(inner))) return REQUEST;
+  // `args[0]` of `handleConnection(client, ...args)`
+  if (ts.isElementAccessExpression(inner) && ts.isIdentifier(unwrap(inner.expression)) && context.restRequests?.has(symbolOf(unwrap(inner.expression))) && inner.argumentExpression.getText() === '0') return REQUEST;
   const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
   let found = wsObjectOfType(checker, type);
   // `(client as any).userId`: what the value is, not what the code says of it.
@@ -484,8 +495,19 @@ export function usesGateways(program) {
   return gatewayPrograms.get(program);
 }
 
-/** The name of the object of ws `node` is, where its text is asked for, or null. */
-export function gatewayObjectName(context, node) {
+/**
+ * The name of the object of ws or socket.io `node` is, where its text is asked for, or null.
+ * `held`: also of a collection that holds some, all of whose elements the text shows.
+ */
+export function gatewayObjectName(context, node, { held = false } = {}) {
   const object = objectOf(context, node);
-  return object && !object.plain ? `a \`${object.text}\` (${object.from})` : null;
+  if (object) return object.plain ? null : `a \`${object.text}\` (${object.from})`;
+  if (!held) return null;
+  const inner = unwrap(node);
+  // `this.server.clients` of a server without a type.
+  if (ts.isPropertyAccessExpression(inner) && inner.name.text === 'clients' && objectOf(context, inner.expression) === SERVER) return `a collection that holds a \`${CLIENT.text}\` (${CLIENT.from})`;
+  const type = context.checker.getNonNullableType(context.checker.getTypeAtLocation(inner));
+  const holds = context.checker.isArrayType(type) || context.checker.isTupleType(type) || ['Map', 'Set', 'ReadonlyMap', 'ReadonlySet'].includes(type.getSymbol()?.name);
+  const element = holds && context.checker.getTypeArguments(type).map((t) => wsObjectOfType(context.checker, t)).find((t) => t && !t.plain);
+  return element ? `a collection that holds a \`${element.text}\` (${element.from})` : null;
 }

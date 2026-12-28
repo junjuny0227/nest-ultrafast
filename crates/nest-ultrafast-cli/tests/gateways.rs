@@ -500,6 +500,103 @@ fn members_of_the_objects_of_ws_are_refused_by_name() {
 }
 
 #[test]
+fn one_cause_has_one_diagnostic() {
+    // The bootstrap is not read as far as the adapter: that says nothing about the gateway.
+    let main = main_ts(ADAPTER, "").replace(
+        "NestFactory.create(AppModule)",
+        "NestFactory.create(AppModule, { httpsOptions: {} })",
+    );
+    let (_, stderr) = check("other-option", &main, &handler("", "return 1;"), &[]);
+    let found = located(&stderr);
+    assert!(
+        found.len() == 1 && found[0].0.contains("httpsOptions"),
+        "{stderr}"
+    );
+    // A base class that two gateways extend.
+    refused(
+        "base-class",
+        "class Base { bad(client: WebSocket) { client.pause(); } }
+@WebSocketGateway({ path: '/a' }) class A extends Base {}
+@WebSocketGateway({ path: '/b' }) class B extends Base {}
+@Module({ providers: [A, B] })
+export class AppModule {}
+",
+        "NU0004 `pause()` of `WebSocket` (ws) is not supported yet",
+        "7:46",
+    );
+    refused(
+        "own-exception",
+        &format!(
+            "class Mine extends WsException {{}}\n{}",
+            handler("", "throw new Mine('x');")
+        ),
+        "NU0004 `Mine` extends `WsException`: an exception class of the application's own is not supported yet; throw `new WsException(...)` itself",
+        "12:15",
+    );
+    refused(
+        "decorated-parameter",
+        &gateway("  @WebSocketServer() server!: Server;\n  tell(@MessageBody() text: string) {}"),
+        "NU0001 parameter decorators are supported on route handlers and message handlers only",
+        "10:8",
+    );
+}
+
+#[test]
+fn printing_a_collection_of_clients_is_refused() {
+    let message = "NU0004 printing a collection that holds a `WebSocket` (ws) is not supported: its internal fields are not reproduced";
+    for (name, field, value) in [
+        (
+            "print-clients",
+            "@WebSocketServer() server!: Server;",
+            "this.server.clients",
+        ),
+        (
+            "print-clients-untyped",
+            "@WebSocketServer() server: any;",
+            "this.server.clients",
+        ),
+        (
+            "print-map",
+            "names = new Map<WebSocket, string>();",
+            "this.names",
+        ),
+        ("print-array", "all: WebSocket[] = [];", "this.all"),
+    ] {
+        refused(
+            name,
+            &gateway(&format!(
+                "  {field}\n  @SubscribeMessage('a')\n  a() {{\n    console.log({value});\n  }}"
+            )),
+            message,
+            "12:17",
+        );
+    }
+}
+
+#[test]
+fn hooks_as_nest_declares_them() {
+    accepted(
+        "hooks",
+        &main_ts(ADAPTER, ""),
+        &gateway(
+            "  handleConnection(@ConnectedSocket() client: WebSocket, ...args: any[]) {
+    const [request] = args;
+    client.send(args[0].url + request.method + args.length);
+  }
+  handleDisconnect(client: WebSocket, ...args: any[]) {}",
+        ),
+    );
+    refused(
+        "hook-request",
+        &gateway(
+            "  handleConnection(client: WebSocket, ...args: any[]) {\n    args[0].destroy();\n  }",
+        ),
+        "NU0004 `destroy()` of `IncomingMessage` (node:http) is not supported yet",
+        "10:13",
+    );
+}
+
+#[test]
 fn observables_of_message_handlers() {
     let refusals = [
         (

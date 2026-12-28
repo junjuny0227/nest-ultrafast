@@ -1062,6 +1062,10 @@ pub fn unprintable(value: &Value) -> Option<String> {
                     return Some(format!("printing a {}", what(&object)));
                 }
                 rest.extend(object.entries().map(|(_, item)| (item.clone(), false)));
+                if let Some(table) = object.collection() {
+                    let held = table.entries().flat_map(|(key, item)| [key, item]);
+                    rest.extend(held.map(|item| (item.clone(), false)));
+                }
             }
             _ => {}
         }

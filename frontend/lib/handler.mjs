@@ -395,7 +395,7 @@ export function compileEntry({ program, checker }, entryFile, statements, bag, {
   return { id };
 }
 
-export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false, message = false, hook = false, clients = [], servers = [], acks = [], requests = [] } = {}) {
+export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false, message = false, hook = false, clients = [], servers = [], acks = [], requests = [], rest = null } = {}) {
   if (method.asteriskToken) {
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
@@ -417,10 +417,11 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   compiler.servers = new Set(servers);
   compiler.acks = new Set(acks);
   compiler.requests = new Set(requests);
+  compiler.restRequests = new Set(rest?.request ? [rest.request] : []);
   compiler.assigned = assignedSymbols(checker, method.body);
   compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
   for (const [symbol, name, kind = 'value', parameter] of params) {
-    if (parameter) continue;
+    if (parameter || !symbol) continue;
     if (kind === 'passportCaught') {
       // `err` and `info` of `handleRequest()` in a class that extends `AuthGuard()`.
       compiler.declare(symbol, name, 'caught');
@@ -433,6 +434,11 @@ export function compileFunction({ program, checker }, method, params, bag, owner
     // A parameter with a default or a pattern arrives as a hidden local (`#p0`); the
     // prologue binds its name(s), in parameter order, before the body.
     const prologue = params.flatMap(([, name, , parameter]) => (parameter ? compiler.parameter(parameter, name) : []));
+    // `...args` of a function whose caller passes a known number of arguments.
+    if (rest) {
+      const items = rest.names.map((name) => ({ kind: 'local', name }));
+      prologue.push(...compiler.bindPattern(rest.parameter.name, { kind: 'array', items }, 'let', { site: 'parameter' }));
+    }
     return [...prologue, ...compiler.statements(method.body?.statements ?? [])];
   });
 }
@@ -1842,6 +1848,8 @@ class Compiler {
     }
     const exported = packageExport(this.checker, thrown.expression, ['@nestjs/common']);
     if (!exported || !this.isHttpException(thrown.expression)) {
+      const own = classDeclarationOf(this.checker, thrown.expression) && this.extendedError(thrown.expression);
+      if (own) throw new Unsupported(thrown.expression, `\`${thrown.expression.text}\` extends \`${own}\`: an exception class of the application's own is not supported yet; throw \`new ${own}(...)\` itself`, THROW_HELP);
       throw new Unsupported(thrown.expression, `\`${thrown.expression.text}\` is not an HttpException of @nestjs/common`, THROW_HELP);
     }
     const args = [...(thrown.arguments ?? [])];
@@ -1867,17 +1875,21 @@ class Compiler {
 
   /** The class is HttpException or extends it (as declared in @nestjs/common). */
   isHttpException(identifier) {
+    return this.extendedError(identifier) === 'HttpException';
+  }
+
+  /** Which of Nest's exceptions the class `identifier` names is, or extends, or null. */
+  extendedError(identifier) {
     const type = this.checker.getTypeAtLocation(identifier);
     const construct = type.getConstructSignatures()[0];
-    if (!construct) return false;
+    if (!construct) return null;
     for (let instance = construct.getReturnType(); instance; ) {
       const symbol = instance.getSymbol();
-      if (symbol?.name === 'HttpException' && symbol.declarations?.[0]?.getSourceFile().fileName.includes('/@nestjs/common/')) {
-        return true;
-      }
+      const file = symbol?.declarations?.[0]?.getSourceFile().fileName;
+      if ((symbol?.name === 'HttpException' && file?.includes('/@nestjs/common/')) || (symbol?.name === 'WsException' && file?.includes('/@nestjs/websockets/'))) return symbol.name;
       instance = instance.isClassOrInterface() ? this.checker.getBaseTypes(instance)[0] : undefined;
     }
-    return false;
+    return null;
   }
 
   expression(node) {
@@ -2662,6 +2674,7 @@ class Compiler {
       servers: this.servers,
       acks: this.acks,
       requests: this.requests,
+      restRequests: this.restRequests,
       gateways: usesGateways(this.program),
       io: usesGateways(this.program) && !runsOnWs(this.program),
       functionValue: (node, options) => this.functionValue(node, options),
@@ -2671,8 +2684,8 @@ class Compiler {
   }
 
   /** Refuses `node` where its text would be an object of `ws` or socket.io (`what`: the use). */
-  notGatewayObject(node, what) {
-    const object = gatewayObjectName(this.gatewayContext(), node);
+  notGatewayObject(node, what, options) {
+    const object = gatewayObjectName(this.gatewayContext(), node, options);
     if (object) throw new Unsupported(node, `${what} ${object} is not supported: its internal fields are not reproduced`, SUBSET_HELP);
   }
 
@@ -3841,7 +3854,7 @@ class Compiler {
 
   /** Refuses printing (`console.*`) `node` where it is or holds a `Timeout` or a luxon `DateTime` ([`heldValue`]). */
   printable(node) {
-    this.notGatewayObject(node, 'printing');
+    this.notGatewayObject(node, 'printing', { held: true });
     const held = this.heldValue(node);
     if (held?.what === 'Timeout') {
       throw new Unsupported(held.at, `printing ${held.of} is not supported: its \`util.inspect\` form (Node's internal fields) is not reproduced`, SUBSET_HELP);

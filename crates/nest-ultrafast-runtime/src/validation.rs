@@ -350,6 +350,14 @@ async fn transform(
         js::await_value(Value::Undefined).await?;
         return Err(exception);
     }
+    if options.whitelist == Some(true)
+        && matches!(&entity, Value::Array(items) if !items.borrow().is_empty())
+    {
+        // Every element was deleted, which leaves gaps.
+        return Err(Thrown::unsupported(
+            "`whitelist` validation of an array for a class without a rule".to_owned(),
+        ));
+    }
     let entity = if is_primitive {
         original_entity
     } else {
@@ -553,25 +561,37 @@ fn validate(dto: &Dto, entity: &Value, options: &Options) -> Result<Vec<Failure>
         return Ok(failures);
     }
     if options.whitelist == Some(true) {
-        let Value::Object(object) = entity else {
-            return Err(Thrown::unsupported(
-                "`whitelist` validation of a value that is not an object".to_owned(),
-            ));
+        // (The `constructor` that `ValidationPipe` sets on a stand-in is no property to
+        // class-validator: it finds `Object.prototype.constructor` for it.)
+        let own: Vec<(JsString, Value)> = match entity {
+            Value::Object(object) => {
+                let object = object.borrow();
+                object
+                    .entries()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            }
+            Value::Array(items) => {
+                let items = items.borrow();
+                let own = items.iter().enumerate();
+                own.map(|(i, v)| (JsString::from(i.to_string().as_str()), v.clone()))
+                    .collect()
+            }
+            _ => Vec::new(),
         };
-        let keys: Vec<JsString> = object.borrow().entries().map(|(k, _)| k.clone()).collect();
-        let not_allowed: Vec<JsString> = keys.into_iter().filter(|k| !dto.validates(k)).collect();
+        let not_allowed = own.into_iter().filter(|(k, _)| !dto.validates(k));
         if options.forbid_non_whitelisted == Some(true) {
-            for property in not_allowed {
-                let value = object.borrow().get(&property).cloned();
+            for (property, value) in not_allowed {
                 failures.push(Failure {
-                    of: Of::Unlisted(property.to_string(), value.unwrap_or(Value::Undefined)),
+                    of: Of::Unlisted(property.to_string(), value),
                     constraints: vec![(
                         "whitelistValidation",
                         format!("property {property} should not exist"),
                     )],
                 });
             }
-        } else {
+        } else if let Value::Object(object) = entity {
+            let not_allowed: Vec<JsString> = not_allowed.map(|(k, _)| k).collect();
             let mut object = object.borrow();
             for property in &not_allowed {
                 object.remove(property);

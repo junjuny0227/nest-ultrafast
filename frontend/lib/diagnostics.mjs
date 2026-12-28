@@ -50,7 +50,9 @@ export class DiagnosticBag {
     return path.relative(this.appDir, file).split(path.sep).join('/');
   }
 
+  /** Once per place: a base class is read again for each class that extends it. */
   push(code, message, file, line, column, help) {
+    if (this.items.some((item) => item.line === line && item.column === column && item.file === file && item.code === code && item.message === message)) return;
     this.items.push(help ? { code, message, file, line, column, help } : { code, message, file, line, column });
   }
 }

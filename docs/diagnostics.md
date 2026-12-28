@@ -1015,7 +1015,8 @@ each compared with real Nest by [`difftest/ws.mjs`](difftest.md#websockets-difft
 - `context.switchToWs()`, `context.getType()`, `throw new WsException(...)`, and
   `exceptionFactory` of `ValidationPipe` (from `@nestjs/common` 12.2.0).
 - `@WebSocketServer()`, `afterInit()`, `handleConnection(client, request)` and
-  `handleDisconnect(client, reason)`; a gateway injected into services and controllers,
+  `handleDisconnect(client, reason)`, also written `(client, ...args: any[])` as in Nest's
+  interfaces; a gateway injected into services and controllers,
   and `this.gateway.server.clients` there.
 - Of a client: `send(data, options?)` of whatever the value is when it runs, as ws sends
   it, `close(code?, reason?)`, `terminate()`, `readyState` and its constants,
@@ -1044,9 +1045,16 @@ error[NU0006]: `gracefulShutdown` of `WsAdapter` is not supported yet: without i
 
 The same file has the rest: `messageParser`,
 `gracePeriod`, `unclaimedUpgradeTimeout`, `verifyClient`, `handleProtocols`, `namespace`,
-two `@SubscribeMessage()` on one method (NU0001), HTTP decorators in a gateway, printing,
-returning or stringifying a client, `emit()` and `close()` of the server, other RxJS
-operators and sources, and a filter without `@Catch()`.
+two `@SubscribeMessage()` on one method (NU0001), HTTP decorators in a gateway, printing
+a client or an array, `Set` or `Map` that holds one (`this.server.clients`), returning or
+stringifying a client, `emit()` and `close()` of the server, exception classes of the
+application's own, other RxJS operators and sources, and a filter without `@Catch()`.
+
+Where neither the type nor the place says that a value is a client, a request or a server
+(`const c: any = this.byId.get(id); c._socket`), the build takes it for a value of the
+application's. Such a member, and printing such a value, is refused when that code runs: the
+client gets the error reply of a failed handler, and the log says ``nest-ultrafast does not
+support `_socket` of `WebSocket` (ws) yet``.
 
 Gateways need `@nestjs/websockets` and `@nestjs/platform-ws` `>=12.5.0 <13.0.0`, both at
 the version of `@nestjs/core`, and the `ws` that the adapter loads at `>=8.22.1 <9.0.0`
@@ -3384,8 +3392,9 @@ to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not
   starts with a bracket: `[a]=b`; other bracket keys stay flat, as there);
 - request bodies with `Content-Encoding: gzip`, `deflate`, `br` or `zstd`;
 - JSON bodies in a UTF-16 or UTF-32 (or UTF-7) charset;
-- (M3b) a JSON array body reaching a `ValidationPipe` with `whitelist` that no earlier
-  `ValidationPipe` rejected (class-validator then validates each item), and a
+- (M3b) a JSON array reaching a `ValidationPipe` with `whitelist` for a class without a
+  rule, or before `@nestjs/common` 12.2.0 one whose rules it passes (class-validator
+  deletes every element, which leaves gaps), and a
   `ValidationPipe` on a parameter typed with a class from a package other than the
   JavaScript built-ins (`String`, `Number`, `Date`, ...).
 - (M5) a conditional request for a static file (`If-Modified-Since`,
@@ -4488,6 +4497,11 @@ the source code does not show it:
   - A client that connected to a gateway's own port and never sent a byte is cut off when
     the application shuts down, as under Node 26. Under Node 22 and 24 the process waits
     for that client, without a limit.
+  - A client whose connection breaks after its close frame came and before that was handled
+    leaves with the code of the frame, as under Node 26. Node 22 and 24 empty the socket
+    first, and `handleDisconnect()` gets 1006.
+  - Node 22 prints the key of `[Symbol(status-code)]: 1002`, a property of the errors about
+    bad frames, in brackets; the binary prints it as Node 24 and 26 do.
   - When a gateway's own port is taken, the application runs on without it in both, and
     `WsAdapter` logs one error. Nest's shows Node's error (`listen EADDRINUSE: address
     already in use :::8080`, its stack, `code`, `syscall`, ...), the binary's the operating

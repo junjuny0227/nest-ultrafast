@@ -355,6 +355,8 @@ const FORMS = [
   one(ERRORS, 'order', { item: 'tea', count: 1, more: true }),
   one(ERRORS, 'order'),
   one(ERRORS, 'order', 'x'),
+  ...[['tea', { item: 3 }], [], 5].map((data) => one(ERRORS, 'order', data)),
+  ...[{ item: 'tea', count: 1, more: true }, ['tea'], 'x'].map((data) => one(ERRORS, 'stripped', data)),
   one(ERRORS, 'ws'),
   one(ERRORS, 'ws-object'),
   one(ERRORS, 'http'),
@@ -362,6 +364,11 @@ const FORMS = [
   one(ERRORS, 'error'),
   one(ERRORS, 'caught', 'text'),
   { name: 'the forms in one packet', wait: 200, steps: [ERRORS, together(ask('missing'), ask('ws'), ask('order', { item: 3 }), ask('http'), ask('caught', 'x'), ask('ws-object'))] },
+];
+
+const SIGNATURES = [
+  { name: 'hooks with `...args`', steps: [upgrade('/rest?a=1', { 'X-Rest': 'yes' }), close(3001)] },
+  { name: 'hooks with `...[request]` and decorated parameters', steps: [upgrade('/decorated?a=1'), ask('a'), FIN] },
 ];
 
 const KINDS = upgrade('/kinds');
@@ -408,5 +415,5 @@ export const ROWS = {
   },
   'ws-logger': { messages: [one(upgrade('/cats'), 'find'), one(upgrade('/dogs'), 'find', undefined, { name: 'the same event of another gateway' }), one(upgrade('/cats'), 'lose', 1), { name: 'a bad frame', steps: [upgrade('/cats'), frame(3, 'x')] }] },
   'ws-shutdown': { shutdown: SHUTDOWN },
-  'ws-forms': { forms: FORMS, values: VALUES },
+  'ws-forms': { forms: FORMS, signatures: SIGNATURES, values: VALUES },
 };

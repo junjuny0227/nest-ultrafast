@@ -1325,13 +1325,28 @@ class AppReader {
   method(member, owner, { clients = 0, servers = 0 } = {}) {
     const params = [];
     const kinds = [];
+    let rest = null;
     for (const parameter of member.parameters) {
-      if (ts.getDecorators(parameter)?.length) {
-        this.bag.at(ts.getDecorators(parameter)[0], Code.DECORATOR, 'parameter decorators are supported on route handlers only');
+      // Nest passes a hook of a gateway its arguments by position, whatever decorates them.
+      const inert = (d) => clients + servers > 0 && websocketsDecorator(this.checker, describeDecorator(this.checker, d));
+      const decorator = ts.getDecorators(parameter)?.find((d) => !inert(d));
+      if (decorator) {
+        this.bag.at(decorator, Code.DECORATOR, 'parameter decorators are supported on route handlers and message handlers only');
         return null;
       }
-      // `handleConnection(client, ...args)` as Nest declares it, with `args` left alone.
-      if (clients > 0 && parameter.dotDotDotToken && ts.isIdentifier(parameter.name) && !(member.body && this.references(member.body, resolveSymbol(this.checker, parameter.name), member.name.text))) continue;
+      // `handleConnection(client, ...args)` as Nest declares it. The adapter passes a hook
+      // the client and one more: the request, but on Socket.IO, or why the client left.
+      if (clients > 0 && parameter.dotDotDotToken) {
+        const passed = member.name.text === 'handleConnection' && !runsOnWs(this.project.program) ? 1 : 2;
+        const names = Array.from({ length: Math.max(0, passed - params.length) }, (_, i) => `#p${params.length + i}`);
+        const request = member.name.text === 'handleConnection' && params.length === 1 && ts.isIdentifier(parameter.name) ? resolveSymbol(this.checker, parameter.name) : null;
+        rest = { parameter, names, request };
+        for (const name of names) {
+          kinds.push('value');
+          params.push([null, name, 'value']);
+        }
+        continue;
+      }
       // A default value or a pattern: a hidden parameter that the body's prologue binds.
       const hidden = hiddenParameter(parameter, params.length);
       if (hidden) {
@@ -1364,7 +1379,8 @@ class AppReader {
       // `afterInit(server)`
       servers: params.slice(0, servers).map(([symbol]) => symbol),
       // `handleConnection(client, request)`
-      requests: clients > 0 && member.name.text === 'handleConnection' ? params.slice(1, 2).map(([symbol]) => symbol) : [],
+      requests: clients > 0 && member.name.text === 'handleConnection' && !rest ? params.slice(1, 2).map(([symbol]) => symbol) : [],
+      rest,
     });
     if (!body) return null;
     const method = { name: member.name.text, params: params.map(([, name]) => name), async: isAsync(member), body, source: this.bag.source(member.name) };

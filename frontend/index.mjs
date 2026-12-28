@@ -47,7 +47,7 @@ function main() {
       const appGets = appGetProviders(bootstrap, providers, controllers, bag, modules);
       checkAppLogger(bootstrap, modules, bag);
       (onFastify() ? checkFastifyViews : checkViews)(project, bootstrap.views, renders, bag);
-      const gatewayReleases = checkGateways(gateways, { adapter: bootstrap.webSocketAdapter, coreDir: bootstrap.coreDir, fastify: onFastify(), usesAdapter: bootstrap.usesWebSocketAdapter }, bag);
+      const gatewayReleases = checkGateways(gateways, { program: project.program, adapter: bootstrap.webSocketAdapter, coreDir: bootstrap.coreDir, fastify: onFastify(), usesAdapter: bootstrap.usesWebSocketAdapter }, bag);
       // After the code is compiled: a load the compiler refused is reported once.
       checkEnvFileLoads(project, bag);
       // Then module-level code the binary would leave out, also unread values (NU0004).

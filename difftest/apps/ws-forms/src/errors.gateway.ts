@@ -49,6 +49,12 @@ export class ErrorsGateway {
     return `${order.count} of ${order.item}`;
   }
 
+  @UsePipes(new ValidationPipe({ whitelist: true }))
+  @SubscribeMessage('stripped')
+  stripped(@MessageBody() order: OrderDto): OrderDto {
+    return order;
+  }
+
   @SubscribeMessage('ws')
   ws(): void {
     throw new WsException('a text');
