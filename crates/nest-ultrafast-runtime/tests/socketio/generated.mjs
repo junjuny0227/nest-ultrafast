@@ -78,7 +78,7 @@ export default (kit) => {
         const text = [...post, '421["ack","last"]'].map(encoded).join(SEP).toWellFormed();
         const body = jsonp ? `d=${encodeURIComponent(text.replace(/\n/g, '\\n'))}` : text;
         const get = waits ? side.get({ headers, quiet: true }) : undefined;
-        if (get) await sleep(5);
+        if (get) await side.arrived();
         if (cut) {
           const wire = side.wire();
           const bytes = side.request('POST', side.url(side.query), { body });
@@ -166,7 +166,7 @@ export default (kit) => {
     side.note(await chat.next());
     await side.poll({ query: '&p' });
     const waits = side.get({ quiet: true });
-    await sleep(50);
+    await side.arrived();
     await side.say(socket, `42["join","${side.id}"]`);
     await side.side.close();
     for (const wire of [socket, silent, chat]) side.note(await wire.until((item) => /^frame 88/.test(item), 1000));

@@ -74,10 +74,10 @@ export default ({ SEP, add, frame, message, sleep }) => {
     await side.poll();
     await side.post(['42["echo",1,{"a":[null,true]}]', '421["ack","é",2]', '42["soon"]', '42["sooner"]'].join(SEP));
     await side.get();
-    const waits = side.get();
-    await sleep(30);
+    const waits = side.get({ quiet: true });
+    await side.arrived();
     await side.post('42["burst",3]');
-    await waits;
+    side.note(await waits);
     await side.get({ ms: 60, quiet: true });
   });
   for (const base of ['/socket.io/', '/ck', '/raw/', '/plain/']) {
@@ -96,7 +96,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
   add('polling: two GETs at once', async (side) => {
     await side.poll();
     const first = side.get({ quiet: true });
-    await sleep(30);
+    await side.arrived();
     await side.get();
     side.note(await first);
     await side.get();
@@ -105,7 +105,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
     await side.poll();
     const wire = side.wire();
     wire.send(side.request('POST', side.url(side.query), { headers: { 'Content-Length': 10 } }));
-    await sleep(30);
+    await side.arrived();
     await side.post('42["echo"]');
     side.note(await wire.next(500));
   });
@@ -113,10 +113,10 @@ export default ({ SEP, add, frame, message, sleep }) => {
     await side.poll();
     const wire = side.wire();
     wire.send(side.request('POST', side.url(side.query), { headers: { 'Content-Length': 10 } }));
-    await sleep(30);
+    await side.arrived();
     const wait = side.wire();
     wait.send(side.request('GET', side.url(side.query)));
-    await sleep(30);
+    await side.arrived();
     await side.get();
     side.note(await wire.until(() => false, 500), await wait.next(500));
   });
@@ -140,7 +140,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
     add(`polling: POST with ${name}`, async (side) => {
       await side.poll();
       const waits = side.get({ quiet: true, ms: 300 });
-      await sleep(30);
+      await side.arrived();
       await side.post(body, { headers });
       side.note(await waits);
       await side.post('42["echo","after"]');
@@ -164,18 +164,18 @@ export default ({ SEP, add, frame, message, sleep }) => {
     await side.poll();
     const wire = side.wire();
     wire.send(side.request('GET', side.url(side.query)));
-    await sleep(50);
+    await side.arrived();
     wire.close();
-    await sleep(50);
+    await side.arrived();
     await side.get();
   });
   add('polling: a client that leaves its POST', async (side) => {
     await side.poll();
     const wire = side.wire();
     wire.send(side.request('POST', side.url(side.query), { headers: { 'Content-Length': 10 } }));
-    await sleep(30);
+    await side.arrived();
     wire.close();
-    await sleep(50);
+    await side.arrived();
     await side.get();
   });
   for (const [name, options] of [
@@ -197,7 +197,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
   add('polling: kicked while a GET waits', async (side) => {
     await side.poll();
     const waits = side.get({ quiet: true });
-    await sleep(30);
+    await side.arrived();
     await side.post('42["kick"]');
     side.note(await waits);
     await side.get({ ms: 100 });
@@ -206,7 +206,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
   add('polling: kicked for good while a GET waits', async (side) => {
     await side.poll();
     const waits = side.get({ quiet: true });
-    await sleep(30);
+    await side.arrived();
     await side.post('42["kick all"]');
     side.note(await waits);
     await side.get();
@@ -222,7 +222,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
     await side.poll();
     await side.post('42["volatile"]');
     const waits = side.get({ quiet: true });
-    await sleep(30);
+    await side.arrived();
     await side.post('42["volatile"]');
     side.note(await waits);
     await side.post('42["echo"]');
@@ -361,7 +361,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
       const wire = await side.ws();
       how(wire);
       side.note(await wire.until(() => false, 300));
-      await sleep(40);
+      await side.allLeft();
     }
   }, { base: '/fast/' });
   add('websocket: a client that is gone while much waits for it', async (side) => {
@@ -481,7 +481,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
     chat.send(Buffer.concat(['42/chat,["all",4]', '42/chat,["others",5]', '42/chat,1["ack",6]', '42/chat,["rooms"]'].map((data) => message(data))));
     side.note(await chat.until((item) => item.includes('rooms')));
     chat.send(message('41/chat,'));
-    await sleep(30);
+    await side.arrived();
     chat.send(message('42/chat,["echo"]'));
     side.note(await chat.until(end, 200));
   }, { base: '/ws', alone: true });
@@ -543,7 +543,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
     add(`upgrade ${base}`, async (side) => {
       await side.poll();
       const waits = side.get({ quiet: true });
-      await sleep(30);
+      await side.arrived();
       const wire = await upgrade(side);
       wire.send(message('2probe'));
       side.note(await wire.next(), await waits);
@@ -582,7 +582,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
     await side.poll();
     const wire = await upgrade(side);
     const waits = side.get({ quiet: true });
-    await sleep(30);
+    await side.arrived();
     wire.send(message('5'));
     side.note(await waits);
     await side.say(wire, '42["echo"]');
@@ -605,9 +605,9 @@ export default ({ SEP, add, frame, message, sleep }) => {
   add('upgrade: not in time', async (side) => {
     await side.poll();
     const wire = await upgrade(side);
-    const waits = side.get();
+    const waits = side.get({ quiet: true });
     side.note(await wire.until(end, 1000));
-    await waits;
+    side.note(await waits);
     await side.post('3');
     await side.post('42["echo"]');
     await side.get();
@@ -618,7 +618,7 @@ export default ({ SEP, add, frame, message, sleep }) => {
     wire.send(message('2probe'));
     side.note(await wire.next());
     wire.close();
-    await sleep(50);
+    await side.arrived();
     await side.post('42["echo"]');
     await side.get();
   });

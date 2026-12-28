@@ -12,6 +12,7 @@
 // The application does what an event asks for (`handle` below).
 
 import { createHash } from 'node:crypto';
+import { subscribe } from 'node:diagnostics_channel';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -165,12 +166,21 @@ theirs.log = async (id) => logOf.get(id) ?? [];
 theirs.close = async () => { for (const server of servers) server.close(); };
 
 const ours = { name: 'ours', ports: { shared: +process.argv[3], own: +process.argv[4], silent: +process.argv[5] } };
+// A run takes thousands of connections, and macOS has 16,384 ports for them, each of which
+// waits 15 to 60 s for its next use. A case that ran while a client got none, the real one
+// included, says nothing about a server.
+const noPort = (error) => error.code === 'EADDRNOTAVAIL';
+let portless = 0;
+subscribe('net.client.socket', ({ socket }) => socket.on('error', (error) => { portless += noPort(error); }));
 const ask = (url) => new Promise((resolve, reject) => {
-  http.get({ port: ours.ports.shared, path: url, agent: false }, (response) => {
+  http.get({ host: '127.0.0.1', port: ours.ports.shared, path: url, agent: false }, (response) => {
     const parts = [];
     response.on('data', (part) => parts.push(part));
     response.on('end', () => resolve(JSON.parse(Buffer.concat(parts).toString())));
-  }).on('error', reject);
+  }).on('error', (error) => {
+    if (!noPort(error)) reject(error);
+    else sleep(5000).then(() => ask(url)).then(resolve, reject);
+  });
 });
 ours.log = (id) => ask(`/log/${id}`);
 ours.close = () => ask('/close');
@@ -356,7 +366,11 @@ class Side {
     wire.send(this.request(method, url, options));
     const answer = await wire.next(options.ms);
     if (!options.quiet) this.note(answer);
-    if (!options.wire && !options.open) wire.close();
+    if (!options.wire && !options.open) {
+      wire.close();
+      // That the client left is news to the server, too.
+      if (answer === '<nothing>') await this.arrived();
+    }
     return answer;
   }
 
@@ -396,6 +410,27 @@ class Side {
     return sid;
   }
 
+  /** The log, once every socket that connected is gone: that is a log's last line. */
+  async allLeft() {
+    for (let i = 0; ; i++) {
+      const lines = await this.side.log(this.id);
+      const count = (what) => lines.filter((line) => line.startsWith(what)).length;
+      if (count('connect ') === count('disconnect ') || i === 600) return lines;
+      await sleep(5);
+    }
+  }
+
+  /** What was sent so far is with the server: it left the client, and the server has answered another request since. */
+  async arrived() {
+    const busy = ({ ended, socket }) => !ended && (socket.connecting || socket.writableLength > 0);
+    while (this.wires.some(busy)) await sleep(1);
+    await sleep(20);
+    const wire = this.wire();
+    wire.send(this.request('GET', '/arrived'));
+    await wire.next();
+    wire.close();
+  }
+
   post(body, options = {}) { return this.http('POST', this.url(this.query), { body, ...options }); }
 
   get(options = {}) { return this.http('GET', this.url(this.query), options); }
@@ -433,9 +468,14 @@ async function both({ name, run, base, port }) {
   const id = `c${ids++}`;
   const sides = [new Side(theirs, id, base, port), new Side(ours, id, base, port)];
   const [a, b] = await Promise.all(sides.map(async (side) => {
-    const limit = sleep(30_000).then(() => { throw new Error('the case hangs'); });
-    limit.catch(() => {});
-    try { await Promise.race([run(side), limit]); } catch (error) { side.note(`failed on ${side.side.name}: ${error.message}`); }
+    const [before, until] = [portless, Date.now() + 30_000];
+    let over = false;
+    const limit = async () => {
+      while (!over && portless === before && Date.now() < until) await sleep(100);
+      throw new Error('the case hangs');
+    };
+    try { await Promise.race([run(side), limit()]); } catch (error) { side.note(`failed on ${side.side.name}: ${error.message}`); }
+    over = true;
     if (side.query && !side.ends) {
       // A session that polls ends when it says so; its last answer is not looked at.
       const wire = side.wire();
@@ -443,10 +483,7 @@ async function both({ name, run, base, port }) {
       await wire.next(1000);
     }
     for (const wire of side.wires) await wire.leave();
-    // The disconnect of the last socket is the last line of a log.
-    let lines = await side.side.log(id);
-    const count = (what) => lines.filter((line) => line.startsWith(what)).length;
-    for (let i = 0; i < 600 && count('connect ') !== count('disconnect '); i++) { await sleep(5); lines = await side.side.log(id); }
+    const lines = await side.allLeft();
     return normalized([side.seen, lines]);
   }));
   return [a, b];
@@ -458,7 +495,13 @@ async function runAll(list, parallel) {
     // A broken port fails everywhere: some of its differences are enough.
     for (let next = left.shift(); next && wrong.length < 15; next = left.shift()) {
       const from = performance.now();
-      const [a, b] = await both(next);
+      let before = portless;
+      let [a, b] = await both(next);
+      for (let tries = 0; portless !== before && tries < 8; tries++) {
+        await sleep(10_000);
+        before = portless;
+        [a, b] = await both(next);
+      }
       if (process.env.NEST_ULTRAFAST_IO_TIMES) console.error(`${Math.round(performance.now() - from)} ms ${next.name}`);
       if (JSON.stringify(a) === JSON.stringify(b)) { ran++; continue; }
       // On a busy machine short timers can come in another order: such a case runs once
