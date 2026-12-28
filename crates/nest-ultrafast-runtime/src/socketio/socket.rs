@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     Thrown, Value,
-    js::{JsString, Object, date, promise::next_tick},
+    js::{JsString, Object, date, node::opaque_value, promise::next_tick},
 };
 
 /// What a client answered to an `emit()`, or that it did not in time.
@@ -148,7 +148,8 @@ impl Socket {
     }
 
     /// `socket.handshake.time`: outside UTC the runtime has no text for a local time. It
-    /// refuses then, and the object of [`Socket::handshake`] has `undefined`.
+    /// refuses then, and the object of [`Socket::handshake`] has a value that cannot be
+    /// printed or sent.
     pub fn time(&self) -> Result<Value, Thrown> {
         let issued = self.handshake.get(&JsString::from("issued"));
         let Ok(Value::Number(issued)) = issued else {
@@ -369,16 +370,15 @@ fn handshake(client: &Client, auth: Value) -> Value {
     let session = &client.session;
     let head = &session.request.head;
     let now = date::now();
-    let time = date::local_string(now, true, true).ok();
+    let time = date::local_string(now, true, true).map_or_else(
+        |_| opaque_value("`handshake.time` (socket.io) outside UTC", Arc::new(())),
+        |time| Value::str(&time),
+    );
     let origin = head.header("origin");
     let address = head.remote_address.as_deref();
     Value::object(vec![
         ("headers", session.headers()),
-        // Only where the runtime has the text of a local time; see [`Socket::time`].
-        (
-            "time",
-            time.map_or(Value::Undefined, |time| Value::str(&time)),
-        ),
+        ("time", time),
         ("address", address.map_or(Value::Undefined, Value::str)),
         (
             "xdomain",

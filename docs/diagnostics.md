@@ -1092,7 +1092,8 @@ error[NU0006]: `RedisIoAdapter` extends `IoAdapter`: an adapter of the applicati
 Also refused: other adapters (`server.adapter(createAdapter(...))`, Redis), `allowEIO3`,
 `connectionStateRecovery`, `allowRequest`, functions as `cors` or `cors.origin`, the
 transport `webtransport`, listeners of the application's own (`on()`, `onAny()`), and
-`serverSideEmit()`. An adapter class that nothing passes to `app.useWebSocketAdapter()` does
+`serverSideEmit()`; printing, copying or listing the properties of these objects. Outside UTC,
+`handshake.time` is refused when it is read (the runtime has no text of a local time). An adapter class that nothing passes to `app.useWebSocketAdapter()` does
 not matter (sample 02).
 
 They need `@nestjs/websockets` and `@nestjs/platform-socket.io` `>=12.5.0 <13.0.0` at the

@@ -1572,6 +1572,8 @@ compared in `crates/nest-ultrafast-runtime/tests/socketio.rs`. The apps:
 - `io-chat`: an ordinary chat: a namespace, rooms, a name in the handshake, pushes from a
   service, CORS from the environment, acknowledgements in both directions;
 - `io-pipeline`: every kind of reply, error, guard, pipe, interceptor, filter and hook;
+- `io-forms`: forms of ordinary applications: properties set on a client, a base class, global
+  enhancers, the ways to reach clients through maps, sets and rooms;
 - `io-paths`: paths, a port of its own, options, the bound on messages handled at a time;
 - `io-shutdown`, `io-shutdown-force`: clients while the application starts and after a real
   `SIGTERM`, without and with `forceCloseConnections`.

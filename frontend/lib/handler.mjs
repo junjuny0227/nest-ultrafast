@@ -45,7 +45,7 @@ import { Code } from './diagnostics.mjs';
 import { FASTIFY_REQUEST_HELP, fastifyRequestProblem, onFastify } from './fastify.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { gatewayCall, gatewayMember, gatewayObjectName, gatewaySetter, joinsAtOnce, readsServerField, runsOnWs, serverReader, usesGateways } from './gateways.mjs';
+import { gatewayCall, gatewayMember, gatewayObjectName, gatewayPatternProblem, gatewaySetter, joinsAtOnce, readsServerField, runsOnWs, serverReader, usesGateways } from './gateways.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
 import { compiledFile, isImportMetaUrl } from './packages/values.mjs';
 import { isEsmFile } from './loadorder.mjs';
@@ -1305,6 +1305,8 @@ class Compiler {
       }
       const keys = [];
       for (const element of name.elements) {
+        const wrong = gatewayPatternProblem(this.gatewayContext(), name, element);
+        if (wrong) throw new Unsupported(wrong.node, wrong.problem, wrong.help);
         if (element.dotDotDotToken) {
           out.push(...this.bindPattern(element.name, { kind: 'objectRest', value: object, excluded: keys }, kind, { site: 'object' }));
           continue;
@@ -2869,6 +2871,7 @@ class Compiler {
         else throw new Unsupported(name, 'computed and private property names are not supported yet');
         properties.push({ kind: 'property', key: this.objectKey(name, key), value: this.expression(property.initializer) });
       } else if (ts.isSpreadAssignment(property)) {
+        this.notGatewayObject(property.expression, 'copying');
         properties.push({ kind: 'spread', value: this.expression(property.expression) });
       } else {
         throw new Unsupported(property, 'only `key: value`, shorthand and spread properties are supported in object literals yet');
@@ -3016,6 +3019,10 @@ class Compiler {
           return caught ? { kind: 'local', name: caught.name } : this.expression(arg);
         });
         return { kind: 'call', callee: `console.${name}`, args };
+      }
+      if (ts.isIdentifier(receiver) && receiver.text === 'Object' && this.isGlobal(resolveSymbol(this.checker, receiver))) {
+        // (`Object.assign(client, { user })` sets properties of the application's own.)
+        for (const arg of node.arguments.slice(name === 'assign' ? 1 : 0)) this.notGatewayObject(arg, 'listing the properties of');
       }
       // `Object.assign(target, ...sources)`
       if (ts.isIdentifier(receiver) && receiver.text === 'Object' && name === 'assign' && this.isGlobal(resolveSymbol(this.checker, receiver))) {

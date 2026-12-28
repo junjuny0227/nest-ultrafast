@@ -343,6 +343,9 @@ function objectOf(context, node) {
   return given ? IO[given] : null;
 }
 
+const HANDSHAKE_TIME = '`time` of a `Handshake` (socket.io) is supported as `client.handshake.time` here';
+const HANDSHAKE_HELP = 'read `issued` (milliseconds) for the same moment';
+
 function listed(object) {
   const names = [...object.properties.map((p) => `\`${p}\``), ...(object.getters ?? []).map((p) => `\`${p}\``), ...Object.keys(object.methods).map((m) => `\`${m}()\``)];
   return `nest-ultrafast supports ${names.join(', ')} of \`${object.text}\` (${object.from})${object.free ? ' and properties the application sets on it' : ''}`;
@@ -364,6 +367,22 @@ function refusal(object, name, node, call) {
 export function joinsAtOnce(context, call) {
   const callee = unwrap(call.expression);
   return ts.isPropertyAccessExpression(callee) && ['join', 'leave'].includes(callee.name.text) && objectOf(context, callee.expression) === IO.CLIENT;
+}
+
+/**
+ * What is wrong with taking `element` out of the object of ws or socket.io that `pattern`
+ * destructures (`const { id, conn } = client`), or null.
+ */
+export function gatewayPatternProblem(context, pattern, element) {
+  const object = wsObjectOfType(context.checker, context.checker.getNonNullableType(context.checker.getTypeAtLocation(pattern)));
+  if (!object) return null;
+  if (element.dotDotDotToken) return object.plain ? null : { problem: `copying a \`${object.text}\` (${object.from}) is not supported: its internal fields are not reproduced`, node: element, help: listed(object) };
+  const key = element.propertyName ?? element.name;
+  if (!ts.isIdentifier(key)) return null;
+  if (object.plain && key.text === 'time') return { problem: HANDSHAKE_TIME, node: key, help: HANDSHAKE_HELP };
+  if (object.properties.includes(key.text)) return null;
+  if (object.getters?.includes(key.text)) return { problem: `\`${key.text}\` of \`${object.text}\` (${object.from}) in a pattern is not supported yet`, node: key, help: listed(object) };
+  return refusal(object, key.text, key, false);
 }
 
 /** `object.name(...)`: `{ ir }`, `{ problem, node, help }`, or undefined for another call. */
@@ -425,7 +444,7 @@ export function gatewayMember(context, member) {
     // The runtime has no text of a local time outside UTC, and says so only here.
     const client = ts.isPropertyAccessExpression(target) && target.name.text === 'handshake' && objectOf(context, target.expression) === IO.CLIENT;
     if (client) return { ir: { kind: 'package', function: 'io.call', args: [context.expression(target.expression), { kind: 'string', value: 'time' }] } };
-    return { problem: '`time` of a `Handshake` (socket.io) is supported as `client.handshake.time` here', node: member.name, help: 'read `issued` (milliseconds) for the same moment' };
+    return { problem: HANDSHAKE_TIME, node: member.name, help: HANDSHAKE_HELP };
   }
   if (!object || object.properties.includes(name)) return undefined;
   if (object.getters?.includes(name)) return { ir: { kind: 'package', function: object.call, args: [context.expression(member.expression), { kind: 'string', value: name }] } };
