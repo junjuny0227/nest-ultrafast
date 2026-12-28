@@ -1148,6 +1148,9 @@ message handlers, leaves its messages out, as in Nest; a throttler with a name n
 (`@SkipThrottle({ short: true })`), or each message is answered with `Internal server error`
 and a line in the log says why.
 
+`forwardRef()` is refused as everywhere, so a gateway and a service cannot inject each
+other: the container creates each provider after what it needs.
+
 Also refused: other adapters (`server.adapter(createAdapter(...))`, Redis), `allowEIO3`,
 `connectionStateRecovery`, `allowRequest`, functions as `cors` or `cors.origin`, the
 transport `webtransport`, listeners on a server or namespace (`server.on('connection')`),
@@ -4568,7 +4571,8 @@ the source code does not show it:
   uncompressed). `handshake.time` is `Date`'s local text, which the binary has in UTC only;
   elsewhere reading it is an error (`issued` is the same moment as a number). Where the build
   cannot see that a value is a `Socket` or a `Server`, printing it or putting it in JSON is an
-  error when it runs, with a line that names it.
+  error when it runs, with a line that names it. When that, or another refusal, stops a
+  middleware of `use()`, its client gets no answer, where Nest would answer.
 - **Socket.IO: clients that only poll (M24).**
   - Node closes a keep-alive connection that is idle for 6 seconds, the binary never does.
     It counts here: a polling client that goes away without closing its connection (a

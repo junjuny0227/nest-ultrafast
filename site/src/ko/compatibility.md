@@ -9,7 +9,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 ## 비교 기준 {#what-the-behavior-is-compared-against}
 
-[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). 0.10.0(M16)부터는 drift 워크플로의 `floor` 작업이 받아들이는 가장 오래된 릴리스에서 매일 이를 실행합니다. 그때는 `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` 12.5.0과 `@nestjs/swagger` 12.1.2였고(`0c6aa64`에서 모드마다 앱 53개 4,327/4,327, `bootstrap`은 그 릴리스에서 다르게 응답하는 형태 때문에 거부), 0.13.0(M18)부터는 12.0.0의 JavaScript인 `@nestjs/core` 12.0.1, `@nestjs/common` 12.0.0, `@nestjs/platform-express` 12.0.1과 express 5.2.1입니다(`5a21bc4`에서 두 모드로 로컬 측정: 거기서 거부되거나 이름을 밝혀 뺀 앱 말고는 차이 없음). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다. 0.18.0(M23)부터 Fastify 애플리케이션은 **Fastify 5.12.8** 위의 `@nestjs/platform-fastify` 12.6.3과 비교합니다.
+[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). 0.10.0(M16)부터는 drift 워크플로의 `floor` 작업이 받아들이는 가장 오래된 릴리스에서 매일 이를 실행합니다. 그때는 `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` 12.5.0과 `@nestjs/swagger` 12.1.2였고(`0c6aa64`에서 모드마다 앱 53개 4,327/4,327, `bootstrap`은 그 릴리스에서 다르게 응답하는 형태 때문에 거부), 0.13.0(M18)부터는 12.0.0의 JavaScript인 `@nestjs/core` 12.0.1, `@nestjs/common` 12.0.0, `@nestjs/platform-express` 12.0.1과 express 5.2.1입니다(`5a21bc4`에서 두 모드로 로컬 측정: 거기서 거부되거나 이름을 밝혀 뺀 앱 말고는 차이 없음). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다. 0.18.0(M23)부터 Fastify 애플리케이션은 **Fastify 5.12.8** 위의 `@nestjs/platform-fastify` 12.6.3과 비교합니다. `main`에서는(M24) 게이트웨이를 **socket.io 4.8.4**와 **ws 8.23.0** 위의 `@nestjs/websockets` 12.6.3과 비교하고, Nest 12.5.1과 12.7.6에서도, Node 22, 24, 26에서도 비교합니다.
 
 0.6.0(M12)부터 nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
 
@@ -28,6 +28,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 | `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` | `>=12.0.0 <13.0.0`(0.13.0(M18)부터. 0.10.0부터 0.12.0까지 `>=12.5.0`, 0.9.0은 `>=12.6.2`) |
 | `express`(`@nestjs/platform-express`가 로드) | `>=5.2.1 <6.0.0`(M18부터. 그 전은 `>=5.3.0`) |
 | `@nestjs/platform-fastify`, 그와 함께 쓰는 `@nestjs/core`와 `@nestjs/common`(`new FastifyAdapter()`가 있는 곳) | `>=12.6.2 <13.0.0`(M23, 0.18.0부터). `fastify`는 `>=5.12.8 <6.0.0`([패키지](./packages#nestjs-platform-fastify)) |
+| `@nestjs/websockets`, 그리고 `@nestjs/platform-socket.io`나 `@nestjs/platform-ws`(`@WebSocketGateway()`가 있는 곳) | `>=12.5.0 <13.0.0`(M24, `main`에 있음), `@nestjs/core`와 같은 버전([패키지](./packages#gateways)) |
 | `rxjs`(핸들러와 인터셉터의 observable) | `>=7.8.2 <8.0.0` |
 | `class-validator`, `class-transformer`(`new ValidationPipe()`가 있는 곳) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
 | `class-transformer`(`ClassSerializerInterceptor`가 있는 곳) | `>=0.5.1 <0.6.0` |
@@ -179,6 +180,15 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **Fastify의 요청 대상과 포트.** absolute-form 대상(`GET http://host/path`)에 바이너리는 로그를 남기는 500으로 응답하고, Node는 라우팅합니다. 대상에서 `#` 뒤에 오는 것은 Node에서는 쿼리 문자열의 일부이고, 바이너리는 보지 못합니다. 숫자가 아닌 문자열(`PORT=abc`)을 받은 `app.listen()`은 Node에서 그 이름의 Unix 소켓에서 listen하지만, 바이너리는 그렇다고 알리며 시작에 실패합니다.
 - **Fastify의 정적 파일과 뷰.** Fastify는 파일을 스트리밍하지만 바이너리는 보내기 전에 전부 읽습니다. `Date`나 내장 클래스의 다른 객체의 속성을 읽는 뷰에는 로그를 남기는 500으로 응답하고(Node는 빈 문자열로 렌더링), 빌드 뒤에 지원하지 않는 템플릿으로 바뀐 뷰도 그렇습니다.
 
+`main`의 WebSocket 게이트웨이(M24):
+
+- **ws의 핸드셰이크.** 업그레이드 앞에 파이프라인된 요청에는 순서대로 응답합니다. Node는 소켓을 곧바로 ws에 넘깁니다. 파이프라인하는 WebSocket 클라이언트는 없습니다. 업그레이드 요청의 본문은 Node 26처럼 떼어 냅니다. Node 22와 24는 프레임으로 읽습니다. ASCII가 아닌 문자가 있는 `Host`는 `400`을 받습니다.
+- **ws 클라이언트가 끝날 때.** 종료할 때, 게이트웨이 자신의 포트에 연결하고 1바이트도 보내지 않은 클라이언트는 Node 26처럼 끊습니다. Node 22와 24는 기다립니다. close 프레임 바로 뒤에 끊어진 연결은 Node 26처럼 그 프레임의 코드로 끝나며, 22와 24는 `handleDisconnect()`에 1006을 줍니다. 게이트웨이 자신의 포트를 다른 프로세스가 쓰고 있으면 양쪽 모두 그 포트 없이 계속 실행되지만, 로그의 오류는 운영체제의 문구이고 그 포트의 시작 줄보다 먼저 나옵니다.
+- **Socket.IO의 압축된 응답.** 압축을 요청한 폴링 클라이언트에게 보내는 1,024바이트가 넘는 응답은 내용은 같고 압축된 바이트가 다릅니다. gzip보다 brotli를 선호하는 클라이언트에게는 브라우저용 번들을 압축하지 않고 보냅니다.
+- **UTC가 아닌 시간대의 `handshake.time`**은 읽을 때 거부합니다. `handshake.issued`가 같은 시각을 숫자로 줍니다.
+- **폴링만 하는 Socket.IO 클라이언트.** 쉬는 keep-alive 연결은 [HTTP에서처럼](#behavior-that-is-not-reproduced) 열어 두며, Node는 몇 초 뒤에 닫습니다. 이런 클라이언트가 쓰는 연결 두 개에서, 네임스페이스 참가에 대한 응답이 그것을 요청한 쪽의 `ok`보다 먼저 올 수 있습니다(한 머신에서 참가 100번 중 1~2번). Node는 `ok`를 먼저 씁니다. 핸들러는 메시지가 온 순서대로 실행됩니다.
+- **실행 중에 거부되는 것을 만난 Socket.IO 미들웨어**의 클라이언트는 응답을 받지 못하고, 이유는 로그 한 줄에 남습니다. Nest라면 응답합니다.
+
 ### `metatype`을 읽는 커스텀 파이프, 0.1.0~0.18.0 {#pipe-metatype}
 
 0.1.0부터 0.18.0까지의 릴리스는 애플리케이션이 직접 만든 일부 파이프에 잘못된 `metatype`을 주며, 진단도 내지 않습니다. `main`에서는 고쳤고 다음 릴리스에 들어갑니다. 고친 뒤의 `metadata`는 Nest의 키 네 개를 가진 평범한 객체이고, `metatype`은 Nest가 주는 값과 같습니다. 런타임이 바이너리 안에 있으니 업그레이드한 뒤 다시 빌드해 배포하세요.
@@ -262,6 +272,24 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 | throttler 모듈 | `ThrottlerModule.forRoot()`(목록, 또는 `throttlers`, `setHeaders`, 문자열 `errorMessage`, `ipv6SubnetPrefix`), `forRootAsync({ imports, inject, useFactory })`. `name`, `ttl`, `limit`, `blockDuration`, `setHeaders`. 메모리 저장소 | `storage`(Redis, 애플리케이션 클래스), `skipIf`, `getTracker`, `generateKey`, `ignoreUserAgents`, 함수인 `errorMessage`, 빈 목록, `useClass`/`useExisting`, 6.7.1 전의 양수가 아닌 값(빌드). 팩토리가 돌려주는 함수 값(요청이 만났을 때) |
 | 가드와 데코레이터 | `APP_GUARD`나 `@UseGuards()`의 `ThrottlerGuard`. 이를 상속해 `canActivate`, `getTracker`, `generateKey`, `shouldSkip`, `throwThrottlingException`, `getErrorMessage`를 재정의하는 클래스. 상수를 쓰는 `@Throttle()`, `@SkipThrottle()`. `ThrottlerException` | `@InjectThrottlerStorage()`, `@InjectThrottlerOptions()`, 하위 클래스의 생성자나 가드의 다른 멤버, `new ThrottlerGuard()`, 상수가 아니거나 함수인 `@Throttle()` 값(빌드) |
 
+## WebSocket 게이트웨이 {#gateways}
+
+`main`에 있고(M24) 아직 배포하지 않았습니다. 0.18.0까지의 릴리스는 모든 게이트웨이를 거부합니다. Express 애플리케이션에서 `@WebSocketGateway()`를 붙인 클래스는 Socket.IO(Nest의 기본값인 `IoAdapter`)나 ws(`app.useWebSocketAdapter(new WsAdapter(app))`) 위에서 실행됩니다. `difftest/io.mjs`와 `difftest/ws.mjs`로 실제 Nest와 비교합니다([검증](./verification#gateways)). 다른 점은 [위](#behavior-that-is-not-reproduced)에 있습니다.
+
+Nest 12.5.0 이상이 필요합니다. `@nestjs/websockets`, 그리고 `@nestjs/platform-socket.io`나 `@nestjs/platform-ws`가 `>=12.5.0 <13.0.0`이고 둘 다 `@nestjs/core`와 같은 버전이어야 합니다([패키지](./packages#gateways)). Nest 12.0~12.4에서 게이트웨이는 [`NU0010`](./diagnostics#nu0010)입니다.
+
+| 영역 | 지원 | 거부 |
+| --- | --- | --- |
+| 어댑터 | Express. 기본값이거나 `new IoAdapter(app, options)`(`maxConcurrentMessages`, `maxWaitingMessages`)로 쓰는 Socket.IO. `new WsAdapter(app, options)`(`maxPayload`, `maxSendBufferSize`, `maxConcurrentMessages`)로 쓰는 ws. 애플리케이션의 포트나 게이트웨이 자신의 포트 | Fastify의 게이트웨이. `app.useWebSocketAdapter()`에 넘긴, 어댑터를 상속한 애플리케이션의 클래스(`RedisIoAdapter` 등). Redis를 비롯해 메모리 어댑터가 아닌 모든 Socket.IO 어댑터. `WsAdapter`의 `gracefulShutdown`, `messageParser`, `unclaimedUpgradeTimeout` |
+| 옵션 | 그 자리에 쓰거나 시작할 때 계산한 값. ws: `path`, `host`, `maxPayload`. Socket.IO: `namespace`(문자열), `path`, `cors`, `transports`, `cookie`, `serveClient`, 간격·시간 제한·크기 제한, `allowUpgrades`, `httpCompression`, `addTrailingSlash` | `perMessageDeflate`. ws: `verifyClient`, `handleProtocols`, `namespace`. Socket.IO: 정규식이나 함수인 `namespace`, 함수인 `cors`나 `cors.origin`, `allowRequest`, `allowEIO3`, `connectionStateRecovery`, 전송 방식 `webtransport` |
+| 메시지 | `@MessageBody()`, `@ConnectedSocket()`, 애플리케이션의 파라미터 데코레이터, 또는 데코레이터 없는 `(client, data)`를 쓰는 `@SubscribeMessage()`. 반환한 값, `{ event, data }`, promise, Observable(`of`, `from`, `interval`, `timer`, `EMPTY`에 `map`, `filter`, `take`, `tap`). Socket.IO에서는 `@Ack()`와 양방향 acknowledgement | 한 메서드의 `@SubscribeMessage()` 두 개, 게이트웨이 안의 HTTP 데코레이터, ws의 `@Ack()`, 그 밖의 RxJS 함수와 연산자 |
+| 메시지 앞뒤 | 가드, 파이프, 인터셉터, `@Catch()`가 있거나 `BaseWsExceptionFilter`를 상속한 클래스를 쓰는 `@UseFilters()`. `WsException`과 이를 상속한 클래스. `context.switchToWs()` | `AuthGuard()`, 그리고 `@SkipThrottle()`로 게이트웨이의 메시지를 빼지 않은 `ThrottlerGuard`(`APP_GUARD`일 때도). `APP_FILTER`. `WsException`을 상속한 클래스의 `instanceof`와 `@Catch()` |
+| 게이트웨이 클래스 | `afterInit()`, `handleConnection()`, `handleDisconnect()`, `@WebSocketServer()`, 핸들러와 훅이 있는 기반 클래스, `@OnEvent()`, `@Cron()`, `@Interval()`, `@Timeout()`. 서비스와 컨트롤러에 주입한 게이트웨이, 게이트웨이에 주입한 서비스 | 다른 곳에서와 같이, 게이트웨이와 서비스 사이의 `forwardRef()`. static 프로퍼티의 `@WebSocketServer()` |
+| ws의 클라이언트와 서버 | `send()`, `close()`, `terminate()`, `ping()`, `pong()`, `message`·`close`·`error`·`ping`·`pong` 리스너, `readyState` 등. `server.clients`. 요청의 `url`, `method`, `headers`, `socket.remoteAddress` | 그 밖의 멤버(이름을 밝힘). 클라이언트를 출력하거나 반환하거나 JSON에 넣기 |
+| Socket.IO의 클라이언트와 서버 | `emit()`, `emitWithAck()`, 룸(`join`, `leave`, `to`, `in`, `except`), `broadcast`, `disconnect()`, `data`, `handshake`, 이름을 그 자리에 쓴 이벤트의 클라이언트 리스너. `fetchSockets()`, `socketsJoin()`, `adapter.rooms`, 서버나 네임스페이스의 `use((client, next) => { ... })` 미들웨어 | 서버나 네임스페이스의 리스너, `onAny()`, `client.use()`, 그 자리에 쓰지 않은 미들웨어 함수, `serverSideEmit()`. 이 객체들을 출력하거나 복사하기 |
+
+거부는 모두 이유와 함께 위치가 표시된 진단입니다. 어떤 값이 클라이언트나 서버인지 타입으로도 위치로도 알 수 없으면 그 코드가 실행될 때 거부합니다. 클라이언트는 실패한 핸들러의 오류 응답을 받고, 로그 한 줄이 그 멤버의 이름을 밝힙니다. 모든 옵션과 멤버: [WebSocket gateways](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#websocket-gateways-m24), [Gateways on Socket.IO](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#gateways-on-socketio-m24).
+
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([위](#bootstrap): Fastify 애플리케이션이 아직 쓸 수 없는 것, 로거 객체, `enableVersioning()`, `process.on()`, 시작할 때 계산한 인자의 Swagger 설정), 애플리케이션이 부르는 라이브러리 코드(`NU0010`에 그 이름이 나옴), 기다리지 않고 둔 promise(fire-and-forget, `void p`: M17c 후보), 그리고 열아홉 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터(`main`에서 [게이트웨이](#gateways)의 메시지에만 지원), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([위](#bootstrap): Fastify 애플리케이션이 아직 쓸 수 없는 것, 로거 객체, `enableVersioning()`, `process.on()`, 시작할 때 계산한 인자의 Swagger 설정), 애플리케이션이 부르는 라이브러리 코드(`NU0010`에 그 이름이 나옴), 기다리지 않고 둔 promise(fire-and-forget, `void p`: M17c 후보), [게이트웨이](#gateways)가 거부하는 것, 그리고 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
