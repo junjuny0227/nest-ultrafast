@@ -60,7 +60,7 @@ Each layer owns one kind of knowledge, so when a behavior is wrong there is one 
 
 ## The IR boundary
 
-The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 38; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call, M14 version 23, M15 version 24, M16 versions 25 to 29, M16b version 30, M18 version 31, M17b version 32, M19 version 33, M21 version 34, M22 version 35 and M23 versions 36 to 38; M17 and M20 changed none), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
+The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 40; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call, M14 version 23, M15 version 24, M16 versions 25 to 29, M16b version 30, M18 version 31, M17b version 32, M19 version 33, M21 version 34, M22 version 35 M23 versions 36 to 38 and M24, on `main`, versions 39 and 40; M17 and M20 changed none), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.

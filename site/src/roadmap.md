@@ -248,6 +248,16 @@ Built again with 0.18.0, an application on Express answers these as Nest does on
 - A guard's headers (`ThrottlerGuard`) come before those of `@Header()`, in Nest's order.
 - A property read from what `app.get(X)` returns, instead of a method call, is a located [`NU0006`](./diagnostics#nu0006).
 
+## M24: WebSocket gateways {#m24}
+
+The two samples with gateways, `02-gateways` on Socket.IO and `16-gateways-ws` on ws. On `main`, not released (npm has 0.18.0):
+
+113. **Gateways on ws** (IR 39 / LIR 33), from Nest 12.5.0 on: `app.useWebSocketAdapter(new WsAdapter(app))`, on the application's port or one of the gateway's own; handshake, frames, limits and closing as `ws` has them; guards, pipes, interceptors, filters and replies in Nest's order, to the microtask ([compatibility](./compatibility#gateways)).
+114. **Gateways on Socket.IO, Nest's default** (IR 40 / LIR 34): polling, WebSocket and the upgrade between them, namespaces, rooms, acknowledgements in both directions, CORS, the browser's bundle, middleware of a server or namespace ([packages](./packages#gateways)).
+115. **Refused, each located and with its reason**: gateways on Fastify, Nest 12.0 to 12.4, adapter classes of the application's own and Redis adapters, `perMessageDeflate`, `forwardRef()` between a gateway and a service, and guards that read an HTTP request around messages ([the whole list](./compatibility#gateways)).
+116. **Repairs outside gateways**: the `metatype` of [custom pipes](./compatibility#pipe-metatype), wrong in some of them since 0.1.0; an Express request passed on as `any`, some of whose properties read as `undefined`; `from()`, `interval()`, `timer()` and `take()` take the values RxJS takes; header values outside ASCII go out as Latin-1; a signal that comes while the application starts no longer ends it without its shutdown hooks.
+117. **Compared with real Nest** at `976d5ea`, in both modes: `difftest/ws.mjs` 428/428 rows and `difftest/io.mjs` 178/178, also under Node.js 22.24.0 and 24.24.0 and at Nest 12.5.1 and 12.7.6 ([verification](./verification#gateways)); 6555/6555 cases in 101 apps; `cargo test --workspace` 722 tests.
+
 ## Next
 
 In the owner's order, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far), and the 39 official samples (19 pass `check` with 0.18.0).
@@ -263,7 +273,9 @@ Also open from M23, all refused on Fastify today: `@Res()` (what a handler does 
 
 Also open from M20: the rest of RxJS for `@Sse()` (Subjects, `new Observable()`, `merge` and higher-order operators, which the real apps' `@Sse` sites use), `@Sse()` options and interceptors on `@Sse()` routes, and a client that stops reading (Nest's `maxPendingDataLength`).
 
-Later: WebSockets and microservices, view engines other than Handlebars; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests; Windows, once the runtime handles its shutdown signals ([why not yet](./deployment#platforms)).
+Also open from M24, all refused today: gateways on Fastify; an application's subclass of `IoAdapter` (for CORS or Redis) or `WsAdapter`; Redis adapters; `forwardRef()`, which needs providers that are filled in later; `allowRequest`, `cors.origin` as a function, `perMessageDeflate`; the `ThrottlerGuard` around messages.
+
+Later: microservices, view engines other than Handlebars; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests; Windows, once the runtime handles its shutdown signals ([why not yet](./deployment#platforms)).
 
 ## The compatibility ledger
 

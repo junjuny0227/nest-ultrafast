@@ -5,7 +5,7 @@ description: How nest-ultrafast answers exceptions like Nest's built-in exceptio
 
 # Exception filters
 
-Nest's **built-in exception layer** is reproduced: every exception that leaves a handler, a guard, an interceptor or a pipe is answered the way `BaseExceptionFilter` answers it. **Custom exception filters are not translated yet**; they are on the [Roadmap](../roadmap#next) after the next run. Since 0.4.0 (M10), application code can catch errors itself with `try`/`catch`/`finally`.
+Nest's **built-in exception layer** is reproduced: every exception that leaves a handler, a guard, an interceptor or a pipe is answered the way `BaseExceptionFilter` answers it. **Custom exception filters are not translated yet**; they are on the [Roadmap](../roadmap#next). The exception is a WebSocket gateway: on `main` (M24, not released) `@UseFilters()` works around its messages ([gateways](../compatibility#gateways)). Since 0.4.0 (M10), application code can catch errors itself with `try`/`catch`/`finally`.
 
 ## The built-in exception layer
 

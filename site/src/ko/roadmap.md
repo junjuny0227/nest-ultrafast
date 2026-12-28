@@ -248,6 +248,16 @@ Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-
 - 가드의 헤더(`ThrottlerGuard`)는 Nest의 순서대로 `@Header()`의 헤더보다 먼저 옵니다.
 - `app.get(X)`가 돌려주는 것에서 메서드를 부르지 않고 속성을 읽으면 위치가 표시된 [`NU0006`](./diagnostics#nu0006)입니다.
 
+## M24: WebSocket 게이트웨이 {#m24}
+
+게이트웨이를 쓰는 샘플 두 개, Socket.IO의 `02-gateways`와 ws의 `16-gateways-ws`입니다. `main`에 있고 아직 배포하지 않았습니다(npm에는 0.18.0):
+
+113. **ws 위의 게이트웨이**(IR 39 / LIR 33), Nest 12.5.0부터: 애플리케이션의 포트나 게이트웨이 자신의 포트에서 쓰는 `app.useWebSocketAdapter(new WsAdapter(app))`. 핸드셰이크, 프레임, 제한, 종료는 `ws`와 같고, 가드, 파이프, 인터셉터, 필터, 응답은 마이크로태스크까지 Nest의 순서입니다([호환성](./compatibility#gateways)).
+114. **Nest의 기본값인 Socket.IO 위의 게이트웨이**(IR 40 / LIR 34): 폴링, WebSocket과 그 사이의 업그레이드, 네임스페이스, 룸, 양방향 acknowledgement, CORS, 브라우저용 번들, 서버나 네임스페이스의 미들웨어([패키지](./packages#gateways)).
+115. **위치와 이유를 밝히며 거부하는 것**: Fastify의 게이트웨이, Nest 12.0~12.4, 애플리케이션이 직접 만든 어댑터 클래스와 Redis 어댑터, `perMessageDeflate`, 게이트웨이와 서비스 사이의 `forwardRef()`, 메시지 앞에서 HTTP 요청을 읽는 가드([전체 목록](./compatibility#gateways)).
+116. **게이트웨이 밖에서 고친 것**: 0.1.0부터 일부 [커스텀 파이프](./compatibility#pipe-metatype)에서 잘못됐던 `metatype`. `any`로 넘긴 Express 요청에서 `undefined`로 읽히던 일부 속성. `from()`, `interval()`, `timer()`, `take()`는 RxJS가 받는 값을 받습니다. ASCII가 아닌 헤더 값은 Latin-1로 나갑니다. 시작하는 중에 온 시그널이 종료 훅 없이 애플리케이션을 끝내지 않습니다.
+117. **실제 Nest와 비교**: `976d5ea`에서 두 모드로 `difftest/ws.mjs` 428/428행, `difftest/io.mjs` 178/178행. Node.js 22.24.0과 24.24.0, Nest 12.5.1과 12.7.6에서도 비교했습니다([검증](./verification#gateways)). 앱 101개 6555/6555 케이스, `cargo test --workspace` 테스트 722개.
+
 ## 다음 {#next}
 
 소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(0.18.0에서 19개가 `check` 통과)를 향합니다.
@@ -263,7 +273,9 @@ M23에서 남은 것으로, 지금은 모두 Fastify에서 거부합니다: `@Re
 
 M20에서 남은 것: `@Sse()`를 위한 나머지 RxJS(실제 앱의 `@Sse` 위치가 쓰는 Subject, `new Observable()`, `merge`와 고차 연산자), `@Sse()` 옵션과 `@Sse()` 라우트의 인터셉터, 읽기를 멈춘 클라이언트(Nest의 `maxPendingDataLength`).
 
-그 뒤: WebSocket과 마이크로서비스, Handlebars 외의 뷰 엔진, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**, 그리고 런타임이 종료 시그널을 처리하게 되면 Windows([아직 아닌 이유](./deployment#platforms)).
+M24에서 남은 것으로, 지금은 모두 거부합니다: Fastify의 게이트웨이. `IoAdapter`(CORS나 Redis를 위한)나 `WsAdapter`를 상속한 애플리케이션의 클래스. Redis 어댑터. 나중에 채우는 프로바이더가 필요한 `forwardRef()`. `allowRequest`, 함수인 `cors.origin`, `perMessageDeflate`. 메시지 앞의 `ThrottlerGuard`.
+
+그 뒤: 마이크로서비스, Handlebars 외의 뷰 엔진, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**, 그리고 런타임이 종료 시그널을 처리하게 되면 Windows([아직 아닌 이유](./deployment#platforms)).
 
 ## 호환성 원장 {#the-compatibility-ledger}
 
