@@ -143,12 +143,13 @@ fn filters_code(filters: &[lir::Filter], enhancers: &Enhancers<'_>) -> Result<St
 
 fn releases_code(r: &lir::GatewayReleases) -> String {
     let ws = format!(
-        "nest_ultrafast_runtime::ws::Releases {{ answers_426: {}, clean_refusals: {}, refused_close_stays_open: {}, pong_limit: {}, exact_version: {}, allow_on_405: {}, probes_send_buffer: {}, cuts_own_ports: {} }}",
+        "nest_ultrafast_runtime::ws::Releases {{ answers_426: {}, clean_refusals: {}, refused_close_stays_open: {}, pong_limit: {}, exact_version: {}, upgrade_on_426: {}, allow_on_405: {}, probes_send_buffer: {}, cuts_own_ports: {} }}",
         r.answers_426,
         r.clean_refusals,
         r.refused_close_stays_open,
         r.pong_limit,
         r.exact_version,
+        r.upgrade_on_426,
         r.allow_on_405,
         r.probes_send_buffer,
         r.cuts_own_ports,

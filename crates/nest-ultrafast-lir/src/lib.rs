@@ -1075,6 +1075,7 @@ pub struct GatewayReleases {
     pub refused_close_stays_open: bool,
     pub pong_limit: bool,
     pub exact_version: bool,
+    pub upgrade_on_426: bool,
     pub allow_on_405: bool,
     pub probes_send_buffer: bool,
     pub cuts_own_ports: bool,

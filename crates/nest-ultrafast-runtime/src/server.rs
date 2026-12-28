@@ -190,9 +190,9 @@ enum Adapter {
     },
     Fastify(Arc<fastify::Service>),
     /// A port that gateways opened themselves: it is there for upgrades, and tells every
-    /// other request so, or nothing (`answers`).
+    /// other request so, or nothing ([`ws::Endpoint::answers`]).
     UpgradesOnly {
-        answers: bool,
+        answers: Option<bool>,
     },
 }
 
@@ -235,7 +235,7 @@ impl Adapter {
                 unread,
             ))),
             Adapter::Fastify(service) => Exchange::Fastify(fastify::Exchange::new(service, head)),
-            Adapter::UpgradesOnly { .. } => Exchange::UpgradesOnly,
+            Adapter::UpgradesOnly { answers } => Exchange::UpgradesOnly(*answers == Some(true)),
         }
     }
 
@@ -279,7 +279,8 @@ impl Adapter {
 enum Exchange<'a> {
     Express(Box<dispatch::Exchange<'a>>),
     Fastify(fastify::Exchange<'a>),
-    UpgradesOnly,
+    /// [`ws::upgrade_required`]
+    UpgradesOnly(bool),
 }
 
 impl Exchange<'_> {
@@ -294,8 +295,8 @@ impl Exchange<'_> {
                 },
                 Err(wanted) => Step::Read(wanted),
             },
-            Exchange::UpgradesOnly => Step::Answer {
-                dispatched: Dispatched::Ready(ws::upgrade_required()),
+            Exchange::UpgradesOnly(names_it) => Step::Answer {
+                dispatched: Dispatched::Ready(ws::upgrade_required(*names_it)),
                 set_by_cors: Vec::new(),
                 routed: false,
             },
@@ -747,7 +748,7 @@ async fn respond(
             None => talk.change(Change::Continue),
         }
     }
-    if matches!(adapter, Adapter::UpgradesOnly { answers: false }) {
+    if matches!(adapter, Adapter::UpgradesOnly { answers: None }) {
         talk.park(true);
         return std::future::pending().await;
     }

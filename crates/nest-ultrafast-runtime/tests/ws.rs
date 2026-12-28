@@ -230,6 +230,7 @@ fn releases(dir: &Path) -> Releases {
         refused_close_stays_open: ws >= vec![8, 22, 0],
         pong_limit: ws >= vec![8, 23, 0],
         exact_version: ws >= vec![8, 23, 2],
+        upgrade_on_426: ws >= vec![8, 23, 3],
         allow_on_405: ws >= vec![8, 23, 4],
         probes_send_buffer: nest >= vec![12, 7, 0],
         cuts_own_ports: nest >= vec![12, 7, 0],

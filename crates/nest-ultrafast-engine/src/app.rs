@@ -106,6 +106,7 @@ fn gateway_releases(releases: &lir::GatewayReleases) -> gateway::Releases {
             refused_close_stays_open: releases.refused_close_stays_open,
             pong_limit: releases.pong_limit,
             exact_version: releases.exact_version,
+            upgrade_on_426: releases.upgrade_on_426,
             allow_on_405: releases.allow_on_405,
             probes_send_buffer: releases.probes_send_buffer,
             cuts_own_ports: releases.cuts_own_ports,

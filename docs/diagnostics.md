@@ -2756,6 +2756,7 @@ the probes and the `floor` job install instead:
 | `@nestjs/websockets` and `@nestjs/core` 12.6.0, `@nestjs/websockets` 12.7.2 (G2, M24) | a message takes other numbers of microtasks, so replies to several messages of one packet leave in another order | yes (`ws-pipeline`) | modelled (`plainParameters`, `directInterceptors`, `skipsInterceptors`) |
 | `@nestjs/websockets` 12.7.0 (G3, M24) | the filters of an Observable that fails get the message's data; from 12.7.0 `undefined` | in what a filter reads | modelled (`streamsDropData`) |
 | `@nestjs/platform-ws` 12.7.0 (G4, M24) | a message that waited in the queue is handled although its client has closed meanwhile | yes (`ws-pipeline`) | modelled (`dropsWaiting`) |
+| `ws` 8.23.3 under `@nestjs/platform-ws` before 12.7.0 (G5, M24; each adapter pins an older `ws`, so only an npm override installs the pair) | from that `ws` on, the 426 of a gateway's own port without a `path` has `Connection: Upgrade` and `Upgrade: websocket`; from 12.7.0 the adapter answers itself, without them | yes (`ws-paths`) | modelled (`upgradeOn426`, `cutsOwnPorts`) |
 
 The rest of the 12.5.0 to 12.6.2 changes are microtask scheduling inside Nest's
 pipeline or features the subset refuses (versioning, `routeConflictPolicy`,

@@ -379,6 +379,7 @@ const GATEWAY_RELEASES = {
   refusedCloseStaysOpen: ['ws', '8.22.0'],
   pongLimit: ['ws', '8.23.0'],
   exactVersion: ['ws', '8.23.2'],
+  upgradeOn426: ['ws', '8.23.3'],
   allowOn405: ['ws', '8.23.4'],
   probesSendBuffer: ['platform', '12.7.0'],
   cutsOwnPorts: ['platform', '12.7.0'],

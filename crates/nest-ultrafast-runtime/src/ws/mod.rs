@@ -107,6 +107,10 @@ pub struct Releases {
     /// ws 8.23.2: `Sec-WebSocket-Version` is `13` or `8` as written; before, as a number
     /// (`13.0`).
     pub exact_version: bool,
+    /// ws 8.23.3: the 426 of a server that ws makes has `Connection: Upgrade` and
+    /// `Upgrade: websocket`. The adapter makes that server itself since
+    /// [`Releases::cuts_own_ports`], and its 426 never has them.
+    pub upgrade_on_426: bool,
     /// ws 8.23.4: the 405 has `Allow: GET`.
     pub allow_on_405: bool,
     /// `@nestjs/platform-ws` 12.7.0: after a message is handled, a ping tells when what an
@@ -124,6 +128,7 @@ impl Releases {
         refused_close_stays_open: true,
         pong_limit: true,
         exact_version: true,
+        upgrade_on_426: true,
         allow_on_405: true,
         probes_send_buffer: true,
         cuts_own_ports: true,
@@ -295,13 +300,17 @@ impl Endpoint {
         }
     }
 
-    /// Whether a request that is no upgrade gets an answer, on a port of its own.
-    pub(crate) fn answers(&self) -> bool {
+    /// What a request that is no upgrade gets on a port of its own: nothing (`None`), or a
+    /// 426, which says with `true` in its headers what to upgrade to.
+    pub(crate) fn answers(&self) -> Option<bool> {
         match self {
-            Endpoint::Any(_) => true,
-            Endpoint::Paths { releases, .. } => releases.answers_426,
+            Endpoint::Any(server) => {
+                let releases = server.releases;
+                Some(releases.upgrade_on_426 && !releases.cuts_own_ports)
+            }
+            Endpoint::Paths { releases, .. } => releases.answers_426.then_some(false),
             #[cfg(feature = "socketio")]
-            Endpoint::SocketIo(_) => true,
+            Endpoint::SocketIo(_) => Some(false),
         }
     }
 
@@ -387,15 +396,19 @@ impl Endpoint {
     }
 }
 
-/// What a port of the gateways' own answers to any other request.
-pub(crate) fn upgrade_required() -> Outgoing {
+/// What a port of the gateways' own answers to any other request ([`Endpoint::answers`]).
+pub(crate) fn upgrade_required(names_it: bool) -> Outgoing {
     let body = "Upgrade Required";
+    let length = body.len().to_string();
+    let mut headers = vec![("Content-Length", &*length), ("Content-Type", "text/plain")];
+    if names_it {
+        headers.insert(0, ("Connection", "Upgrade"));
+        headers.push(("Upgrade", "websocket"));
+    }
+    let own = |(name, value): (&str, &str)| (name.to_owned(), value.to_owned());
     Outgoing {
         status: 426,
-        headers: vec![
-            ("Content-Length".to_owned(), body.len().to_string()),
-            ("Content-Type".to_owned(), "text/plain".to_owned()),
-        ],
+        headers: headers.into_iter().map(own).collect(),
         body: body.into(),
     }
 }
