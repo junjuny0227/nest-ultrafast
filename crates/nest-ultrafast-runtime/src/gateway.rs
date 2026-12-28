@@ -1640,7 +1640,12 @@ fn member(object: &Value, name: &str, args: Vec<Value>) -> Outcome {
     match name {
         "send" => {
             let options = args.get(1).unwrap_or(&Value::Undefined);
-            send(&client, &first, options, callback_of(args.get(1..).unwrap_or_default()))?;
+            send(
+                &client,
+                &first,
+                options,
+                callback_of(args.get(1..).unwrap_or_default()),
+            )?;
         }
         "ping" => control(&client, Control::Ping, &args)?,
         "pong" => control(&client, Control::Pong, &args)?,
