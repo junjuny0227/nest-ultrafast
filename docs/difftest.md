@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 101 apps match in both modes (6555/6555 each, at
-`976d5ea`, M24), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 103 apps match in both modes (6625/6625 each, at
+`1c5f27a`, M24), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (117/117), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -173,7 +173,7 @@ M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 0.3.0, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
 `cors-options` (19/19), `cors-continue` (16/16), `cors-fixed` (16/16),
 `bootstrap-config` (7/7) and `bootstrap-logger` (4/4), and the seven of M10,
-`params-custom` (79/79), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
+`params-custom` (88/88), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
 (31/31), `exceptions` (71/71), `req-res` (72/72) and `swagger` (35/35), and the three of
 M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71), and the five of M12 (since 0.6.0), `stdlib-strings` (252/252), `stdlib-date`
@@ -203,7 +203,8 @@ sixteen of M23 (0.18.0), `sample-10-fastify` (20/20), `sample-17-mvc-fastify` (1
 `fastify-views` (66/66), `fastify-views-production` (111/111), `fastify-packages` (59/59),
 `fastify-typeorm` (31/31), `fastify-prisma` (30/30), `fastify-top-level` (6/6),
 `bootstrap-top-level` (6/6), `uploaded-file` (63/63), `fastify-uploaded-file` (44/44),
-`sse-middleware` (66/66) and `sse-cors` (73/73), and M24's `pipe-metadata` (42/42).
+`sse-middleware` (66/66) and `sse-cors` (73/73), and M24's `pipe-metadata` (51/51),
+`builder-swc` and `builder-webpack` (26/26 each).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
@@ -216,7 +217,7 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs`, `node difftest/schedule.mjs`,
 `node difftest/wire.mjs`, `node difftest/ws.mjs` and `node difftest/io.mjs` (below) take the same flags and match 16/16, 5/5, 6/6, 116/116, 15/15,
-9/9, 1,229/1,229, 428/428 and 178/178 in both modes (at `976d5ea`, M24; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+9/9, 1,229/1,229, 429/429 and 182/182 in both modes (at `1c5f27a`, M24; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -585,14 +586,14 @@ the [real-app corpus](../corpus/real/README.md) found real apps writing it, and
 The M10 apps (since 0.4.0): each one covers the forms the 7 real apps that
 reach their modules write most, and came with negative controls (below).
 
-- `difftest/apps/params-custom`: **79/79 matched**. Decorators of the application made
+- `difftest/apps/params-custom`: **88/88 matched**. Decorators of the application made
   with `createParamDecorator()` (with and without `data`, used as a key, with pipes and
   `ValidationPipe` under `validateCustomDecorators`, a throw inside the factory, the order
   against guards and interceptors, the last parameter first), `ParseUUIDPipe` as a class
   and with the versions `@nestjs/common` 12.0.0's types allow, and the parse pipes'
   `errorHttpStatusCode` and `optional`. M18 moved its `version: 7` and `'all'` routes to
   `params-uuid`, so that it compiles at the floor.
-- `difftest/apps/pipe-metadata`: **42/42 matched**. A pipe's `ArgumentMetadata`
+- `difftest/apps/pipe-metadata`: **51/51 matched**. A pipe's `ArgumentMetadata`
   destructured, copied, passed on, printed and read by a base class; `metatype` compared
   with global classes and DTO classes; what TypeScript writes for 29 kinds of parameter
   types; `ValidationPipe` where that type is `Object` or `Function` in place of a class.
@@ -1598,7 +1599,8 @@ compared in `crates/nest-ultrafast-runtime/tests/socketio.rs`. The apps:
   `SIGTERM`, without and with `forceCloseConnections`.
 
 The options are those of `ws.mjs`; both start servers and wait for them with
-`difftest/gateway-server.mjs`. `--controls` changes one thing in a copy of the
+`difftest/gateway-server.mjs`, and leave out cron's `[Cron] Missed execution deadline`
+warnings, as `schedule.mjs` does. `--controls` changes one thing in a copy of the
 application's compiled code (an acknowledgement lost, a room not left, an exception for
 another client, two emits swapped, ...) and requires exactly the named rows to turn red.
 

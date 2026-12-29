@@ -3604,13 +3604,13 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 101 apps match real Nest in engine
-mode (6555/6555 cases at `976d5ea` (M24), the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 103 apps match real Nest in engine
+mode (6625/6625 cases at `1c5f27a` (M24), the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 5 shutdown scenarios, the 6 checks of Observe's log lines, the 116
 startup scenarios, the 15 runs of the application's `Logger` lines, the 9 scheduler
-scenarios, the 1,229 rows over raw sockets, and for gateways the 428 rows on ws and the 178 on
+scenarios, the 1,229 rows over raw sockets, and for gateways the 429 rows on ws and the 182 on
 Socket.IO (`node difftest/run.mjs`, `difftest/wiring.mjs`,
 `difftest/shutdown.mjs`, `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`,
 `difftest/schedule.mjs`, `difftest/wire.mjs`, `difftest/ws.mjs`, `difftest/io.mjs`,

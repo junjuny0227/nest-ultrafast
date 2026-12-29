@@ -98,7 +98,7 @@ CI는 `main`에 대한 모든 push와 모든 pull request에서 이 명령을 �
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs: all 101 apps with cases against real Nest, engine mode (builds the release engine first)
+npm run difftest                                            # = node difftest/run.mjs: all 103 apps with cases against real Nest, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)

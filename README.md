@@ -302,13 +302,13 @@ Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ul
 
 ### Differential test
 
-**101** apps written for it (the default `nest new` app and official samples among them) run
-against NestJS 12.6.3 on Express 5.3.0 or Fastify 5.12.8 and match on **6555/6555** cases (the database
+**103** apps written for it (the default `nest new` app and official samples among them) run
+against NestJS 12.6.3 on Express 5.3.0 or Fastify 5.12.8 and match on **6625/6625** cases (the database
 apps also on every statement and the tables afterwards), **116/116** startup scenarios,
 **16/16** wiring errors, **5/5** shutdown scenarios, **6/6** Observe log checks, **15/15** application
 `Logger` runs, **9/9** scheduler and timer scenarios, **1,229** rows over raw connections, and for gateways
-**428** rows on ws and **178** on Socket.IO, in engine mode and with
-`--native`, at `976d5ea` (M24, on `main`; macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs **722** tests. CI runs all of it on every push, plus an npm install
+**429** rows on ws and **182** on Socket.IO, in engine mode and with
+`--native`, at `1c5f27a` (M24, on `main`; macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs **731** tests. CI runs all of it on every push, plus an npm install
 without Rust (Linux, macOS), the Docker example, a fresh `nest new` app daily, and a daily
 drift workflow with its `floor` job at the oldest Nest core, express, swagger, schedule and throttler:
 [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).

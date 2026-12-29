@@ -256,7 +256,7 @@ Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-
 114. **Nest의 기본값인 Socket.IO 위의 게이트웨이**(IR 40 / LIR 34): 폴링, WebSocket과 그 사이의 업그레이드, 네임스페이스, 룸, 양방향 acknowledgement, CORS, 브라우저용 번들, 서버나 네임스페이스의 미들웨어([패키지](./packages#gateways)).
 115. **위치와 이유를 밝히며 거부하는 것**: Fastify의 게이트웨이, Nest 12.0~12.4, 애플리케이션이 직접 만든 어댑터 클래스와 Redis 어댑터, `perMessageDeflate`, 게이트웨이와 서비스 사이의 `forwardRef()`, 메시지 앞에서 HTTP 요청을 읽는 가드([전체 목록](./compatibility#gateways)).
 116. **게이트웨이 밖에서 고친 것**: 0.1.0부터 일부 [커스텀 파이프](./compatibility#pipe-metatype)에서 잘못됐던 `metatype`. `any`로 넘긴 Express 요청에서 `undefined`로 읽히던 일부 속성. `from()`, `interval()`, `timer()`, `take()`는 RxJS가 받는 값을 받습니다. ASCII가 아닌 헤더 값은 Latin-1로 나갑니다. 시작하는 중에 온 시그널이 종료 훅 없이 애플리케이션을 끝내지 않습니다.
-117. **실제 Nest와 비교**: `976d5ea`에서 두 모드로 `difftest/ws.mjs` 428/428행, `difftest/io.mjs` 178/178행. Node.js 22.24.0과 24.24.0, Nest 12.5.1과 12.7.6에서도 비교했습니다([검증](./verification#gateways)). 앱 101개 6555/6555 케이스, `cargo test --workspace` 테스트 722개.
+117. **실제 Nest와 비교**: `1c5f27a`에서 두 모드로 `difftest/ws.mjs` 429/429행, `difftest/io.mjs` 182/182행. Node.js 22.24.0과 24.24.0, Nest 12.5.1과 12.7.6에서도 비교했습니다([검증](./verification#gateways)). 앱 103개 6625/6625 케이스, `cargo test --workspace` 테스트 731개.
 118. **샘플 39개 중 21개가 `check`를 통과**하고 두 모드에서 빌드됩니다(`976d5ea` 기준, 0.18.0에서는 19개). `02-gateways`와 `16-gateways-ws`가 더해졌고, 둘 다 두 게이트웨이 검사에서 일치합니다. `corpus/results.json`은 39개 중 21개 빌드, 7개 일치로 기록합니다([코퍼스](./verification#the-corpus)). 실제 앱 코퍼스는 다시 재지 않았습니다.
 
 ## 다음 {#next}
