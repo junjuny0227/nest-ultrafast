@@ -95,6 +95,8 @@ const NEST_LINE = new RegExp(`^\\[Nest\\] \\d+  - .*?\\s(${LEVELS}) `);
 const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (?=\\[)`);
 /** After V8's own texts, which are compared as they are. */
 const WORDING = / \(nest-ultrafast's wording: Node's text may differ\)$/;
+/** cron's warning about a timer that is late, by the machine's load (as in ./schedule.mjs). */
+const MISSED = /^\[Cron\] Missed execution deadline /;
 /** What Nest prints while it starts and the binary does not (docs/diagnostics.md#known-differences). */
 const STARTUP_LINE = /^LOG \[(NestFactory|InstanceLoader|RoutesResolver|RouterExplorer|WebSocketsController|NestApplication)\] /;
 /** A line of the start that the two sides write apart: Nest's own, or the binary's. */
@@ -114,7 +116,7 @@ export function lines(text, side) {
   // Node 22 prints a property whose key is a symbol as `[Symbol(x)]: 1`, later ones and the
   // binary as `Symbol(x): 1`.
   const same = side.node && NODE < 24 ? all.replace(/^( +)\[(Symbol\([^\n]*?\))\]: /gm, '$1$2: ') : all;
-  const kept = same.split('\n').filter((line) => line !== '');
+  const kept = same.split('\n').filter((line) => line !== '' && !MISSED.test(line));
   return side.control?.log ? side.control.log(kept) : kept;
 }
 
