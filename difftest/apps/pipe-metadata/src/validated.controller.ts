@@ -9,6 +9,12 @@ export class ValidatedController {
     return { type: typeof dto, age: dto.age, own: Object.keys(dto), copy: { ...dto } };
   }
 
+  // Without the list's own keys: before 12.5.0 Nest leaves `constructor` among them.
+  @Post('list')
+  list(@Body(new ValidationPipe({ transform: true })) dto: TypeOnlyDto) {
+    return { type: typeof dto, dto, list: [dto] };
+  }
+
   @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   @Post('whole')
   whole(@Body() dto: TypeOnlyDto) {

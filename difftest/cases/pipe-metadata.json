@@ -42,7 +42,7 @@
   {"name": "type bigint", "method": "POST", "path": "/types/bigint", "headers": {"content-type": "application/json"}, "body": "{\"age\":1}"},
   {"name": "type Extract<'a' | 1, string>", "method": "POST", "path": "/types/extracted", "headers": {"content-type": "application/json"}, "body": "{\"age\":1}"},
   {"name": "ValidationPipe, class imported as a type: transform", "method": "POST", "path": "/validated/fields", "headers": {"content-type": "application/json"}, "body": "{\"age\":\"x\",\"more\":{\"a\":[1]},\"name\":\"n\",\"length\":3}"},
-  {"name": "ValidationPipe, class imported as a type: transform, a list", "method": "POST", "path": "/validated/fields", "headers": {"content-type": "application/json"}, "body": "[{\"age\":1}]"},
+  {"name": "ValidationPipe, class imported as a type: transform, a list", "method": "POST", "path": "/validated/list", "headers": {"content-type": "application/json"}, "body": "[{\"age\":1}]"},
   {"name": "ValidationPipe, class imported as a type: transform, no body", "method": "POST", "path": "/validated/fields", "headers": {"content-type": "application/json"}, "body": "{}"},
   {"name": "ValidationPipe, class imported as a type: transform and whitelist, returned", "method": "POST", "path": "/validated/whole", "headers": {"content-type": "application/json"}, "body": "{\"age\":1}"},
   {"name": "ValidationPipe, class imported as a type: transform, in an object, a list, JSON and the log", "method": "POST", "path": "/validated/inside", "headers": {"content-type": "application/json"}, "body": "{\"age\":1,\"b\":\"c\"}", "stdout": true},

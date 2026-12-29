@@ -2779,6 +2779,7 @@ the probes and the `floor` job install instead:
 | `handlebars` 4.7.10 (W2, M22) | `{{value}}` of an object calls any truthy `toHTML` it has (`TypeError: string.toHTML is not a function` for JSON data's); from 4.7.10 only a function | yes (`views-extension`) | modelled (`toHtmlChecked`); a function is refused at run time at every release |
 | `hbs` 4.4.0 (W3, M22) | a `settings` in the view's data without a views directory is the `TypeError` of using it; from 4.4.0 an error with hbs's own message | in the logged message | modelled (`viewSettingsChecked`), without the error's `code` ([known differences](#known-differences)) |
 | `@nestjs/platform-express` 12.7.0 (C1, M23) | while the application shuts down, responses are as always and connections stay open until the server closes; from 12.7.0 `markShuttingDown()`, which core calls before the first hook in every 12.x, gives every response whose head Express writes from then on `Connection: close`, and its connection ends with it (requests in flight, idle and new connections, HEAD, 204, 304, 404, middleware). Not an event stream, whose own `Connection: keep-alive` stays, nor an answer that was ready while an event stream in front of it still ran, nor Node's own `417` | yes (every application with `enableShutdownHooks()`; `shutdown-answers`) | modelled (`closesOnShutdown`), whichever `@nestjs/core` is installed; compared at 12.6.3, 12.7.0 and 12.7.6 and with core and platform-express mixed. Fastify's adapter does the same from 12.7.0 on, where nothing starts a shutdown: `enableShutdownHooks()` and `app.close()` are refused |
+| `@nestjs/common` 12.5.0 (V1, M24) | with `transform: true`, `ValidationPipe` leaves an own `constructor` on a list sent for a parameter typed with a class, `import type` or not; from 12.5.0 it deletes it | only the list's own keys and what `console.log()` prints of it | not reproduced ([known differences](#known-differences)): an array has no other properties here |
 | `@nestjs/websockets` 12.5.0 (G1, M24) | the adapter below it answers handshakes, limits messages and closes clients in other ways | yes | NU0010 at the gateway (`FIXED_IN.gateways`) |
 | `@nestjs/websockets` and `@nestjs/core` 12.6.0, `@nestjs/websockets` 12.7.2 (G2, M24) | a message takes other numbers of microtasks, so replies to several messages of one packet leave in another order | yes (`ws-pipeline`) | modelled (`plainParameters`, `directInterceptors`, `skipsInterceptors`) |
 | `@nestjs/websockets` 12.7.0 (G3, M24) | the filters of an Observable that fails get the message's data; from 12.7.0 `undefined` | in what a filter reads | modelled (`streamsDropData`) |
@@ -4421,6 +4422,9 @@ the source code does not show it:
   500, with the `RangeError` in the log. The memory of a deep body is given back or used
   again: 2,000 requests of 50,000 levels, 16 at a time, stay under 180 MB in a Linux
   container limited to 256 MiB (10 CPUs, a `--native` build).
+- **(M24) A list under `ValidationPipe` with `transform: true` before `@nestjs/common`
+  12.5.0**, for a parameter typed with a class: Nest leaves an own `constructor` on the list
+  (switch V1), which `Object.keys()` and `console.log()` show. JSON is the same.
 - **A `json` column nested more than 64 levels in TypeORM's `save()` of a loaded row.**
   TypeORM compares the value with the stored one level by level; the binary compares 64
   levels and answers a 500 below that
