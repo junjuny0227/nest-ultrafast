@@ -42,6 +42,19 @@ struct State {
     warned: Vec<JsString>,
 }
 
+impl State {
+    /// The event has `count` listeners now.
+    fn count(&mut self, event: &JsString, count: usize) {
+        if count > MAX_LISTENERS && !self.warned.contains(event) {
+            self.warned.push(event.clone());
+            let text = format!(
+                "Possible EventEmitter memory leak detected. {count} {event} listeners added to [Socket]. MaxListeners is {MAX_LISTENERS}. Use emitter.setMaxListeners() to increase limit"
+            );
+            js::next_tick(move || timers::emit_warning("MaxListenersExceededWarning", &text));
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Listeners(Mutex<State>);
 
@@ -68,15 +81,7 @@ impl Listeners {
         state.added += 1;
         let id = state.added;
         let count = 1 + others + state.all.iter().filter(|own| own.event == event).count();
-        if count > MAX_LISTENERS && !state.warned.contains(&event) {
-            state.warned.push(event.clone());
-            timers::emit_warning(
-                "MaxListenersExceededWarning",
-                &format!(
-                    "Possible EventEmitter memory leak detected. {count} {event} listeners added to [Socket]. MaxListeners is {MAX_LISTENERS}. Use emitter.setMaxListeners() to increase limit"
-                ),
-            );
-        }
+        state.count(&event, count);
         state.all.push(Own {
             event,
             function,
@@ -85,6 +90,17 @@ impl Listeners {
             when,
             id,
         });
+    }
+
+    /// Nest added its own behind those of the application: it has `others` of an event.
+    pub(super) fn joined(&self, others: impl Fn(&JsString) -> usize) {
+        let mut state = lock(&self.0);
+        let events: Vec<JsString> = state.all.iter().map(|own| own.event.clone()).collect();
+        for event in &events {
+            let own = events.iter().filter(|other| *other == event).count();
+            // One by one: it warns at the first above the limit.
+            state.count(event, (own + others(event)).min(MAX_LISTENERS + 1));
+        }
     }
 
     /// `client.off()`: the last one added with the function `key` stands for.

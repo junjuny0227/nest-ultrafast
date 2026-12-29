@@ -428,11 +428,17 @@ impl socketio::Gateway for Listener {
         if !ACCEPTING.load(Ordering::SeqCst) {
             return socket.close_connection();
         }
+        let nest_listens = |when| {
+            let count = |event: &JsString| nests_own(Some(&connection), event, when);
+            connection.listeners.joined(count);
+        };
+        nest_listens(When::Connection);
         for gateway in &connection.gateways {
             let hook = gateway.handle_connection.as_ref();
             run_hook(gateway, hook, "handleConnection", vec![value.clone()]);
         }
         connection.bound.store(true, Ordering::SeqCst);
+        nest_listens(When::Later);
         let held = lock(&connection.held).take();
         if let Some(reason) = held {
             host.report(&connection, reason);
@@ -567,7 +573,11 @@ impl Admission {
     fn start(self: Arc<Self>) {
         if let Err(thrown) = Arc::clone(&self).run(0) {
             self.stopped(&thrown);
-            timers::uncaught_in(MIDDLEWARE, thrown, true);
+            match thrown {
+                Thrown::Unsupported(_) => timers::uncaught_in(MIDDLEWARE, thrown, true),
+                // What it did before is done first: `next(); throw ...`.
+                thrown => promise::unhandled(thrown),
+            }
         }
     }
 
@@ -1396,32 +1406,37 @@ fn listener(client: &SocketState, method: &str, args: &[Value]) -> Result<(), Th
         None if !client.socket.has_left() => When::Admission,
         _ => When::Later,
     };
+    let others = nests_own(connection.as_deref(), event, when);
+    let once = method == "once";
+    client
+        .listeners
+        .add(event.clone(), function, key, once, when, others);
+    Ok(())
+}
+
+/// How many listeners of `event` Nest and socket.io have at a client by then.
+fn nests_own(connection: Option<&Connection>, event: &JsString, when: When) -> usize {
     let late = when == When::Later;
     let handlers = |name: Option<&JsString>| {
         let gateways = connection
-            .iter()
+            .into_iter()
             .flat_map(|connection| &connection.gateways);
         gateways
             .flat_map(|gateway| &gateway.handlers)
             .filter(|handler| name.is_none_or(|name| name_of(&handler.message) == *name))
             .count()
     };
-    let others = match event.to_string_lossy().as_str() {
+    match event.to_string_lossy().as_str() {
         // One of each gateway, and what the streams of its messages end with.
         "disconnect" if late => {
-            let gateways = connection.as_ref().map_or(0, |c| c.gateways.len());
+            let gateways = connection.map_or(0, |c| c.gateways.len());
             gateways + usize::from(handlers(None) > 0)
         }
         "disconnect" => usize::from(when == When::Connection),
         "error" => 1 + if late { handlers(Some(event)) } else { 0 },
         _ if late => handlers(Some(event)),
         _ => 0,
-    };
-    let once = method == "once";
-    client
-        .listeners
-        .add(event.clone(), function, key, once, when, others);
-    Ok(())
+    }
 }
 
 /// The callback behind the arguments of an `emit()`, if there is one.

@@ -150,6 +150,7 @@ export const ROWS = {
     row('listeners', talk('/watched', [['say', 1], ['say', 'x', 2], ['say'], ['never', 1], ['sum', 1, 2, 'ACK'], ['perhaps', 1, 'ACK'], ['perhaps', 1], ['once', 1], ['once', 2], ['both', 1], ['both', 2], ['both', 3]], { auth: { token: 'x' } })),
     row('listeners of a middleware', talk('/watched', [['order', 1], ['asked', 1, 'ACK'], ['asked', 1, 'ACK']], { auth: { token: 'x' } })),
     row('a listener that throws', [{ listening: true }, joined('a', '/watched', { auth: { token: 'x' } }), { from: 'a', emits: [['lost', 1], ['order', 1]] }, { exit: true }], { fresh: true }),
+    row('a middleware that throws behind next()', [{ listening: true }, joined('a', '/watched', { auth: { token: 'throws' } }), { exit: true }], { fresh: true }),
     row('listeners, the client leaves', [joined('a', '/watched', { auth: { token: 'x' } }), { from: 'a', send: '41/watched,' }]),
     row('listeners, the connection breaks', [joined('a', '/watched', { auth: { token: 'x' } }), { from: 'a', ...LEAVE }]),
     row('listeners, no packet', [joined('a', '/watched', { auth: { token: 'x' } }), { from: 'a', send: '42/watched,{"a":1}' }]),

@@ -23,6 +23,7 @@ export class WatchedGateway implements OnGatewayInit, OnGatewayConnection, OnGat
       client.once('asked', (value, answer) => answer(value));
       next();
       console.log('behind next()');
+      if (token === 'throws') throw new Error('behind next()');
     });
     server.use(async (client: any, next: any) => {
       await null;
