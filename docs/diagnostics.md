@@ -307,7 +307,7 @@ Its `name`, `typeof` and JSON are Node's, and so is what `console.log` prints, e
 class with static fields, with a decorator or with a base that is computed. Anything else (its other
 properties, its source text, sending it to the client) answers a 500 and logs why;
 `plainToInstance(metatype, value)` and `validate()` called by the application are refused by
-the build. Releases 0.1.0 to 0.18.0 give some pipes a wrong `metatype`; this is fixed on `main`.
+the build. Releases 0.1.0 to 0.18.0 give some pipes a wrong `metatype`; this is fixed in 0.19.0.
 Which pipes, and what to do without upgrading:
 [custom pipes that read `metatype`](https://junjuny0227.github.io/nest-ultrafast/compatibility.html#pipe-metatype).
 

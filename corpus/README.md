@@ -334,7 +334,7 @@ of a package other than Nest's core, common and Express platform (which nest-ult
 would have to reimplement), or are they all in the application and Nest's core?
 
 - **Package runtime, 28 apps** (31 before M5, when `20-cache`, `24-serve-static` and
-  `30-event-emitter` were among them): websockets (`02-gateways`, `16-gateways-ws`; both build since M24, on `main`),
+  `30-event-emitter` were among them): websockets (`02-gateways`, `16-gateways-ws`; both build since M24, 0.19.0),
   microservices and gRPC (`03-microservices`, `04-grpc`), TypeORM (`05-sql-typeorm`,
   `13-mongo-typeorm`), Mongoose (`06-mongoose`, `14-mongoose-base`), Sequelize
   (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`; both build since M23, 0.18.0), Swagger

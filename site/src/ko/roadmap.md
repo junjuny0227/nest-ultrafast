@@ -250,7 +250,7 @@ Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-
 
 ## M24: WebSocket 게이트웨이 {#m24}
 
-게이트웨이를 쓰는 샘플 두 개, Socket.IO의 `02-gateways`와 ws의 `16-gateways-ws`입니다. `main`에 있고 아직 배포하지 않았습니다(npm에는 0.18.0):
+게이트웨이를 쓰는 샘플 두 개, Socket.IO의 `02-gateways`와 ws의 `16-gateways-ws`입니다. 완료해 2026-12-29에 0.19.0으로 배포했습니다:
 
 113. **ws 위의 게이트웨이**(IR 39 / LIR 33), Nest 12.5.0부터: 애플리케이션의 포트나 게이트웨이 자신의 포트에서 쓰는 `app.useWebSocketAdapter(new WsAdapter(app))`. 핸드셰이크, 프레임, 제한, 종료는 `ws`와 같고, 가드, 파이프, 인터셉터, 필터, 응답은 마이크로태스크까지 Nest의 순서입니다([호환성](./compatibility#gateways)).
 114. **Nest의 기본값인 Socket.IO 위의 게이트웨이**(IR 40 / LIR 34): 폴링, WebSocket과 그 사이의 업그레이드, 네임스페이스, 룸, 양방향 acknowledgement, CORS, 브라우저용 번들, 서버나 네임스페이스의 미들웨어([패키지](./packages#gateways)).
@@ -261,7 +261,7 @@ Nest의 다른 HTTP 어댑터를 쓰는 샘플 두 개, `10-fastify`와 `17-mvc-
 
 ## 다음 {#next}
 
-소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(`main`에서 21개, 0.18.0에서 19개가 `check` 통과)를 향합니다.
+소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(21개가 `check` 통과)를 향합니다.
 
 - **`engine-js` 진행 여부 스파이크 완료: 진행하지 않음**(2026-12-24). cargo 기능 뒤의 QuickJS가 zod와 uuid를 +1.2 MB로 Node와 바이트 단위까지 같게 실행했지만, 허용 목록의 순수 패키지가 없애는 실제 앱 진단은 11,478개 중 56개(0.49%)이고 샘플과 앱은 하나도 움직이지 않습니다. 앱에 남은 것이 패키지 호출이 될 때 다시 볼 만합니다: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - 그다음 소유자가 순서를 정할 후보: **M17c, 결과를 기다리지 않는 promise**(`void p`와 await하지 않고 둔 promise, 처리되지 않은 거부에서 Node가 무너지는 동작까지: M17b 범위 보고서에서 보이는 위치 143곳과 75곳, M17b의 타이머 위치 뒤에서 더 드러남). 샘플 `18-context`와 `28-sse`는 [M19](#m19)와 [M20](#m20)입니다.

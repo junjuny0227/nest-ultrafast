@@ -250,7 +250,7 @@ Built again with 0.18.0, an application on Express answers these as Nest does on
 
 ## M24: WebSocket gateways {#m24}
 
-The two samples with gateways, `02-gateways` on Socket.IO and `16-gateways-ws` on ws. On `main`, not released (npm has 0.18.0):
+The two samples with gateways, `02-gateways` on Socket.IO and `16-gateways-ws` on ws. Done and released in 0.19.0 on 2026-12-29:
 
 113. **Gateways on ws** (IR 39 / LIR 33), from Nest 12.5.0 on: `app.useWebSocketAdapter(new WsAdapter(app))`, on the application's port or one of the gateway's own; handshake, frames, limits and closing as `ws` has them; guards, pipes, interceptors, filters and replies in Nest's order, to the microtask ([compatibility](./compatibility#gateways)).
 114. **Gateways on Socket.IO, Nest's default** (IR 40 / LIR 34): polling, WebSocket and the upgrade between them, namespaces, rooms, acknowledgements in both directions, CORS, the browser's bundle, middleware of a server or namespace ([packages](./packages#gateways)).
@@ -261,7 +261,7 @@ The two samples with gateways, `02-gateways` on Socket.IO and `16-gateways-ws` o
 
 ## Next
 
-In the owner's order, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far), and the 39 official samples (21 pass `check` on `main`, 19 with 0.18.0).
+In the owner's order, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far), and the 39 official samples (21 pass `check`).
 
 - **The `engine-js` go/no-go spike is done: no-go** (2026-12-24). QuickJS behind a cargo feature ran zod and uuid byte-exact with Node for +1.2 MB, but allowlisted pure packages clear 56 of the 11,478 real-app diagnostics (0.49%) and move no sample and no app; it is worth revisiting once package calls are what is left in an app: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - Then candidates for the owner to order: **M17c, fire-and-forget promises** (`void p` and promises left unawaited, with Node's crash on an unhandled rejection: 143 and 75 visible sites in the M17b scope report, more surfacing behind M17b's timer sites); the samples `18-context` and `28-sse` are [M19](#m19) and [M20](#m20).
